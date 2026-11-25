@@ -17,10 +17,10 @@ pytest.importorskip("takflow")
 from takler.core import NodeStatus, ServerStatus  # noqa: E402
 from takler.tasks.shell import shell_runner  # noqa: E402
 from takflow.flow import WorkflowEngine  # noqa: E402
+from takflow.flow.backend import script_cmd_value, script_cmd_var_name  # noqa: E402
 from takflow.flow.backends.takler import TaklerBackend  # noqa: E402
 from takflow.jobs.submission.orvix import orvix_job  # noqa: E402
-from takflow.jobspec.model import ResourceSpec  # noqa: E402
-from takflow.jobspec.render import render_resource_block  # noqa: E402
+from takflow.jobspec import ResourceSpec, render_resource_block  # noqa: E402
 
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX shell")
@@ -108,7 +108,9 @@ def _definition(tmp_path, client, preinit_first=False):
             + '"$CLIENT" complete\n',
             encoding="utf-8",
         )
-        task.add_variables({"TAKLER_SCRIPT": str(source)})
+        task.add_variable(
+            script_cmd_var_name(engine), script_cmd_value(engine, scripts, source.name)
+        )
         task.add_variables(orvix_job(engine, "local"))
     output = tmp_path / "paired.json"
     engine.save_suite(suite, output)
