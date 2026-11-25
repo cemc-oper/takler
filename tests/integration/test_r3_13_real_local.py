@@ -16,9 +16,9 @@ pytest.importorskip("takflow")
 
 from takler.core import NodeStatus, ServerStatus  # noqa: E402
 from takler.tasks.shell import shell_runner  # noqa: E402
-from takflow.backends.runtime.orvix import orvix_job  # noqa: E402
 from takflow.backends.takler.backend import TaklerBackend  # noqa: E402
 from takflow.flow import WorkflowEngine  # noqa: E402
+from takflow.jobs.submission.orvix import orvix_job  # noqa: E402
 from takflow.jobspec.model import ResourceSpec  # noqa: E402
 from takflow.jobspec.render import render_resource_block  # noqa: E402
 
