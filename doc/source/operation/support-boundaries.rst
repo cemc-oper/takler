@@ -82,8 +82,10 @@ halted恢复及100101节点内容比对。正式恢复约16–17秒，恢复加�
 内存，512MiB不是正式恢复的产品门槛；这不取消客户端/快照内部预算。
 业务允许的数据丢失窗口和恢复时间尚未给定，不承诺生产RPO/RTO。
 
-原始证据保留在工作区 ``doc/2026-10-09-r3/evidence/`` 及
-``doc/archived/2026-Q4/2026-10-25-100k-product-optimization/evidence/``。后者的
-``20261101T130542Z/report-CK-ACCEPT-01.md`` 和
-``20261102T124124Z/report-CK-R-02.md`` 分别记录混合失败与恢复补证，
-不能互相替代。本轮不重跑历史性能、HPC或完整生命周期测试。
+R3审查记录见工作区 ``doc/2026-10-09-r3/evidence/``。100k专项的报告和
+汇总收据在 ``doc/archived/2026-Q4/2026-10-25-100k-product-optimization/evidence/``：
+
+* ``20261101T130542Z/report-CK-ACCEPT-01.md`` 记录混合负载验收失败。
+* ``20261102T124124Z/report-CK-R-02.md`` 记录限定范围内的六项恢复核验通过。
+
+该专项的旧运行日志、checkpoint 文件和查询分页数据已清理。
