@@ -195,3 +195,13 @@ Python / Go 客户端通过 gRPC 和 HTTP 运行命令和查询的行为。
 发布前，在 ``main`` 上手动运行 Takler CI 的完整检查并等待成功，再
 为同一提交打标签。发布门槛检查该提交最新的手动 CI 运行，并逐项核对
 双版本单元测试、双版本安装冒烟和配对契约。
+
+推送 ``v*`` 标签会触发
+`release 工作流 <https://github.com/cemc-oper/takler/actions/workflows/release.yml>`_。
+通过发布门槛后，工作流构建并校验 sdist 和 wheel，再安装 wheel 验证包导入和命令行入口。
+``release-manifest.json`` 记录源提交和两个制品的 SHA-256。发布到 PyPI 前，
+工作流会重新核对远端标签指向的提交和下载的制品校验和。
+
+要单独验证构建和制品，可在 GitHub Actions 手动运行 ``release``，指定已推送到
+远端的标签并保持 ``dry_run`` 为默认值 ``true``。制品保存在该次运行的 ``dist``
+artifact 中，工作流跳过 PyPI 上传。
