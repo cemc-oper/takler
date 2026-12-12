@@ -1,4 +1,4 @@
-use super::{Engine, Error, Id, Kind, Status};
+use super::{Engine, Error, Id, Status};
 
 impl Status {
     pub fn holds_resources(self) -> bool {
@@ -37,7 +37,7 @@ impl Engine {
         use crate::Decision;
         let node = &self.nodes[id];
         let action = crate::decide(
-            node.kind() == Kind::Task,
+            node.kind().is_task(),
             node.status,
             !self.started(id) || self.halted || node.suspended,
             Some(node.free_time || node.minutes.is_empty()),
@@ -94,7 +94,7 @@ impl Engine {
         if old == next {
             return;
         }
-        if self.nodes[id].kind() == Kind::Task && old.holds_resources() != next.holds_resources() {
+        if self.nodes[id].kind().is_task() && old.holds_resources() != next.holds_resources() {
             for (owner, name, tokens) in self.nodes[id].resources.clone() {
                 let limit = self.nodes[owner]
                     .limits
@@ -169,14 +169,6 @@ impl Engine {
 
     pub(super) fn transition(&mut self, mut id: Id, mut next: Status) {
         // Aggregate in O(tree depth), including for very wide flows.
-        const PRIORITY: [Status; 6] = [
-            Status::Aborted,
-            Status::Active,
-            Status::Submitted,
-            Status::Queued,
-            Status::Complete,
-            Status::Unknown,
-        ];
         loop {
             let old = self.nodes[id].status;
             if old == next {
@@ -191,11 +183,7 @@ impl Engine {
             let Some(parent) = self.nodes[id].parent else {
                 break;
             };
-            let counts = &self.nodes[parent].child_counts;
-            next = PRIORITY
-                .into_iter()
-                .find(|&state| counts[state as usize] != 0)
-                .expect("nonempty parent");
+            next = self.nodes[parent].computed_status();
             id = parent;
         }
     }

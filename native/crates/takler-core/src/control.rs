@@ -1,4 +1,4 @@
-use crate::{Engine, Error, Execution, Id, Kind, Status};
+use crate::{Engine, Error, Execution, Id, Status};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Dependency {
@@ -63,7 +63,7 @@ impl Engine {
                 if self.halted
                     || self.pending.is_some()
                     || self.nodes[id].execution.unknown.is_some()
-                    || self.nodes[id].kind() != Kind::Task
+                    || !self.nodes[id].kind().is_task()
                     || (!force && self.nodes[id].status.holds_resources())
                     || !self.capacity_available(id)
                 {
@@ -97,7 +97,7 @@ impl Engine {
                 ));
             }
             if status.holds_resources()
-                && node.kind() == Kind::Task
+                && node.kind().is_task()
                 && (!node.status.holds_resources()
                     || node.execution.attempt.is_none()
                     || !self.capacity_available(id))

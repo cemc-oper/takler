@@ -20,6 +20,8 @@ pub enum Kind {
     Flow,
     #[serde(rename = "takler.task")]
     Task,
+    #[serde(rename = "takler.shell")]
+    Shell,
     #[serde(rename = "takler.container")]
     Container,
 }
@@ -32,12 +34,46 @@ pub struct Definition {
     pub root: Spec,
 }
 
-/// Only the supported subset of a validated DefinitionDocument v1 is admitted.
+impl Kind {
+    pub fn is_task(self) -> bool {
+        matches!(self, Self::Task | Self::Shell)
+    }
+}
+
+/// Only a trusted host can attach a registered codec to a validated shape.
+/// The scheduler never interprets extension bytes or imports a Python class.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Extension {
+    pub type_id: String,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct Bunch {
+    pub name: String,
+    pub parameters: Vec<Parameter>,
+    pub extension: Option<Extension>,
+}
+
+fn empty_data<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
+    let data = std::collections::BTreeMap::<String, serde::de::IgnoredAny>::deserialize(d)?;
+    if !data.is_empty() {
+        return Err(serde::de::Error::custom("unexpected type_data"));
+    }
+    Ok(())
+}
+
+/// Builtin scheduling shape from a validated DefinitionDocument v1.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
     pub name: String,
     pub type_id: Kind,
+    pub script_path: Option<String>,
+    #[serde(skip)]
+    pub extension: Option<Box<Extension>>,
+    #[serde(default, deserialize_with = "empty_data")]
+    pub type_data: (),
     #[serde(default)]
     pub flows: Vec<Spec>,
     #[serde(default)]
@@ -99,6 +135,18 @@ pub struct Parameter {
 }
 
 impl Spec {
+    pub fn register(&mut self, type_id: String, data: Vec<u8>) -> Result<(), crate::Error> {
+        if !type_id.contains('.')
+            || type_id.starts_with("takler.")
+            || self.extension.is_some()
+            || self.type_id == Kind::Shell
+        {
+            return Err(crate::invalid(&self.name, "invalid_registration"));
+        }
+        self.extension = Some(Box::new(Extension { type_id, data }));
+        Ok(())
+    }
+
     pub(crate) fn has_attributes(&self) -> bool {
         self.repeat.is_some()
             || !self.times.is_empty()

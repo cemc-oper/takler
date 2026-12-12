@@ -57,7 +57,7 @@ impl Engine {
             debug_assert_eq!(n.flow, id);
         }
         definitions.extend(incoming);
-        let mut candidate = Self::from_flows(definitions, self.parameters.clone())?;
+        let mut candidate = Self::from_flows(definitions, self.bunch.clone())?;
         let new_root = candidate.id(&path)?;
         let generation = self.nodes.iter().map(|n| n.generation).max().unwrap_or(0) + 1;
         candidate.halted = self.halted;
@@ -72,7 +72,7 @@ impl Engine {
             if self.begun.contains(&old_id) {
                 candidate.begun.insert(id);
             }
-            if old.kind() == Kind::Task
+            if old.kind().is_task()
                 && old.status.holds_resources()
                 && !candidate.capacity_available(id)
             {

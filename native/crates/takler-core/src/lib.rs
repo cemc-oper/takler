@@ -19,7 +19,8 @@ pub use execution::{Execution, Report, accepts_report, launch_allowed};
 mod schedule;
 mod version;
 use model::Limit;
-pub use model::{Definition, Kind, Parameter, Spec, Status, Value};
+pub use model::{Bunch, Definition, Extension, Kind, Parameter, Spec, Status, Value};
+mod tree;
 use std::collections::{BTreeMap, HashMap};
 pub use version::{PublicRecord, ReadVersion};
 
@@ -127,7 +128,7 @@ pub struct Engine {
     index: HashMap<String, Id>,
     begun: std::collections::HashSet<Id>,
     halted: bool,
-    parameters: Vec<Parameter>,
+    bunch: Bunch,
     last_attempt: u64,
     round: Option<std::ops::Range<Id>>,
     pending: Option<(Id, Ticket, bool)>,
@@ -139,19 +140,34 @@ impl Engine {
             return Err(invalid("/", "unsupported_version"));
         }
         let mut root = definition.root;
-        let (flows, parameters) = match root.type_id {
-            Kind::Bunch if root.children.is_empty() && !root.has_attributes() => {
-                (std::mem::take(&mut root.flows), root.user_parameters)
+        let (flows, bunch) = match root.type_id {
+            Kind::Bunch
+                if root.children.is_empty()
+                    && !root.has_attributes()
+                    && root.script_path.is_none()
+                    && root.default_node_status == Status::Queued =>
+            {
+                (
+                    std::mem::take(&mut root.flows),
+                    Bunch {
+                        name: root.name,
+                        parameters: root.user_parameters,
+                        extension: root.extension.map(|e| *e),
+                    },
+                )
             }
-            Kind::Flow => (vec![root], Vec::new()),
+            Kind::Flow => (vec![root], Bunch::default()),
             _ => return Err(invalid("/", "unsupported_root")),
         };
-        Self::from_flows(flows, parameters)
+        Self::from_flows(flows, bunch)
     }
-    fn from_flows(flows: Vec<Spec>, parameters: Vec<Parameter>) -> Result<Self, Error> {
-        validate_parameters("/", &parameters)?;
+    fn from_flows(flows: Vec<Spec>, bunch: Bunch) -> Result<Self, Error> {
+        if matches!(bunch.name.as_str(), "." | "..") || bunch.name.contains(['/', ':', '\0']) {
+            return Err(invalid("/", "invalid_structure"));
+        }
+        validate_parameters("/", &bunch.parameters)?;
         let mut engine = Self {
-            parameters,
+            bunch,
             nodes: Vec::new(),
             index: HashMap::new(),
             begun: Default::default(),
@@ -177,6 +193,7 @@ impl Engine {
             || matches!(spec.name.as_str(), "." | "..")
             || spec.name.contains(['/', ':', '\0'])
             || !spec.flows.is_empty()
+            || (spec.type_id != Kind::Shell && spec.script_path.is_some())
         {
             return Err(invalid(&path, "invalid_structure"));
         }
@@ -186,7 +203,7 @@ impl Engine {
         }
         match (parent, spec.type_id) {
             (None, Kind::Flow) | (Some(_), Kind::Container) => {}
-            (Some(_), Kind::Task) if spec.children.is_empty() => {}
+            (Some(_), Kind::Task | Kind::Shell) if spec.children.is_empty() => {}
             _ => return Err(invalid(&path, "unsupported_node")),
         }
         let id = self.nodes.len();
@@ -330,6 +347,7 @@ impl Engine {
             cursor = node.parent;
         }
         Ok(self
+            .bunch
             .parameters
             .iter()
             .find(|p| p.name == name)

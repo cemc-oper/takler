@@ -1,4 +1,4 @@
-use crate::{Engine, Error, Id, Kind, Node, Status};
+use crate::{Engine, Error, Id, Node, Status};
 use serde::{Deserialize, Serialize};
 
 /// A local attempt number is scoped to this engine. It is never a credential.
@@ -68,7 +68,7 @@ impl Engine {
         let node = &mut self.nodes[id];
         if !accepts_report(
             node.status,
-            node.kind() == Kind::Task,
+            node.kind().is_task(),
             node.execution.attempt,
             attempt,
         ) {
