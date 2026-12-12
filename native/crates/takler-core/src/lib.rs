@@ -9,7 +9,7 @@ mod changes;
 pub use admission::{Decision, decide};
 pub use changes::{Change, ChangeBatch, Fields, FrozenNode, RuntimeVersion};
 mod dispatch;
-pub use dispatch::{Outcome, Slice, Ticket};
+pub use dispatch::{Cursor, Outcome, Progress, Slice, Ticket};
 mod control;
 mod execution;
 pub mod recovery;
@@ -156,7 +156,7 @@ pub struct Engine {
     journal: changes::Journal,
     bunch: Bunch,
     last_attempt: u64,
-    round: Option<std::ops::Range<Id>>,
+    round: Option<Cursor>,
     pending: Option<(Id, Ticket, bool)>,
 }
 
