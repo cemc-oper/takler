@@ -11,7 +11,7 @@ from takler.serialization import NodeRegistration
 from takler.serialization.builder import build_definition, walk
 from takler.serialization.definition import export_definition
 from takler.serialization.registry import builtin_registry
-from native.tests.python.test_binding import Host
+from native.tools.reference.replay import Host
 
 
 def document(root, registry=None):

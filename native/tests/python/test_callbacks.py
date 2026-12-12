@@ -1,6 +1,6 @@
 import pytest
 
-from native.tests.python.test_binding import Host
+from native.tools.reference.replay import Host
 from native.tests.python.test_node_api import document
 from takler.core import Bunch
 

@@ -94,9 +94,11 @@ def cases():
     )
 
 
-def trace(document, commands):
+def trace(document, commands, *, record_slices=False):
     bunch = build_definition(document)
     scheduler = Scheduler(bunch)
+    if record_slices and scheduler.core_backend.name != "python":
+        raise RuntimeError("shadow capture requires a Python writer")
     flow = bunch.find_flow("chain")
     limit = flow.find_limit("work")
     attempts = {}
@@ -112,11 +114,20 @@ def trace(document, commands):
             elif op == "scan":
                 command["tick"] = tick
                 when = flow.calendar.initial_real_time + timedelta(seconds=tick)
+                if record_slices:
+                    command["slices"] = []
                 for _ in scheduler._flow_work(flow.name, flow, when):
+                    outcomes = []
                     for t in flow.children:
                         if t.attempt_id and t.attempt_id not in attempts:
                             attempts[t.attempt_id] = len(attempts) + 1
                             submitted.append(t.node_path)
+                            if record_slices:
+                                outcomes.append([t.node_path, t.state.node_status.name])
+                    if record_slices:
+                        command["slices"].append({"budget": 1, "outcomes": outcomes})
+                if record_slices:
+                    command["clock"] = flow.calendar.flow_time.isoformat()
             else:
                 path = "/chain/" + args[0]
                 attempt = STALE if "stale" in args else bunch.find_node(path).attempt_id
