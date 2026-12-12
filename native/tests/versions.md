@@ -56,3 +56,31 @@ the channel. Reopening retries from the prior revision, matches full detail,
 then forces history expiry and a clean baseline. The test lowers the byte
 target while retaining the 2,048-node protocol capability. Lowering that
 advertised literal in an initial test setup correctly failed validation.
+
+## Reader lifetime
+
+Run `TAKLER_CORE_BACKEND=rust .venv/bin/python -B native/benches/retention.py`
+in a fresh Linux process. With 3,000 tasks and four cycles, a slow reader,
+a second abandoned reader and a later writer held two distinct old roots.
+The third lease was refused. The oldest reader's next page kept its original
+revision. An explicit cancellation left one old root, then the actual service
+timer released the other. Weak references and garbage collection measured
+reachability. The process sampled RSS from procfs.
+
+| Phase | Old roots | Full leases | Summary pagesets / query leases | Lease bytes | Cache bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two readers | 2 | 2 | 1 / 1 | 21,678,808 | 228,547 to 516,130 |
+| After cancellation | 1 | 1 | 1 / 1 | 10,839,402 | 516,130 |
+| Idle expiry | 0 | 0 | 0 / 0 | 0 | 516,130 |
+| Close | 0 | 0 | 0 / 0 | 0 | 0 |
+
+Idle expiry was observed about 1.01 seconds after the two-reader sample with
+one-second test timers. The cache stopped growing at 670 entries. RSS rose
+from 96,564 KiB to 102,780 KiB at close. Releasing references does not promise
+an immediate return of allocator pages to the OS. This short test cannot
+establish steady-state memory behavior.
+
+60 transport, lease, reuse and delta checks plus 23 pinned-page checks passed.
+Both socket transports abandoned a stream with a 600 ms test timeout, then
+verified a late cursor failed and the old version was gone. Cancelling a live
+worker kept its slot and version until it finished. No production TTL changed.

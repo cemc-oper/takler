@@ -135,3 +135,44 @@ def test_disconnected_delta_keeps_watermark_until_retry(
         fresh = query.read_snapshot()
         assert fresh.revision == server.version_store.pin().state_version
         assert fresh.get("/f/a").suspended and not fresh.get("/f/b").suspended
+
+
+@pytest.mark.parametrize("transport", ["grpc", "http"])
+def test_abandoned_reader_releases_old_version_on_idle_timeout(
+    tmp_path, monkeypatch, transport
+):
+    import threading
+    import weakref
+
+    from takler.protocol.query_v1 import FullSnapshotRequest
+    from takler.server import full_snapshot
+
+    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+    monkeypatch.setattr(full_snapshot, "IDLE_SECONDS", 0.6)
+    monkeypatch.setattr(full_snapshot, "COMPACT_PAGE_TARGET_BYTES", 5400)
+    request = FullSnapshotRequest(kind="full_snapshot_request", schema_version=1)
+    with live_query(tmp_path, transport) as (server, client):
+        reply = client.transport.query(request)
+        assert reply.kind == "full_snapshot_page" and reply.next_cursor
+        full = server.query_service.full_snapshots
+        released = threading.Event()
+        old = weakref.ref(
+            full._leases[reply.full_snapshot_id].version, lambda _: released.set()
+        )
+        client.close_channel()
+        # Write through a new connection. The old lease has not been cancelled.
+        client.start()
+        assert client.run_command_suspend(node_path=["/f/a"]).flag == 0
+        assert client.query_client.read_snapshot().get("/f/a").suspended
+        assert old() is not server.version_store.current
+        assert released.wait(4)
+        assert old() is None and reply.full_snapshot_id not in full._leases
+        late = client.transport.query(
+            request.model_copy(
+                update={
+                    "full_snapshot_id": reply.full_snapshot_id,
+                    "cursor": reply.next_cursor,
+                }
+            )
+        )
+        assert late.code == "snapshot_expired"

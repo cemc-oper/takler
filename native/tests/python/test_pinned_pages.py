@@ -88,3 +88,46 @@ def test_only_root_can_supply_a_host_record(service):
     from_pin = source.public(root.state_version, labels)
     for row in root.iter_nodes():
         assert from_pin.upserts([row.path])[0][0] == row.summary
+
+
+def test_cancelled_full_worker_finishes_before_releasing_its_pin(service, monkeypatch):
+    import asyncio
+    import gc
+    import threading
+    import weakref
+
+    from takler.protocol.query_v1 import FullSnapshotRequest
+
+    full = service.query_service.full_snapshots
+    entered = threading.Event()
+    proceed = threading.Event()
+    render = full._render_page
+
+    def delayed(lease):
+        entered.set()
+        assert proceed.wait(5)
+        return render(lease)
+
+    async def cancel():
+        request = FullSnapshotRequest(kind="full_snapshot_request", schema_version=1)
+        pinned = weakref.ref(service.version_store.pin())
+        worker = asyncio.create_task(full.page(request))
+        try:
+            assert await asyncio.to_thread(entered.wait, 3)
+            service.bunch.find_node("/a/group/n0").suspend()
+            assert service.version_store.pin() is not pinned()
+            worker.cancel()
+            await asyncio.sleep(0)
+            assert full._waiting == 1 and not worker.done()
+            assert pinned() is not None
+        finally:
+            proceed.set()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
+        assert not full._waiting and not full._leases
+        return pinned
+
+    monkeypatch.setattr(full, "_render_page", delayed)
+    old = asyncio.run(cancel())
+    gc.collect()
+    assert old() is None
