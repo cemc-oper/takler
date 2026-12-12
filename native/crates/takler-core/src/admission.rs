@@ -23,36 +23,57 @@ pub fn decide(
     trigger: impl FnOnce() -> Option<bool>,
     capacity: impl FnOnce() -> Option<bool>,
 ) -> Decision {
+    check(
+        task,
+        status,
+        suspended,
+        || time,
+        || Ok(completion()),
+        || Ok(trigger()),
+        capacity,
+    )
+    .expect("observation-only decisions cannot fail")
+}
+
+pub(super) fn check(
+    task: bool,
+    status: Status,
+    suspended: bool,
+    time: impl FnOnce() -> Option<bool>,
+    completion: impl FnOnce() -> Result<Option<bool>, crate::Error>,
+    trigger: impl FnOnce() -> Result<Option<bool>, crate::Error>,
+    capacity: impl FnOnce() -> Option<bool>,
+) -> Result<Decision, crate::Error> {
     use Decision::*;
     if suspended || (task && !matches!(status, Status::Queued | Status::Aborted)) {
-        return Skip;
+        return Ok(Skip);
     }
-    match time {
-        None => return Time,
-        Some(false) => return Skip,
+    match time() {
+        None => return Ok(Time),
+        Some(false) => return Ok(Skip),
         _ => {}
     }
-    match completion() {
-        None => return Completion,
-        Some(true) => return Complete,
+    match completion()? {
+        None => return Ok(Completion),
+        Some(true) => return Ok(Complete),
         _ => {}
     }
-    match trigger() {
-        None => return Trigger,
-        Some(false) => return Skip,
+    match trigger()? {
+        None => return Ok(Trigger),
+        Some(false) => return Ok(Skip),
         _ => {}
     }
     if !task {
-        return Descend;
+        return Ok(Descend);
     }
     if status != Status::Queued {
-        return Skip;
+        return Ok(Skip);
     }
-    match capacity() {
+    Ok(match capacity() {
         None => Capacity,
         Some(true) => Submit,
         Some(false) => Skip,
-    }
+    })
 }
 
 #[test]

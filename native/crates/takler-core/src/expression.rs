@@ -214,6 +214,30 @@ impl Engine {
             .unwrap_or_default())
     }
 
+    /// Direct Expression.set_free/clear_free also apply to the completion
+    /// condition. Node.free_dependencies only frees the ordinary condition.
+    pub fn set_trigger_free(
+        &mut self,
+        key: NodeKey,
+        complete: bool,
+        value: bool,
+    ) -> Result<(), Error> {
+        let id = self.slot(key)?;
+        let n = &mut self.nodes[id];
+        let free = if complete && n.spec.complete_trigger.is_some() {
+            &mut n.runtime.free_complete_trigger
+        } else if !complete && n.spec.trigger.is_some() {
+            &mut n.runtime.free_trigger
+        } else {
+            return Err(Error::State("missing expression"));
+        };
+        if *free != value {
+            *free = value;
+            self.mark(id, crate::Fields::RUNTIME);
+        }
+        Ok(())
+    }
+
     pub fn update(
         &mut self,
         source: &str,

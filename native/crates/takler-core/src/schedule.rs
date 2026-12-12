@@ -34,29 +34,44 @@ impl Engine {
             })
     }
 
+    fn time_ready(&self, id: Id) -> bool {
+        let n = &self.nodes[id];
+        n.minutes.is_empty()
+            || n.runtime.time_free.contains(&true)
+            || self
+                .flow_state(id)
+                .observed_minute
+                .is_some_and(|m| n.minutes.contains(&m))
+    }
+
+    /// Local dependency checks may complete a node but never start a job.
+    pub fn check_dependencies(&mut self, key: crate::NodeKey) -> Result<bool, Error> {
+        let id = self.slot(key)?;
+        Ok(matches!(
+            self.check_node(id)?,
+            crate::Decision::Descend | crate::Decision::Submit
+        ))
+    }
+
     pub(super) fn admission(&mut self, id: Id) -> Result<crate::Decision, Error> {
+        if !self.started(id) || !self.service.running() {
+            return Ok(crate::Decision::Skip);
+        }
+        self.check_node(id)
+    }
+
+    fn check_node(&mut self, id: Id) -> Result<crate::Decision, Error> {
         use crate::Decision;
         let node = &self.nodes[id];
-        let failure = std::cell::Cell::new(None);
-        let evaluate = |complete| match self.test_trigger(id, complete) {
-            Ok(v) => Some(v),
-            Err(error) => {
-                failure.set(Some(error));
-                None
-            }
-        };
-        let action = crate::decide(
+        let action = crate::admission::check(
             node.kind().is_task(),
             node.runtime.status,
-            !self.started(id) || !self.service.running() || node.runtime.suspended,
-            Some(node.minutes.is_empty() || node.runtime.time_free.contains(&true)),
-            || evaluate(true),
-            || evaluate(false),
+            node.runtime.suspended,
+            || Some(self.time_ready(id)),
+            || self.test_trigger(id, true).map(Some),
+            || self.test_trigger(id, false).map(Some),
             || Some(self.capacity_available(id)),
-        );
-        if let Some(error) = failure.into_inner() {
-            return Err(error);
-        }
+        )?;
         if action == Decision::Complete {
             if !self.nodes[id].runtime.complete_triggered {
                 self.nodes[id].runtime.complete_triggered = true;

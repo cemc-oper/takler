@@ -114,10 +114,15 @@ impl Engine {
             return Err(Error::State("invalid flow time"));
         }
         if self.started(root) && self.service.running() {
+            let current = hour * 60 + minute;
+            if self.flow_state(root).observed_minute != Some(current) {
+                self.flow_state_mut(root).observed_minute = Some(current);
+                self.mark(root, crate::Fields::RUNTIME);
+            }
             let end = self.nodes[root].end;
             for node in &mut self.nodes[root..end] {
                 for (free, expected) in node.runtime.time_free.iter_mut().zip(&node.minutes) {
-                    if !*free && *expected == hour * 60 + minute {
+                    if !*free && *expected == current {
                         *free = true;
                         self.journal.mark(&node.path, crate::Fields::RUNTIME);
                     }

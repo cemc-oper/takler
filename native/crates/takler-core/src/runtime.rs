@@ -93,6 +93,7 @@ pub struct FlowState {
     pub begun: bool,
     pub definition_generation: Option<String>,
     pub calendar: CalendarState,
+    pub(super) observed_minute: Option<u16>,
 }
 
 /// Private material never derives Serialize or a value-revealing Debug.
