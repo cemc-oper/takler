@@ -44,3 +44,15 @@ The explicit Rust service selection passed 130 checks with the release wheel, in
 Two jobs shared a token. The tests checked generated script and output paths, event and meter reports, a start ledger, sidecar status, requeue before deferred spawn, missing source, restart and lost acknowledgement. A genuine child report reconciled an uncertain submission. An old callback could neither abort a new attempt nor clear a pending acknowledgement. Inline tests ran before, body and after callbacks in order and admitted the next task after completion.
 
 Immediately before spawning a process the host still checks its local launch token and attachment. The live engine checks the generation, attempt, service state, begun flag, capacity and exact reservation. A registry rebuild for an unrelated Flow leaves a retained job eligible. A lost reservation prevents that job from starting. A result already classified as uncertain retains its reservation until confirmation.
+
+## Startup and fixed read handoff
+
+`test_handoff.py` starts the same Python server with zero or two local flows.
+A fresh start runs local work once. A valid primary or backup replaces the
+whole registry, including a colliding path, and holds scheduling for recovery.
+Two corrupt files prevent scheduler startup and remain untouched on shutdown.
+Readers and the final save use the same immutable root. Direct restore outside
+startup also invalidates the whole root while existing readers keep the old one.
+
+The Rust run passed 150 checks across handoff, lifecycle, recovery, versions,
+background and final saves, restore, capture validation and periodic writes.

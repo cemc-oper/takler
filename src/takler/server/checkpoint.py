@@ -1291,6 +1291,14 @@ class CheckpointManager:
                 f"from checkpoint file {path}."
             )
             self._verify_server_address(snapshot)
+            scheduler = getattr(self, "query_scheduler", None)
+            if scheduler is not None:
+                # A restored tree supersedes the entire preloaded definition,
+                # including paths missing from the file. Invalidate the old
+                # root even when a caller restores outside TaklerServer.start.
+                scheduler.last_checkpoint_at = saved_at
+                scheduler.restore_summary = self.restore_summary
+                scheduler.notify_query_change("/", invalidate=True)
             return True
 
         if recovery_mode:

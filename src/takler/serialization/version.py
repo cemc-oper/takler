@@ -650,7 +650,7 @@ class VersionStore:
         if self._needs_rebuild:
             return
         encoded = len(path.encode("utf-8"))
-        if encoded > 4096:
+        if encoded > 4096 or (path == "/" and invalidate):
             self._needs_rebuild = True
             self._pending.clear()
             return
