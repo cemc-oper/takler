@@ -40,3 +40,4 @@ See the [transport matrix](tests/transport-matrix.md) and [application regressio
 The [capacity protocol](benches/acceptance.md) freezes the workloads, observation windows, resource limits and rollout criteria before timing the candidate.
 The [timing report](benches/timing.md) separates 100k scheduling, loopback reads, fixed saves and actual Shell startup. The opt-in service scan regressed on this load. Keep Python as the default.
 The [five capacity runs](benches/capacity.md) passed their scenario checks, including two hours of mixed load. The large-tree stalls and child CLI tails exceed the joint rollout limits.
+The [local package matrix](tests/release.md) covers upgrades, default and opt-in restarts, independent extension removal and incompatible service code on CPython 3.11–3.14.
