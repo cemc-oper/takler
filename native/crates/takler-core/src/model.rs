@@ -20,9 +20,11 @@ pub enum Kind {
     Flow,
     #[serde(rename = "takler.task")]
     Task,
+    #[serde(rename = "takler.container")]
+    Container,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     pub kind: String,
@@ -31,7 +33,7 @@ pub struct Definition {
 }
 
 /// Only the supported subset of a validated DefinitionDocument v1 is admitted.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
     pub name: String,
@@ -40,11 +42,36 @@ pub struct Spec {
     pub flows: Vec<Spec>,
     #[serde(default)]
     pub children: Vec<Spec>,
+    #[serde(default)]
+    pub user_parameters: Vec<Parameter>,
+    #[serde(default = "queued")]
+    pub default_node_status: Status,
     pub trigger: Option<String>,
     #[serde(default)]
     pub limits: Vec<LimitSpec>,
     #[serde(default)]
     pub in_limits: Vec<Need>,
+}
+
+fn queued() -> Status {
+    Status::Queued
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Value {
+    Bool(bool),
+    Integer(i64),
+    Float(f64),
+    Text(String),
+    Null,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Parameter {
+    pub name: String,
+    pub value: Value,
 }
 
 impl Spec {
@@ -53,13 +80,13 @@ impl Spec {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LimitSpec {
     pub name: String,
     pub limit: u32,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Need {
     pub limit_name: String,

@@ -6,7 +6,7 @@ mod model;
 pub use execution::{Execution, Report};
 mod schedule;
 use model::Limit;
-pub use model::{Definition, Kind, Spec, Status};
+pub use model::{Definition, Kind, Parameter, Spec, Status, Value};
 use std::collections::{BTreeMap, HashMap};
 
 /// Internal indices are local to one definition. Public operations use paths.
@@ -41,12 +41,34 @@ fn invalid(path: &str, reason: &'static str) -> Error {
     }
 }
 
+fn validate_parameters(path: &str, params: &[Parameter]) -> Result<(), Error> {
+    let mut names = std::collections::HashSet::new();
+    for p in params {
+        if p.name.is_empty()
+            || !names.insert(&p.name)
+            || matches!(
+                p.name.to_ascii_uppercase().as_str(),
+                "TAKLER_PASS"
+                    | "TAKLER_SECRET"
+                    | "TAKLER_ATTEMPT_ID"
+                    | "TAKLER_HOST"
+                    | "TAKLER_PORT"
+            )
+        {
+            return Err(invalid(path, "invalid_parameter"));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub struct Node {
     path: String,
     spec: Spec,
     status: Status,
     parent: Option<Id>,
+    flow: Id,
+    end: Id,
     generation: u64,
     execution: Execution,
     prerequisites: Vec<Id>,
@@ -78,6 +100,7 @@ pub struct Engine {
     nodes: Vec<Node>,
     index: HashMap<String, Id>,
     begun: bool,
+    parameters: Vec<Parameter>,
     last_attempt: u64,
 }
 
@@ -87,22 +110,24 @@ impl Engine {
             return Err(invalid("/", "unsupported_version"));
         }
         let mut root = definition.root;
-        let flow = match root.type_id {
-            Kind::Bunch
-                if root.flows.len() == 1 && root.children.is_empty() && !root.has_attributes() =>
-            {
-                root.flows.pop().unwrap()
+        let (flows, parameters) = match root.type_id {
+            Kind::Bunch if root.children.is_empty() && !root.has_attributes() => {
+                (std::mem::take(&mut root.flows), root.user_parameters)
             }
-            Kind::Flow => root,
+            Kind::Flow => (vec![root], Vec::new()),
             _ => return Err(invalid("/", "unsupported_root")),
         };
+        validate_parameters("/", &parameters)?;
         let mut engine = Self {
+            parameters,
             nodes: Vec::new(),
             index: HashMap::new(),
             begun: false,
             last_attempt: 0,
         };
-        engine.insert(flow, None, 1)?;
+        for (number, flow) in flows.into_iter().enumerate() {
+            engine.insert(flow, None, (number + 1) as u64)?;
+        }
         engine.bind()?;
         Ok(engine)
     }
@@ -120,9 +145,13 @@ impl Engine {
         {
             return Err(invalid(&path, "invalid_structure"));
         }
+        validate_parameters(&path, &spec.user_parameters)?;
+        if !matches!(spec.default_node_status, Status::Queued | Status::Complete) {
+            return Err(invalid(&path, "invalid_default"));
+        }
         match (parent, spec.type_id) {
-            (None, Kind::Flow) if spec.trigger.is_none() && spec.in_limits.is_empty() => {}
-            (Some(_), Kind::Task) if spec.children.is_empty() && spec.limits.is_empty() => {}
+            (None, Kind::Flow) | (Some(_), Kind::Container) => {}
+            (Some(_), Kind::Task) if spec.children.is_empty() => {}
             _ => return Err(invalid(&path, "unsupported_node")),
         }
         let id = self.nodes.len();
@@ -145,6 +174,8 @@ impl Engine {
             spec,
             status: Status::Unknown,
             parent,
+            flow: parent.map(|p| self.nodes[p].flow).unwrap_or(id),
+            end: id + 1,
             generation,
             execution: Execution::default(),
             prerequisites: Vec::new(),
@@ -155,6 +186,7 @@ impl Engine {
         for child in children {
             self.insert(child, Some(id), generation)?;
         }
+        self.nodes[id].end = self.nodes.len();
         Ok(())
     }
 
@@ -165,17 +197,10 @@ impl Engine {
             if let Some(expression) = &node.spec.trigger {
                 for term in expression.split(" and ") {
                     let name = term
-                        .strip_prefix("./")
-                        .and_then(|s| s.strip_suffix(" == complete"))
-                        .filter(|s| !s.contains([' ', '/']))
+                        .strip_suffix(" == complete")
+                        .filter(|n| !n.contains(' '))
                         .ok_or_else(|| invalid(&node.path, "unsupported_trigger"))?;
-                    let path = format!("{}/{}", self.nodes[node.parent.unwrap()].path, name);
-                    dependencies.push(
-                        *self
-                            .index
-                            .get(&path)
-                            .ok_or_else(|| invalid(&node.path, "unresolved_reference"))?,
-                    );
+                    dependencies.push(self.resolve(id, name)?);
                 }
             }
             let mut needs = Vec::new();
@@ -198,6 +223,52 @@ impl Engine {
         Ok(())
     }
 
+    fn resolve(&self, id: Id, name: &str) -> Result<Id, Error> {
+        let owner = &self.nodes[id];
+        let bad = || invalid(owner.path(), "unresolved_reference");
+        if name.starts_with('/') {
+            return self.index.get(name).copied().ok_or_else(bad);
+        }
+        let mut cursor = owner.parent;
+        for segment in name.split('/') {
+            match segment {
+                "." => {}
+                "" => return Err(bad()),
+                ".." => cursor = Some(self.nodes[cursor.ok_or_else(bad)?].parent.ok_or_else(bad)?),
+                other => {
+                    let parent = cursor.map_or("", |p| self.nodes[p].path());
+                    cursor = Some(
+                        *self
+                            .index
+                            .get(&format!("{parent}/{other}"))
+                            .ok_or_else(bad)?,
+                    );
+                }
+            }
+        }
+        cursor.ok_or_else(bad)
+    }
+
+    pub fn find_relative(&self, owner: &str, name: &str) -> Result<&Node, Error> {
+        Ok(&self.nodes[self.resolve(self.id(owner)?, name)?])
+    }
+
+    pub fn parameter(&self, path: &str, name: &str) -> Result<Option<&Value>, Error> {
+        let mut cursor = Some(self.id(path)?);
+        while let Some(id) = cursor {
+            let node = &self.nodes[id];
+            if let Some(p) = node.spec.user_parameters.iter().find(|p| p.name == name) {
+                return Ok(Some(&p.value));
+            }
+            cursor = node.parent;
+        }
+        Ok(self
+            .parameters
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| &p.value))
+    }
+
     pub fn nodes(&self) -> impl Iterator<Item = &Node> {
         self.nodes.iter()
     }
@@ -215,9 +286,17 @@ impl Engine {
             return Err(Error::State("already begun"));
         }
         for id in 0..self.nodes.len() {
-            self.nodes[id].status = Status::Queued;
+            let status = if self.nodes[id]
+                .parent
+                .is_some_and(|p| self.nodes[p].status == Status::Complete)
+            {
+                Status::Complete
+            } else {
+                self.nodes[id].spec.default_node_status
+            };
+            self.nodes[id].status = status;
             if let Some(p) = self.nodes[id].parent {
-                self.nodes[p].child_counts[Status::Queued as usize] += 1;
+                self.nodes[p].child_counts[status as usize] += 1;
             }
         }
         self.begun = true;

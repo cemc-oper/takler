@@ -34,14 +34,21 @@ impl Engine {
 
     fn ready(&self, id: Id) -> bool {
         let node = &self.nodes[id];
-        self.begun
-            && node.kind() == Kind::Task
-            && node.status == Status::Queued
-            && node
+        if !self.begun || node.kind() != Kind::Task || node.status != Status::Queued {
+            return false;
+        }
+        let mut cursor = Some(id);
+        while let Some(i) = cursor {
+            if !self.nodes[i]
                 .prerequisites
                 .iter()
                 .all(|&dep| self.nodes[dep].status == Status::Complete)
-            && self.capacity_available(id)
+            {
+                return false;
+            }
+            cursor = self.nodes[i].parent
+        }
+        self.capacity_available(id)
     }
 
     /// Visit in definition order. The offline executor accepts each submission
