@@ -40,11 +40,14 @@ impl Engine {
                     .ok_or(Error::State("flow generation exhausted"))?;
                 self.insert(flow, None, self.last_generation)?;
             }
-            self.bind_from(first)
+            self.bind_from(first, &mut |_| {})
         })();
         if result.is_err() {
             for node in self.nodes.drain(first..) {
-                self.index.remove(&node.path);
+                // A duplicate can refer to a previously published index entry.
+                if self.index.get(&node.path).is_some_and(|&id| id >= first) {
+                    self.index.remove(&node.path);
+                }
                 self.slots.remove(&node.serial);
             }
             self.last_serial = serial;

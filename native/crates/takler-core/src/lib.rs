@@ -143,8 +143,24 @@ pub struct Engine {
     pending: Option<(Id, Ticket, bool)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildStep {
+    Layout,
+    Index,
+    Expressions,
+    Resources,
+}
+
 impl Engine {
     pub fn new(definition: Definition) -> Result<Self, Error> {
+        Self::build_observed(definition, |_| {})
+    }
+
+    /// Report construction boundaries without introducing a clock into the core.
+    pub fn build_observed(
+        definition: Definition,
+        mut observe: impl FnMut(BuildStep),
+    ) -> Result<Self, Error> {
         if definition.kind != "takler.definition" || definition.schema_version != 1 {
             return Err(invalid("/", "unsupported_version"));
         }
@@ -168,9 +184,16 @@ impl Engine {
             Kind::Flow => (vec![root], Bunch::default()),
             _ => return Err(invalid("/", "unsupported_root")),
         };
-        Self::from_flows(flows, bunch)
+        Self::build(flows, bunch, &mut observe)
     }
     fn from_flows(flows: Vec<Spec>, bunch: Bunch) -> Result<Self, Error> {
+        Self::build(flows, bunch, &mut |_| {})
+    }
+    fn build(
+        flows: Vec<Spec>,
+        bunch: Bunch,
+        observe: &mut impl FnMut(BuildStep),
+    ) -> Result<Self, Error> {
         if matches!(bunch.name.as_str(), "." | "..") || bunch.name.contains(['/', ':', '\0']) {
             return Err(invalid("/", "invalid_structure"));
         }
@@ -192,7 +215,8 @@ impl Engine {
         for (number, flow) in flows.into_iter().enumerate() {
             engine.insert(flow, None, (number + 1) as u64)?;
         }
-        engine.bind_from(0)?;
+        observe(BuildStep::Layout);
+        engine.bind_from(0, observe)?;
         Ok(engine)
     }
 
@@ -223,9 +247,6 @@ impl Engine {
             _ => return Err(invalid(&path, "unsupported_node")),
         }
         let id = self.nodes.len();
-        if self.index.contains_key(&path) {
-            return Err(invalid(&path, "duplicate_name"));
-        }
         let children = std::mem::take(&mut spec.children);
         let mut limits = BTreeMap::new();
         for item in &spec.limits {
@@ -259,8 +280,6 @@ impl Engine {
             .last_serial
             .checked_add(1)
             .ok_or(Error::State("node identity exhausted"))?;
-        self.slots.insert(self.last_serial, id);
-        self.index.insert(path.clone(), id);
         self.nodes.push(Node {
             serial: self.last_serial,
             minutes,
@@ -297,11 +316,31 @@ impl Engine {
         Ok(())
     }
 
-    fn bind_from(&mut self, first: Id) -> Result<(), Error> {
+    fn bind_from(&mut self, first: Id, observe: &mut impl FnMut(BuildStep)) -> Result<(), Error> {
+        self.index.reserve(self.nodes.len() - first);
+        self.slots.reserve(self.nodes.len() - first);
+        for (id, node) in self.nodes.iter().enumerate().skip(first) {
+            match self.index.entry(node.path.clone()) {
+                std::collections::hash_map::Entry::Occupied(_) => {
+                    return Err(invalid(&node.path, "duplicate_name"));
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(id);
+                }
+            }
+            self.slots.insert(node.serial, id);
+        }
+        observe(BuildStep::Index);
         for id in first..self.nodes.len() {
             let node = &self.nodes[id];
             let trigger = self.compile(id, node.spec.trigger.as_deref())?;
             let complete = self.compile(id, node.spec.complete_trigger.as_deref())?;
+            self.nodes[id].trigger = trigger;
+            self.nodes[id].complete = complete;
+        }
+        observe(BuildStep::Expressions);
+        for id in first..self.nodes.len() {
+            let node = &self.nodes[id];
             let mut needs = Vec::new();
             let mut declared = std::collections::HashSet::new();
             for need in &node.spec.in_limits {
@@ -340,10 +379,9 @@ impl Engine {
             }
             let mut seen = std::collections::HashSet::new();
             needs.retain(|(owner, name, _)| seen.insert((*owner, name.clone())));
-            self.nodes[id].trigger = trigger;
-            self.nodes[id].complete = complete;
             self.nodes[id].resources = needs;
         }
+        observe(BuildStep::Resources);
         Ok(())
     }
 
