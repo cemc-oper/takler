@@ -272,7 +272,11 @@ impl Engine {
     }
 
     fn build_candidate(&self, definitions: Vec<Spec>, fresh: Option<&str>) -> Result<Self, Error> {
-        let mut candidate = Self::from_flows(definitions, self.bunch.clone())?;
+        let mut bunch = self.bunch.clone();
+        for limit in bunch.limits.values_mut() {
+            *limit = crate::Limit::new(limit.capacity);
+        }
+        let mut candidate = Self::from_flows(definitions, bunch)?;
         let new_root = fresh.map(|p| candidate.id(p)).transpose()?;
         let inserted = new_root
             .map(|id| id..candidate.nodes[id].end)

@@ -19,6 +19,12 @@ struct Walk {
 struct Layout {
     definition: Definition,
     #[serde(default)]
+    flat: Vec<(Option<usize>, takler_core::Spec)>,
+    #[serde(default)]
+    pools: Vec<(String, u32)>,
+    #[serde(default)]
+    usage: Vec<(Option<usize>, String, u32, Vec<String>)>,
+    #[serde(default)]
     previous: Vec<(usize, usize)>,
     #[serde(default)]
     fields: Vec<(usize, String, usize, takler_core::Value)>,
@@ -26,6 +32,8 @@ struct Layout {
     causes: Vec<takler_core::HaltCause>,
     #[serde(default)]
     stopping: bool,
+    #[serde(default)]
+    halted: bool,
     #[serde(default)]
     hooks: Vec<usize>,
     deferred: Vec<(usize, bool, String)>,
@@ -35,6 +43,7 @@ struct Layout {
 pub struct LiveCore {
     pub(super) engine: Engine,
     hooks: HashSet<NodeKey>,
+    pools: Vec<String>,
     pub(super) keys: Vec<NodeKey>,
     pub(super) calls: u64,
     pub(super) input_bytes: u64,
@@ -44,10 +53,14 @@ pub struct LiveCore {
 impl LiveCore {
     fn from_layout(layout: Layout, bytes: usize, old: Option<&Self>) -> Result<Self, Error> {
         let mut engine = Engine::from_builder(layout.definition)?;
-        let keys: Vec<_> = engine
-            .nodes()
-            .map(|n| engine.key(n.path()))
-            .collect::<Result<_, _>>()?;
+        if !layout.flat.is_empty() {
+            engine.append_preorder(layout.flat)?;
+        }
+        let pools = layout.pools.iter().map(|p| p.0.clone()).collect();
+        if !layout.pools.is_empty() {
+            engine.set_bunch_limits(layout.pools)?;
+        }
+        let keys: Vec<_> = engine.preorder_keys().collect();
         for (index, complete, text) in layout.deferred {
             let key = *keys
                 .get(index)
@@ -70,27 +83,49 @@ impl LiveCore {
         for (i, name, pos, v) in layout.fields {
             engine.set_local_field(get(i)?, &name, pos, v)?;
         }
-        for cause in layout.causes {
-            engine.set_halt(cause, true);
-        }
-        if layout.stopping {
-            engine.begin_shutdown();
-        }
+        engine.configure_service(layout.causes, layout.halted, layout.stopping)?;
         let hooks = layout
             .hooks
             .into_iter()
             .map(get)
             .collect::<Result<_, _>>()?;
         engine.audit_resources()?;
+        for (owner, name, used, paths) in layout.usage {
+            engine.restore_usage(owner.map(get).transpose()?, &name, used, paths)?;
+        }
         engine.commit();
         Ok(Self {
             engine,
             hooks,
             keys,
+            pools,
             calls: 1,
             input_bytes: bytes as u64,
             output_bytes: 0,
         })
+    }
+
+    fn limit(&self, index: usize, pos: usize) -> PyResult<(Option<NodeKey>, String)> {
+        let (owner, name) = if index == self.keys.len() {
+            (None, self.pools.get(pos))
+        } else {
+            let key = self.key(index)?;
+            (
+                Some(key),
+                self.engine
+                    .lookup(key)
+                    .map_err(exception)?
+                    .attributes()
+                    .limits
+                    .get(pos)
+                    .map(|l| &l.name),
+            )
+        };
+        Ok((
+            owner,
+            name.cloned()
+                .ok_or_else(|| exception(Error::State("invalid limit index")))?,
+        ))
     }
 
     fn ticket(&self, index: usize, serial: u64) -> PyResult<Ticket> {
@@ -129,9 +164,20 @@ impl LiveCore {
         pos: usize,
     ) -> PyResult<Py<PyAny>> {
         self.calls += 1;
-        let v = self
-            .local_field(self.key(index)?, name, pos)
-            .map_err(exception)?;
+        let v = if index == self.keys.len() {
+            let (_, pool) = self.limit(index, pos)?;
+            match name {
+                "limit" => serde_json::json!(self.engine.bunch_capacity(&pool).map_err(exception)?),
+                "value" => serde_json::json!(self.engine.usage("/", &pool).map_err(exception)?.0),
+                "node_paths" => {
+                    serde_json::json!(self.engine.usage("/", &pool).map_err(exception)?.1)
+                }
+                _ => return Err(exception(Error::State("invalid root field"))),
+            }
+        } else {
+            self.local_field(self.key(index)?, name, pos)
+                .map_err(exception)?
+        };
         self.output_bytes += v.as_str().map_or(8, str::len) as u64;
         crate::fields::python(py, v)
     }
@@ -143,6 +189,18 @@ impl LiveCore {
         value: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         self.calls += 1;
+        if name == "value" || name == "limit" && index == self.keys.len() {
+            let (owner, pool) = self.limit(index, pos)?;
+            return if name == "value" {
+                self.engine
+                    .edit_usage(owner, &pool, "value", "", value.extract()?)
+                    .map_err(exception)
+            } else {
+                self.engine
+                    .set_capacity("/", &pool, value.extract()?)
+                    .map_err(exception)
+            };
+        }
         let v = crate::fields::scalar(value)?;
         self.input_bytes += match &v {
             takler_core::Value::Text(s) => s.len() as u64,
@@ -150,6 +208,21 @@ impl LiveCore {
         };
         self.engine
             .set_local_field(self.key(index)?, name, pos, v)
+            .map_err(exception)
+    }
+
+    fn edit_limit(
+        &mut self,
+        index: usize,
+        pos: usize,
+        op: &str,
+        path: &str,
+        tokens: u32,
+    ) -> PyResult<()> {
+        self.calls += 1;
+        let (owner, pool) = self.limit(index, pos)?;
+        self.engine
+            .edit_usage(owner, &pool, op, path, tokens)
             .map_err(exception)
     }
 
@@ -204,6 +277,9 @@ impl LiveCore {
                 "reset" => e.reset_node(key, flag)?,
                 "suspend" => e.control(&path, Control::Suspend)?,
                 "resume" => e.control(&path, Control::Resume)?,
+                "status_only" => {
+                    e.set_raw_status(key, status.ok_or(Error::State("missing status"))?)?
+                }
                 "status" => {
                     e.set_status(key, status.ok_or(Error::State("missing status"))?, flag)?
                 }
@@ -228,6 +304,39 @@ impl LiveCore {
             Ok(None)
         })
         .map_err(exception)
+    }
+
+    fn service(&self) -> (Vec<&'static str>, bool, bool) {
+        use takler_core::HaltCause::*;
+        let s = self.engine.service();
+        (
+            s.causes()
+                .iter()
+                .map(|cause| match cause {
+                    Manual => "manual",
+                    Recovery => "recovery",
+                    CheckpointFailure => "checkpoint_failure",
+                })
+                .collect(),
+            s.halted(),
+            s.stopping(),
+        )
+    }
+
+    fn set_service(&mut self, causes: Vec<String>, halted: bool, stopping: bool) -> PyResult<()> {
+        use takler_core::HaltCause::*;
+        let causes = causes
+            .iter()
+            .map(|x| match x.as_str() {
+                "manual" => Ok(Manual),
+                "recovery" => Ok(Recovery),
+                "checkpoint_failure" => Ok(CheckpointFailure),
+                _ => Err(exception(Error::State("unknown halt cause"))),
+            })
+            .collect::<PyResult<_>>()?;
+        self.engine
+            .configure_service(causes, halted, stopping)
+            .map_err(exception)
     }
 
     fn walk(&mut self, index: usize) -> PyResult<Walk> {

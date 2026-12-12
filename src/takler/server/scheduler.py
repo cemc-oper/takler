@@ -82,7 +82,7 @@ class Scheduler:
         zombie_detector: Optional[ZombieDetector] = None,
         query_redacted_parameters: tuple[str, ...] = (),
     ):
-        self.core_backend = select_backend()
+        self.core_backend = select_backend(bunch)
         self.query_redacted_parameters = query_redacted_parameters
         self.query_state_lock = asyncio.Lock()
         self.query_revision = 0

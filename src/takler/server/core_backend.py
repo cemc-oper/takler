@@ -1,15 +1,17 @@
-"""Select one live decision engine before attaching a scheduler to a Bunch."""
+"""Choose one state owner before installing any service observers."""
 
 from importlib import import_module
 import os
 
-from takler.core import NodeContainer, NodeStatus, ServerStatus, Task
-from takler.core.task_node import ensure_synchronous_task
+from takler.core import Flow, ServerStatus
 
 
-def select_backend():
+def select_backend(bunch):
     backend = os.environ.get("TAKLER_CORE_BACKEND", "python")
+    tree = getattr(bunch, "_native_tree", None)
     if backend == "python":
+        if tree is not None:
+            raise RuntimeError("a live Rust Bunch cannot change backend")
         return PythonBackend()
     if backend != "rust":
         raise ValueError("TAKLER_CORE_BACKEND must be python or rust")
@@ -17,10 +19,10 @@ def select_backend():
         native = import_module("takler_core_native")
     except (ImportError, OSError) as exc:
         raise RuntimeError("Rust backend requires takler-core-native") from exc
-    if getattr(native, "SERVICE_API", None) != 1 or not all(
+    if getattr(native, "SERVICE_API", None) != 2 or not all(
         callable(getattr(native, name, None))
         for name in (
-            "select",
+            "LiveCore",
             "accepts_report",
             "launch_allowed",
             "PublicVersion",
@@ -29,11 +31,38 @@ def select_backend():
         )
     ):
         raise RuntimeError("incompatible takler-core-native service API")
-    return RustBackend(native)
+    for method in (
+        "read",
+        "edit_limit",
+        "write",
+        "service",
+        "set_service",
+        "commit",
+        "command",
+        "prepare",
+        "authorize",
+        "settled",
+        "release",
+        "report",
+        "walk",
+        "visit",
+    ):
+        if not callable(getattr(native.LiveCore, method, None)):
+            raise RuntimeError("incompatible takler-core-native service API")
+    if tree is None:
+        if getattr(bunch, "_query_tracker", None) is not None:
+            raise RuntimeError("a live Python Bunch cannot change backend")
+        from takler._native.tree import LiveTree
+
+        tree = LiveTree(bunch, native)
+    elif tree.native is not native:
+        raise RuntimeError("cannot change takler-core-native during service")
+    return RustBackend(native, tree)
 
 
 class PythonBackend:
     name = "python"
+    state_owner = "takler.core.Bunch"
     native = None
     budget = 1
 
@@ -42,118 +71,33 @@ class PythonBackend:
 
 
 class RustBackend:
-    """Keep one mutable host tree. Resolve lazy extension predicates on demand.
-
-    Rust owns admission and identifies the first effect. Apply it synchronously
-    before observing later dependencies. No borrowed node survives a yield.
-    """
+    """The service owns one registry, even when it starts without flows."""
 
     name = "rust"
+    state_owner = "takler_core_native.LiveCore"
 
-    def __init__(self, native):
+    def __init__(self, native, tree):
         self.native = native
+        self.tree = tree
         self.calls = 0
-        self.budget = 1
-
-    @staticmethod
-    def _host_hook(node):
-        expected = Task if isinstance(node, Task) else NodeContainer
-        return not isinstance(node, expected) or any(
-            name in vars(node)
-            or getattr(type(node), name) is not getattr(expected, name)
-            for name in ("resolve_dependencies", "check_dependencies")
-        )
-
-    @staticmethod
-    def _observation(node):
-        task = isinstance(node, Task)
-        if task:
-            ensure_synchronous_task(node)
-        return [
-            task,
-            node.state.node_status.value,
-            node.is_suspended(),
-            None if node.times else True,
-            None if node.complete_trigger_expression is not None else False,
-            None if node.trigger_expression is not None else True,
-            None,
-        ]
-
-    def _select(self, nodes, offset):
-        # Speculate only over inert built-in tasks. Never evaluate a later
-        # expression or extension in advance of a possible earlier effect.
-        if self._host_hook(nodes[offset]):
-            return 1, "extension", nodes[offset]
-        candidates = [tuple(self._observation(nodes[offset]))]
-        for i in range(offset + 1, min(len(nodes), offset + self.budget)):
-            node = nodes[i]
-            if (
-                type(node) is not Task
-                or self._host_hook(node)
-                or node.state.node_status
-                in (
-                    NodeStatus.queued,
-                    NodeStatus.aborted,
-                )
-            ):
-                break
-            candidates.append(
-                (True, node.state.node_status.value, False, None, None, None, None)
-            )
-        self.calls += 1
-        consumed, action = self.native.select(candidates)
-        node = nodes[offset + consumed - 1]
-        while action in ("time", "completion", "trigger", "capacity"):
-            row = list(candidates[consumed - 1])
-            if action == "time":
-                row[3] = bool(node.resolve_time_dependencies())
-            elif action == "completion":
-                row[4] = bool(node.evaluate_complete_trigger())
-            elif action == "trigger":
-                row[5] = bool(node.evaluate_trigger())
-            else:
-                row[6] = bool(node.check_in_limit_up())
-            candidates[consumed - 1] = tuple(row)
-            self.calls += 1
-            _, action = self.native.select([tuple(row)])
-        return consumed, action, node
+        self.budget = 16
 
     def flow_work(self, scheduler, name, flow, now):
         bunch = scheduler.bunch
-
-        def running():
-            return (
-                not bunch._service_stopping
-                and bunch.server_state.status is ServerStatus.running
-                and flow.begun
-                and bunch.flows.get(name) is flow
-            )
-
-        if not running():
+        if (
+            self.tree.closed
+            or bunch.flows.get(name) is not flow
+            or bunch._service_stopping
+            or bunch.server_state.status is ServerStatus.halted
+            or not flow.begun
+        ):
             return
+        self.calls += 1
         flow.update_calendar(now)
-        stack = [([flow], 0)]
-        while stack and running():
-            nodes, index = stack[-1]
-            if index >= len(nodes):
-                stack.pop()
-                continue
-            consumed, action, node = self._select(nodes, index)
-            stack[-1] = (nodes, index + consumed)
-            if action == "descend":
-                stack.append((node.children, 0))
-            elif action == "complete":
-                if not node.is_complete_triggered:
-                    node.is_complete_triggered = True
-                    node.notify_query_change("runtime")
-                node.set_node_status(NodeStatus.complete)
-            elif action == "extension":
-                # Trusted extension resolution is one indivisible host effect.
-                # Its own implementation controls traversal of its subtree.
-                node.resolve_dependencies()
-            elif action == "submit":
-                node.run()
-            elif action != "skip":
-                raise RuntimeError("unexpected native scheduling decision")
-            if node is not flow:
-                yield consumed
+        if not isinstance(flow, Flow):
+            flow.resolve_dependencies()
+            yield 1
+            return
+        for visited in self.tree.steps(flow, lambda: self.budget):
+            self.calls += 1
+            yield visited

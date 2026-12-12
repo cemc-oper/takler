@@ -16,6 +16,7 @@ pub enum HaltCause {
 pub struct ServiceState {
     causes: Vec<HaltCause>,
     stopping: bool,
+    halted_without_cause: bool,
 }
 
 impl ServiceState {
@@ -26,7 +27,10 @@ impl ServiceState {
         self.stopping
     }
     pub fn running(&self) -> bool {
-        !self.stopping && self.causes.is_empty()
+        !self.stopping && !self.halted()
+    }
+    pub fn halted(&self) -> bool {
+        self.halted_without_cause || !self.causes.is_empty()
     }
     pub fn reason(&self) -> Option<&'static str> {
         use HaltCause::*;
@@ -44,6 +48,33 @@ impl Engine {
     pub fn service(&self) -> &ServiceState {
         &self.service
     }
+    /// Assignment of a whole, validated public ServerState. A caller can
+    /// also halt without a reason, independently of the shutdown gate.
+    pub fn configure_service(
+        &mut self,
+        causes: Vec<HaltCause>,
+        halted: bool,
+        stopping: bool,
+    ) -> Result<(), crate::Error> {
+        if (!halted && !causes.is_empty())
+            || causes
+                .iter()
+                .enumerate()
+                .any(|(i, c)| causes[..i].contains(c))
+        {
+            return Err(crate::Error::State("invalid service state"));
+        }
+        let state = ServiceState {
+            halted_without_cause: halted && causes.is_empty(),
+            causes,
+            stopping,
+        };
+        if self.service != state {
+            self.service = state;
+            self.journal.mark("/", crate::Fields::SERVICE);
+        }
+        Ok(())
+    }
     pub fn set_halt(&mut self, cause: HaltCause, enabled: bool) {
         let before = self.service.causes.len();
         if enabled {
@@ -58,6 +89,9 @@ impl Engine {
         }
     }
     pub fn resume_service(&mut self) {
+        if std::mem::take(&mut self.service.halted_without_cause) {
+            self.journal.mark("/", crate::Fields::SERVICE);
+        }
         let before = self.service.causes.len();
         self.service
             .causes

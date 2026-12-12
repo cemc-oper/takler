@@ -17,6 +17,14 @@ pub struct NodeKey {
 }
 
 impl Engine {
+    pub fn bunch_key(&self) -> NodeKey {
+        NodeKey {
+            instance: self.instance,
+            serial: 0,
+            generation: 0,
+        }
+    }
+
     pub fn key(&self, path: &str) -> Result<NodeKey, Error> {
         Ok(self.key_at(self.id(path)?))
     }

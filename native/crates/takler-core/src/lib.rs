@@ -120,7 +120,8 @@ pub struct Node {
     trigger: OnceLock<Expression>,
     complete: OnceLock<Expression>,
     minutes: Vec<u16>,
-    resources: Vec<(Id, String, u32)>,
+    // None means a named Bunch limit. It is never inherited implicitly.
+    resources: Vec<(Option<Id>, String, u32)>,
     unresolved: bool,
     child_counts: [usize; 6],
 }
@@ -215,6 +216,7 @@ impl Engine {
                     Bunch {
                         name: root.name,
                         parameters: root.user_parameters,
+                        limits: BTreeMap::new(),
                         extension: root.extension.map(|e| *e),
                     },
                 )
@@ -233,7 +235,9 @@ impl Engine {
         building: bool,
         observe: &mut impl FnMut(BuildStep),
     ) -> Result<Self, Error> {
-        if matches!(bunch.name.as_str(), "." | "..") || bunch.name.contains(['/', ':', '\0']) {
+        if !building
+            && (matches!(bunch.name.as_str(), "." | "..") || bunch.name.contains(['/', ':', '\0']))
+        {
             return Err(invalid("/", "invalid_structure"));
         }
         validate_parameters("/", &bunch.parameters)?;
@@ -259,6 +263,45 @@ impl Engine {
         observe(BuildStep::Layout);
         engine.bind_from(0, building, observe)?;
         Ok(engine)
+    }
+
+    /// The trusted builder may have deeper nesting than the public JSON
+    /// schema. A flat preorder import avoids interpreter and parser recursion.
+    pub fn append_preorder(&mut self, rows: Vec<(Option<usize>, Spec)>) -> Result<(), Error> {
+        if !self.nodes.is_empty() {
+            return Err(Error::State("preorder import requires an empty candidate"));
+        }
+        let mut ancestors = Vec::new();
+        for (parent, spec) in rows {
+            let id = self.nodes.len();
+            if !spec.children.is_empty() {
+                return Err(Error::State("non-flat preorder import"));
+            }
+            while ancestors.last().copied() != parent {
+                let prev: usize = ancestors
+                    .pop()
+                    .ok_or(Error::State("invalid preorder parent"))?;
+                self.nodes[prev].end = id;
+            }
+            if let Some(p) = parent {
+                if self.nodes[p].kind().is_task() {
+                    return Err(Error::State("invalid preorder parent"));
+                }
+                self.nodes[p].child_counts[Status::Unknown as usize] += 1;
+            } else {
+                self.last_generation += 1;
+            }
+            self.insert(spec, parent, self.last_generation)?;
+            ancestors.push(id);
+        }
+        for id in ancestors {
+            self.nodes[id].end = self.nodes.len();
+        }
+        self.bind_from(0, true, &mut |_| {})
+    }
+
+    pub fn preorder_keys(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        (0..self.nodes.len()).map(|id| self.key_at(id))
     }
 
     fn insert(&mut self, mut spec: Spec, parent: Option<Id>, generation: u64) -> Result<(), Error> {
@@ -388,6 +431,14 @@ impl Engine {
             self.nodes[id].complete = complete.map(OnceLock::from).unwrap_or_default();
         }
         observe(BuildStep::Expressions);
+        self.bind_resources(first, building)?;
+        self.timed
+            .extend((first..self.nodes.len()).filter(|&id| !self.nodes[id].minutes.is_empty()));
+        observe(BuildStep::Resources);
+        Ok(())
+    }
+
+    fn bind_resources(&mut self, first: Id, building: bool) -> Result<(), Error> {
         for id in first..self.nodes.len() {
             let node = &self.nodes[id];
             let mut needs = Vec::new();
@@ -415,6 +466,16 @@ impl Engine {
                     None => std::iter::successors(Some(id), |&i| self.nodes[i].parent)
                         .find(|&p| self.nodes[p].runtime.limits.contains_key(&need.limit_name)),
                 };
+                let owner = owner.map(Some).or_else(|| {
+                    need.node_path
+                        .as_deref()
+                        .is_some_and(|p| {
+                            p.strip_prefix('/') == Some(self.bunch.name.as_str())
+                                && !self.index.contains_key(p)
+                                && self.bunch.limits.contains_key(&need.limit_name)
+                        })
+                        .then_some(None)
+                });
                 let Some(owner) = owner else {
                     if building {
                         unresolved = true;
@@ -425,7 +486,7 @@ impl Engine {
                     }
                     return Err(bad());
                 };
-                let limit = &self.nodes[owner].runtime.limits[&need.limit_name];
+                let limit = &self.pools(owner)[&need.limit_name];
                 if !building && need.tokens > limit.capacity {
                     return Err(invalid(&node.path, "invalid_reference"));
                 }
@@ -440,9 +501,7 @@ impl Engine {
             self.nodes[id].resources = needs;
             self.nodes[id].unresolved = unresolved;
         }
-        self.timed
-            .extend((first..self.nodes.len()).filter(|&id| !self.nodes[id].minutes.is_empty()));
-        observe(BuildStep::Resources);
+
         Ok(())
     }
 

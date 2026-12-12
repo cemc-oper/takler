@@ -7,7 +7,6 @@ from pathlib import PurePath
 
 from takler.core import Bunch, Flow, NodeContainer, NodeStatus, Task, RepeatDate
 from takler.core.node import Node
-from takler.core.task_node import ensure_synchronous_task
 from takler.tasks.shell import ShellScriptTask
 
 
@@ -32,16 +31,49 @@ class Layout:
         self.fields = []
         self.causes = [cause.value for cause in bunch.server_state.halt_causes]
         self.stopping = bunch._service_stopping
+        self.halted = bunch.server_state.status.value == "halted"
         self.deferred = []
         self.paths = []
         self._seen = set()
         self.calendar_hooks = set()
         self.hooks = []
+        self.pools = [(limit.name, limit.limit) for limit in bunch.limits]
+        self.usage = []
+        self.flat = []
+        # Store parent indexes instead of recursing. Use the standard nested
+        # definition for shallow trees and a flat private layout for deep ones.
+        rows = []
+        pending = [(flow, None, 0) for flow in reversed(flows.values())]
+        deepest = 0
+        while pending:
+            n, parent, depth = pending.pop()
+            if (
+                parent is None
+                and not isinstance(n, Flow)
+                and all(
+                    callable(getattr(n, name, None))
+                    for name in ("resolve_dependencies", "update_calendar")
+                )
+            ):
+                continue
+            index = len(rows)
+            row = self._project(n, self.paths[parent] if parent is not None else "")
+            rows.append((parent, row))
+            deepest = max(depth, deepest)
+            pending.extend((child, index, depth + 1) for child in reversed(n.children))
         root = {
             "name": bunch.name,
             "type_id": "takler.bunch",
-            "flows": [self._project(f, "") for f in flows.values()],
+            "flows": [],
         }
+        if deepest >= 45:
+            self.flat = rows
+        else:
+            for parent, row in rows:
+                if parent is None:
+                    root["flows"].append(row)
+                else:
+                    rows[parent][1].setdefault("children", []).append(row)
         if bunch.user_parameters:
             root["user_parameters"] = _parameters(bunch)
         self.definition = {
@@ -72,7 +104,6 @@ class Layout:
             self.calendar_hooks.add(path.split("/", 2)[1])
         row = {"name": n.name}
         if isinstance(n, Task):
-            ensure_synchronous_task(n)
             if isinstance(n, ShellScriptTask):
                 row["type_id"] = "takler.shell"
                 if n.script_path is not None:
@@ -136,20 +167,22 @@ class Layout:
                 "end_date": f"{r.end:08d}",
                 "step": r.step,
             }
-        if n.children:
-            row["children"] = [self._project(child, path) for child in n.children]
         return row
 
     def encode(self):
         return json.dumps(
             {
                 "definition": self.definition,
+                "flat": self.flat,
+                "usage": self.usage,
+                "pools": self.pools,
                 "deferred": self.deferred,
                 "previous": self.previous,
                 "fields": self.fields,
                 "hooks": self.hooks,
                 "causes": self.causes,
                 "stopping": self.stopping,
+                "halted": self.halted,
             },
             separators=(",", ":"),
             ensure_ascii=False,

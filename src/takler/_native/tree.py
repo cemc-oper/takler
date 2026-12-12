@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 import weakref
 
-from takler.core import NodeStatus
+from takler.core import HaltCause, NodeStatus
 from takler.core import task_node as hooks
+from takler.core._fields import LIMIT
 from takler.exceptions import FlowStateError, UnsupportedValueError
 
 from .builder import Layout
@@ -47,7 +48,10 @@ class Reference:
             if task.unresolved_limits_up():
                 raise FlowStateError("task has unresolved in-limit reference")
             raise FlowStateError("task limit has no capacity")
-        generation = task.get_flow().definition_generation
+        flow = task.get_flow()
+        if flow.definition_generation is None:
+            flow.ensure_definition_generation()
+        generation = flow.definition_generation
         try:
             serial = core.prepare(
                 self.index,
@@ -155,8 +159,26 @@ class LiveTree:
         self.components = []
         self.dirty = False
         self.core = None
-        self.install(bunch.flows)
+        self.quarantined = False
+        try:
+            self.install(bunch.flows)
+        except (RuntimeError, ValueError) as exc:
+            # A scheduler can be constructed for diagnostics *after* a
+            # checkpoint validation failure. Keep the rejected builder out
+            # of the engine. Resuming must revalidate the full registration.
+            if (
+                HaltCause.checkpoint_failure not in bunch.server_state.halt_causes
+                or not (
+                    str(exc).startswith("duplicate_name at ")
+                    or str(exc) == "capacity unavailable"
+                )
+            ):
+                raise
+            self.install({})
+            self.quarantined = self.dirty = True
         bunch._native_tree = self
+        vars(bunch).pop("_host_service", None)
+        vars(bunch).pop("_host_stopping", None)
 
     def install(self, flows):
         self.activate(self.prepare(flows))
@@ -167,7 +189,8 @@ class LiveTree:
         if self.core is not None and self.core.pending():
             raise FlowStateError("cannot replace a tree during submission")
         previous_core, serial = self.core, self.serial
-        layout = Layout(self.bunch if root is None else root, flows)
+        root = self.bunch if root is None else root
+        layout = Layout(root, flows)
         staged = []
         seen = set()
         for index, node in enumerate(layout.nodes):
@@ -190,6 +213,19 @@ class LiveTree:
                         main if not pos else Reference(self.owner, index, pos),
                     )
                 )
+        for pos, pool in enumerate(root.limits):
+            prior = vars(pool).get("_native_ref")
+            if id(pool) in seen or (prior is not None and prior.tree is not self):
+                raise ValueError("a mutable field cannot belong to two nodes")
+            seen.add(id(pool))
+            staged.append((pool, LIMIT, Reference(self.owner, len(layout.nodes), pos)))
+        for obj, fields, ref in staged:
+            if fields is LIMIT:
+                owner = None if ref.index == len(layout.nodes) else ref.index
+                if obj.value or obj.node_paths:
+                    layout.usage.append(
+                        (owner, obj.name, obj.value, sorted(obj.node_paths))
+                    )
         candidate = self.native.LiveCore(layout.encode(), previous_core)
         return Registration(previous_core, serial, candidate, layout, staged, seen)
 
@@ -207,7 +243,7 @@ class LiveTree:
         self.calendar_hooks = layout.calendar_hooks
         self.core = plan.core
         self.serial += 1
-        self.dirty = False
+        self.quarantined = self.dirty = False
 
     def publish(self):
         changes = self.core.commit()
@@ -236,7 +272,9 @@ class LiveTree:
         walk = core.walk(flow._native_ref.index)
         while self.core is core and not self.closed:
             try:
-                visited, action, path = core.visit(walk, budget)
+                visited, action, path = core.visit(
+                    walk, budget() if callable(budget) else budget
+                )
             finally:
                 self.publish()
             if action in {"submit", "host"}:
@@ -269,6 +307,8 @@ class LiveTree:
             return
         for obj, fields, _ in self.components:
             detach(obj, fields)
+        self.bunch._host_service = self.bunch.server_state
+        self.bunch._host_stopping = self.bunch._service_stopping
         vars(self.bunch).pop("_native_tree", None)
         self.components.clear()
         self.nodes.clear()

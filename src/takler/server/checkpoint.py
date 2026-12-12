@@ -1394,6 +1394,9 @@ class CheckpointManager:
         if tree is not None:
             tree.restore(candidate)
         self.bunch.__dict__.update(vars(candidate))
+        if tree is not None:
+            vars(self.bunch).pop("_host_service", None)
+            vars(self.bunch).pop("_host_stopping", None)
         self.bunch.server_config = deployment
         self.bunch.in_limit_manager.node = self.bunch
         for limit in self.bunch.limits:

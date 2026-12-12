@@ -73,6 +73,8 @@ class Field:
                 return values[self.attr]
             except KeyError:
                 raise AttributeError(self.attr) from None
+        if self.name == "begun" and "_begun_hook" in values:
+            return values["_begun_hook"]
         value = ref.tree.core.read(
             ref.index, values.get("_native_generated", self.name), ref.pos
         )
@@ -83,6 +85,17 @@ class Field:
         ref = values.get("_native_ref")
         if ref is None:
             values[self.attr] = value
+            return
+        if self.name == "begun":
+            if type(value) is not bool:
+                values["_begun_hook"] = value
+                return
+            values.pop("_begun_hook", None)
+        if (
+            self.name in ("suspended", "event", "meter")
+            and type(value) in (int, bool)
+            and value == ref.tree.core.read(ref.index, self.name, ref.pos)
+        ):
             return
         ref.tree.core.write(
             ref.index,

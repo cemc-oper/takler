@@ -52,6 +52,7 @@ pub struct Extension {
 pub struct Bunch {
     pub name: String,
     pub parameters: Vec<Parameter>,
+    pub(crate) limits: std::collections::BTreeMap<String, Limit>,
     pub extension: Option<Extension>,
 }
 
@@ -159,6 +160,7 @@ pub(crate) struct Limit {
     pub capacity: u32,
     pub used: u32,
     pub holders: std::collections::BTreeMap<super::Id, u32>,
+    pub external: std::collections::BTreeMap<String, u32>,
 }
 impl Limit {
     pub fn new(capacity: u32) -> Self {
@@ -166,6 +168,7 @@ impl Limit {
             capacity,
             used: 0,
             holders: Default::default(),
+            external: Default::default(),
         }
     }
 }

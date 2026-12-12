@@ -71,6 +71,10 @@ class Limit:
             full node path. See ``Node.node_path``
 
         """
+        if (ref := vars(self).get("_native_ref")) is not None:
+            ref.tree.core.edit_limit(ref.index, ref.pos, "acquire", node_path, tokens)
+            ref.tree.publish()
+            return
         if node_path in self.node_paths:
             return
         self.node_paths.add(node_path)
@@ -90,6 +94,10 @@ class Limit:
             full node path. See ``Node.node_path``
 
         """
+        if (ref := vars(self).get("_native_ref")) is not None:
+            ref.tree.core.edit_limit(ref.index, ref.pos, "release", node_path, tokens)
+            ref.tree.publish()
+            return
         if node_path not in self.node_paths:
             return
         self.node_paths.remove(node_path)
@@ -104,6 +112,10 @@ class Limit:
         """
         reset the limit. Clear node path list and set current value to 0.
         """
+        if (ref := vars(self).get("_native_ref")) is not None:
+            ref.tree.core.edit_limit(ref.index, ref.pos, "reset", "", 0)
+            ref.tree.publish()
+            return
         changed = self.value != 0
         self.node_paths.clear()
         self.value = 0

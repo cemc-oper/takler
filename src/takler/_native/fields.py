@@ -108,6 +108,8 @@ def detach(obj, fields):
             ref.index, values.get("_native_generated", name), ref.pos
         )
         values[attr] = decode(name, raw, attr in values.get("_native_paths", ()))
+    if "_begun_hook" in values:
+        values["begun"] = values.pop("_begun_hook")
     if "_submission_token" in values:
         values["_submission_token"] = None
     values.pop("_native_ref", None)

@@ -77,12 +77,27 @@ impl Engine {
 
     /// Only a transition across the in-flight boundary changes reservations.
     pub(super) fn set_only(&mut self, id: Id, next: Status) {
+        self.assign_status(id, next, true)
+    }
+
+    /// The public status-only setter leaves resource reconciliation to its
+    /// caller. The regular scheduler always updates both together.
+    pub fn set_raw_status(&mut self, key: crate::NodeKey, next: Status) -> Result<(), Error> {
+        let id = self.slot(key)?;
+        self.assign_status(id, next, false);
+        Ok(())
+    }
+
+    fn assign_status(&mut self, id: Id, next: Status, account: bool) {
         let old = self.nodes[id].runtime.status;
         if old == next {
             return;
         }
         self.mark(id, crate::Fields::SUMMARY);
-        if self.nodes[id].kind().is_task() && old.holds_resources() != next.holds_resources() {
+        if account
+            && self.nodes[id].kind().is_task()
+            && old.holds_resources() != next.holds_resources()
+        {
             self.account(id, next.holds_resources());
         }
         if !next.holds_resources() && self.nodes[id].runtime.execution.unknown.take().is_some() {

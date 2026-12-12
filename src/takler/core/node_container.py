@@ -163,7 +163,11 @@ class NodeContainer(Node):
         -------
 
         """
-        if (ref := self._native()) is not None:
+        if (ref := self._native()) is not None and not any(
+            "requeue" in vars(child)
+            or type(child).requeue not in (Task.requeue, NodeContainer.requeue)
+            for child in self.children
+        ):
             return ref.command("reset", flag=reset_repeat)
         pending = list(self.children)
         while pending:

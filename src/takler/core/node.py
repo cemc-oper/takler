@@ -659,7 +659,7 @@ class Node(ABC):
             Node status, just an enum without any additional data.
         """
         if (ref := self._native()) is not None:
-            return ref.command("status", status=node_status.value)
+            return ref.command("status_only", status=node_status.value)
         old_state = self.state.node_status
         if old_state == node_status:
             return
@@ -1151,7 +1151,7 @@ class Node(ABC):
         if event is not None:
             old_value = event.value
             event.value = value
-            if event.value != old_value:
+            if event.value != old_value and "_native_ref" not in vars(event):
                 self.notify_query_change("runtime")
             return True
 
@@ -1171,7 +1171,7 @@ class Node(ABC):
         if event is not None:
             old_value = event.value
             event.reset()
-            if event.value != old_value:
+            if event.value != old_value and "_native_ref" not in vars(event):
                 self.notify_query_change("runtime")
             return True
 
@@ -1206,7 +1206,7 @@ class Node(ABC):
         if meter is not None:
             old_value = meter.value
             meter.value = value
-            if meter.value != old_value:
+            if meter.value != old_value and "_native_ref" not in vars(meter):
                 self.notify_query_change("runtime")
             return True
 
@@ -1223,7 +1223,7 @@ class Node(ABC):
         if meter is not None:
             old_value = meter.value
             meter.reset()
-            if meter.value != old_value:
+            if meter.value != old_value and "_native_ref" not in vars(meter):
                 self.notify_query_change("runtime")
             return True
 

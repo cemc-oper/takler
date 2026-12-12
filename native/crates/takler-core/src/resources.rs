@@ -1,6 +1,7 @@
 //! Claims are bound by owner identity and limit name. The holder table
 //! records the actual token count, even when a nearer claim shadows another.
-use crate::{Engine, Error, Id, NodeKey};
+use crate::{Engine, Error, Fields, Id, Limit, NodeKey};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct Claim<'a> {
@@ -11,11 +12,137 @@ pub struct Claim<'a> {
 }
 
 impl Engine {
-    pub fn usage(&self, path: &str, name: &str) -> Result<(u32, Vec<&str>), Error> {
-        let limit = self
-            .node(path)?
-            .runtime
+    pub(super) fn pools(&self, owner: Option<Id>) -> &BTreeMap<String, Limit> {
+        owner.map_or(&self.bunch.limits, |id| &self.nodes[id].runtime.limits)
+    }
+    fn pools_mut(&mut self, owner: Option<Id>) -> &mut BTreeMap<String, Limit> {
+        match owner {
+            Some(id) => &mut self.nodes[id].runtime.limits,
+            None => &mut self.bunch.limits,
+        }
+    }
+    fn mark_pool(&mut self, owner: Option<Id>, fields: Fields) {
+        if let Some(id) = owner {
+            self.mark(id, fields);
+        } else {
+            self.journal.mark("/", fields);
+        }
+    }
+    pub fn set_bunch_limits(&mut self, pools: Vec<(String, u32)>) -> Result<(), Error> {
+        for (name, capacity) in pools {
+            if self
+                .bunch
+                .limits
+                .insert(name, Limit::new(capacity))
+                .is_some()
+            {
+                return Err(Error::State("duplicate Bunch resource"));
+            }
+        }
+        self.bind_resources(0, true)
+    }
+    pub fn bunch_capacity(&self, name: &str) -> Result<u32, Error> {
+        self.bunch
             .limits
+            .get(name)
+            .map(|l| l.capacity)
+            .ok_or_else(|| Error::NotFound(name.into()))
+    }
+    /// Local Limit methods can explicitly name a path before a corresponding
+    /// task exists. Keep such manual reservations out of the task ID table.
+    pub fn edit_usage(
+        &mut self,
+        owner: Option<NodeKey>,
+        name: &str,
+        operation: &str,
+        holder: &str,
+        tokens: u32,
+    ) -> Result<(), Error> {
+        let id = owner.map(|key| self.slot(key)).transpose()?;
+        let task = self
+            .id(holder)
+            .ok()
+            .filter(|&i| self.nodes[i].kind().is_task());
+        let limit = self
+            .pools_mut(id)
+            .get_mut(name)
+            .ok_or_else(|| Error::NotFound(name.to_string()))?;
+        match operation {
+            "acquire" => {
+                if task.is_some_and(|t| limit.holders.contains_key(&t))
+                    || limit.external.contains_key(holder)
+                {
+                    return Ok(());
+                }
+                let used = limit
+                    .used
+                    .checked_add(tokens)
+                    .ok_or(Error::State("invalid token total"))?;
+                if let Some(task) = task {
+                    limit.holders.insert(task, tokens);
+                } else {
+                    limit.external.insert(holder.into(), tokens);
+                }
+                limit.used = used;
+            }
+            "release" => {
+                let removed = task
+                    .and_then(|t| limit.holders.remove(&t))
+                    .or_else(|| limit.external.remove(holder));
+                if removed.is_none() {
+                    return Ok(());
+                }
+                limit.used = limit.used.saturating_sub(tokens);
+            }
+            "reset" => {
+                limit.used = 0;
+                limit.external.clear();
+                limit.holders.clear();
+            }
+            "value" => limit.used = tokens,
+            _ => return Err(Error::State("unknown limit edit")),
+        }
+        self.mark_pool(id, Fields::RUNTIME);
+        Ok(())
+    }
+
+    pub fn restore_usage(
+        &mut self,
+        owner: Option<NodeKey>,
+        name: &str,
+        used: u32,
+        paths: Vec<String>,
+    ) -> Result<(), Error> {
+        let id = owner.map(|key| self.slot(key)).transpose()?;
+        let path = id.map_or("/", |i| self.nodes[i].path());
+        let (current, holders) = self.usage(path, name)?;
+        if current == used && paths.iter().map(String::as_str).eq(holders) {
+            return Ok(());
+        }
+        self.edit_usage(owner, name, "reset", "", 0)?;
+        for path in paths {
+            let tokens = self
+                .id(&path)
+                .ok()
+                .and_then(|i| {
+                    self.nodes[i]
+                        .resources
+                        .iter()
+                        .find(|(o, n, _)| *o == id && n == name)
+                })
+                .map_or(1, |(_, _, t)| *t);
+            self.edit_usage(owner, name, "acquire", &path, tokens)?;
+        }
+        self.edit_usage(owner, name, "value", "", used)
+    }
+    pub fn usage(&self, path: &str, name: &str) -> Result<(u32, Vec<&str>), Error> {
+        let id = if path == "/" {
+            None
+        } else {
+            Some(self.id(path)?)
+        };
+        let limit = self
+            .pools(id)
             .get(name)
             .ok_or_else(|| Error::NotFound(name.into()))?;
         let mut paths: Vec<_> = limit
@@ -23,6 +150,7 @@ impl Engine {
             .keys()
             .map(|&id| self.nodes[id].path())
             .collect();
+        paths.extend(limit.external.keys().map(String::as_str));
         paths.sort_unstable();
         Ok((limit.used, paths))
     }
@@ -33,7 +161,7 @@ impl Engine {
                 .resources
                 .iter()
                 .all(|(owner, name, tokens)| {
-                    let limit = &self.nodes[*owner].runtime.limits[name];
+                    let limit = &self.pools(*owner)[name];
                     limit.used <= limit.capacity
                         && match limit.holders.get(&id) {
                             Some(held) => held == tokens,
@@ -45,8 +173,10 @@ impl Engine {
                 })
     }
 
-    fn reserved(&self, owner: Id, name: &str, except: Option<Id>) -> u32 {
-        let limit = &self.nodes[owner].runtime.limits[name];
+    fn reserved(&self, owner: Option<Id>, name: &str, except: Option<Id>) -> u32 {
+        let Some(limit) = self.pools(owner).get(name) else {
+            return 0;
+        };
         self.actions()
             .filter(|p| p.authorized && Some(p.id) != except && !limit.holders.contains_key(&p.id))
             .filter_map(|p| {
@@ -59,12 +189,14 @@ impl Engine {
     }
 
     pub fn set_capacity(&mut self, path: &str, name: &str, value: u32) -> Result<(), Error> {
-        let id = self.id(path)?;
+        let id = if path == "/" {
+            None
+        } else {
+            Some(self.id(path)?)
+        };
         let reserved = self.reserved(id, name, None);
-        let node = &mut self.nodes[id];
-        let limit = node
-            .runtime
-            .limits
+        let limit = self
+            .pools_mut(id)
             .get_mut(name)
             .ok_or_else(|| Error::NotFound(name.into()))?;
         if limit.used > value {
@@ -77,13 +209,16 @@ impl Engine {
             return Ok(());
         }
         limit.capacity = value;
-        node.spec
-            .limits
-            .iter_mut()
-            .find(|l| l.name == name)
-            .expect("bound capacity")
-            .limit = value;
-        self.mark(id, crate::Fields::DEFINITION | crate::Fields::RUNTIME);
+        if let Some(id) = id {
+            self.nodes[id]
+                .spec
+                .limits
+                .iter_mut()
+                .find(|l| l.name == name)
+                .expect("bound capacity")
+                .limit = value;
+        }
+        self.mark_pool(id, Fields::DEFINITION | Fields::RUNTIME);
         Ok(())
     }
 
@@ -93,9 +228,9 @@ impl Engine {
             .resources
             .iter()
             .map(|(owner, name, tokens)| {
-                let limit = &self.nodes[*owner].runtime.limits[name];
+                let limit = &self.pools(*owner)[name];
                 Claim {
-                    owner: self.key_at(*owner),
+                    owner: owner.map_or_else(|| self.bunch_key(), |id| self.key_at(id)),
                     name,
                     tokens: *tokens,
                     held: limit.holders.get(&id).copied().unwrap_or(0),
@@ -111,11 +246,7 @@ impl Engine {
     pub(super) fn account(&mut self, id: Id, acquire: bool) {
         let resources = std::mem::take(&mut self.nodes[id].resources);
         for (owner, name, tokens) in &resources {
-            let limit = self.nodes[*owner]
-                .runtime
-                .limits
-                .get_mut(name)
-                .expect("bound limit");
+            let limit = self.pools_mut(*owner).get_mut(name).expect("bound limit");
             if acquire {
                 if limit.holders.contains_key(&id) {
                     continue;
@@ -124,11 +255,11 @@ impl Engine {
                 limit.holders.insert(id, *tokens);
                 limit.used += tokens;
             } else if let Some(held) = limit.holders.remove(&id) {
-                limit.used -= held;
+                limit.used = limit.used.saturating_sub(held);
             } else {
                 continue;
             }
-            self.mark(*owner, crate::Fields::RUNTIME);
+            self.mark_pool(*owner, Fields::RUNTIME);
         }
         self.nodes[id].resources = resources;
     }
@@ -139,12 +270,17 @@ impl Engine {
         for (id, n) in self.nodes.iter().enumerate() {
             if n.kind().is_task() && n.status().holds_resources() {
                 for (owner, name, tokens) in &n.resources {
-                    if self.nodes[*owner].runtime.limits[name].holders.get(&id) != Some(tokens) {
+                    if self.pools(*owner)[name].holders.get(&id) != Some(tokens) {
                         return Err(Error::State("missing task reservation"));
                     }
                 }
             }
-            for (name, limit) in &n.runtime.limits {
+        }
+        for id in (0..self.nodes.len()).map(Some).chain(std::iter::once(None)) {
+            for (name, limit) in self.pools(id) {
+                if !limit.external.is_empty() {
+                    return Err(Error::State("unexpected external holder"));
+                }
                 let mut actual = 0_u64;
                 for (&key, &held) in &limit.holders {
                     let task = self

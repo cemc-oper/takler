@@ -33,6 +33,49 @@ class Bunch(NodeContainer):
         # Derived from retained task paths on demand; never checkpointed.
         self._artifact_path_index = None
 
+    @property
+    def server_state(self) -> "ServerState":
+        tree = vars(self).get("_native_tree")
+        if tree is None:
+            return self._host_service
+        causes, halted, _ = tree.core.service()
+        if halted and not causes:
+            return ServerState(status=ServerStatus.halted)
+        return ServerState.from_causes([HaltCause(cause) for cause in causes])
+
+    @server_state.setter
+    def server_state(self, value: "ServerState"):
+        tree = vars(self).get("_native_tree")
+        if tree is None:
+            self._host_service = value
+        else:
+            if (
+                tree.quarantined
+                and HaltCause.checkpoint_failure not in value.halt_causes
+            ):
+                tree.flush()
+            tree.core.set_service(
+                [cause.value for cause in value.halt_causes],
+                value.status is ServerStatus.halted,
+                self._service_stopping,
+            )
+            tree.publish()
+
+    @property
+    def _service_stopping(self):
+        tree = vars(self).get("_native_tree")
+        return self._host_stopping if tree is None else tree.core.service()[2]
+
+    @_service_stopping.setter
+    def _service_stopping(self, value):
+        tree = vars(self).get("_native_tree")
+        if tree is None:
+            self._host_stopping = value
+        else:
+            causes, halted, _ = tree.core.service()
+            tree.core.set_service(causes, halted, value)
+            tree.publish()
+
     # Serialization ---------------------------------------
 
     def to_dict(self) -> Dict:
