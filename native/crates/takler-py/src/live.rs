@@ -1,6 +1,6 @@
 //! Private batch transport for trusted in-process Python builders. Public
 //! definition input still passes through the strict host registry and schema.
-use crate::{exception, invalid};
+use crate::exception;
 use pyo3::prelude::*;
 use serde::Deserialize;
 use takler_core::{Definition, Engine, Error, NodeKey};
@@ -9,6 +9,14 @@ use takler_core::{Definition, Engine, Error, NodeKey};
 #[serde(deny_unknown_fields)]
 struct Layout {
     definition: Definition,
+    #[serde(default)]
+    previous: Vec<(usize, usize)>,
+    #[serde(default)]
+    fields: Vec<(usize, String, usize, takler_core::Value)>,
+    #[serde(default)]
+    causes: Vec<takler_core::HaltCause>,
+    #[serde(default)]
+    stopping: bool,
     deferred: Vec<(usize, bool, String)>,
 }
 
@@ -22,7 +30,7 @@ pub struct LiveCore {
 }
 
 impl LiveCore {
-    fn from_layout(layout: Layout, bytes: usize) -> Result<Self, Error> {
+    fn from_layout(layout: Layout, bytes: usize, old: Option<&Self>) -> Result<Self, Error> {
         let mut engine = Engine::from_builder(layout.definition)?;
         let keys: Vec<_> = engine
             .nodes()
@@ -34,6 +42,29 @@ impl LiveCore {
                 .ok_or(Error::State("invalid expression owner"))?;
             engine.set_local_trigger(key, Some(text), complete, false)?;
         }
+        let get = |i: usize| {
+            keys.get(i)
+                .copied()
+                .ok_or(Error::State("stale node reference"))
+        };
+        for (i, prev) in layout.previous {
+            let prev_core = old.ok_or(Error::State("missing registry"))?;
+            let other = *prev_core
+                .keys
+                .get(prev)
+                .ok_or(Error::State("stale registry"))?;
+            engine.inherit_local(get(i)?, &prev_core.engine, other)?;
+        }
+        for (i, name, pos, v) in layout.fields {
+            engine.set_local_field(get(i)?, &name, pos, v)?;
+        }
+        for cause in layout.causes {
+            engine.set_halt(cause, true);
+        }
+        if layout.stopping {
+            engine.begin_shutdown();
+        }
+        engine.audit_resources()?;
         engine.commit();
         Ok(Self {
             engine,
@@ -55,11 +86,62 @@ impl LiveCore {
 #[pymethods]
 impl LiveCore {
     #[new]
-    fn new(py: Python<'_>, raw: &[u8]) -> PyResult<Self> {
+    #[pyo3(signature = (raw, old=None))]
+    fn new(py: Python<'_>, raw: &[u8], old: Option<&Self>) -> PyResult<Self> {
         py.detach(|| {
-            let layout = serde_json::from_slice(raw).map_err(invalid)?;
-            Self::from_layout(layout, raw.len()).map_err(exception)
+            let layout = serde_json::from_slice(raw)
+                .map_err(|_| pyo3::exceptions::PyValueError::new_err("invalid private layout"))?;
+            Self::from_layout(layout, raw.len(), old).map_err(exception)
         })
+    }
+
+    fn read(
+        &mut self,
+        py: Python<'_>,
+        index: usize,
+        name: &str,
+        pos: usize,
+    ) -> PyResult<Py<PyAny>> {
+        self.calls += 1;
+        let v = self
+            .local_field(self.key(index)?, name, pos)
+            .map_err(exception)?;
+        self.output_bytes += v.as_str().map_or(8, str::len) as u64;
+        crate::fields::python(py, v)
+    }
+    fn write(
+        &mut self,
+        index: usize,
+        name: &str,
+        pos: usize,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        self.calls += 1;
+        let v = crate::fields::scalar(value)?;
+        self.input_bytes += match &v {
+            takler_core::Value::Text(s) => s.len() as u64,
+            _ => 8,
+        };
+        self.engine
+            .set_local_field(self.key(index)?, name, pos, v)
+            .map_err(exception)
+    }
+
+    fn commit(&mut self) -> Vec<(String, Vec<&'static str>, bool)> {
+        self.calls += 1;
+        self.engine
+            .commit()
+            .into_iter()
+            .flat_map(|b| b.changes)
+            .map(|c| {
+                self.output_bytes += c.path.len() as u64;
+                (
+                    c.path,
+                    c.fields.groups().collect(),
+                    c.fields.contains(takler_core::Fields::STRUCTURE),
+                )
+            })
+            .collect()
     }
 
     fn paths(&mut self) -> Vec<String> {

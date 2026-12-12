@@ -69,7 +69,7 @@ class Task(Node):
         if name not in ("job_path", "jobout_path", "orvix_info_path"):
             super().__setattr__(name, value)
             return
-        previous = self.__dict__.get(name)
+        previous = getattr(self, name, None)
         if previous != value and self.parent is not None:
             flow = self.get_flow()
             bunch = None if flow is None else flow.bunch

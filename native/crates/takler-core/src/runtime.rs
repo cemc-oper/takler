@@ -133,6 +133,7 @@ pub struct Runtime {
     pub status: Status,
     pub suspended: bool,
     pub execution: Execution,
+    pub task_generation: Option<String>,
     pub complete_triggered: bool,
     pub free_trigger: bool,
     pub free_complete_trigger: bool,

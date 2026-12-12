@@ -5,12 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .builder import Layout
+from .fields import bind, capture, components, detach
 
 
 @dataclass(frozen=True, slots=True)
 class Reference:
     tree: LiveTree
     index: int
+    pos: int = 0
 
     def resolve(self):
         tree = self.tree
@@ -36,6 +38,7 @@ class LiveTree:
         self.bunch = bunch
         self.native = native
         self.nodes = []
+        self.components = []
         self.dirty = False
         self.core = None
         self.install(bunch.flows)
@@ -43,20 +46,46 @@ class LiveTree:
 
     def install(self, flows):
         layout = Layout(self.bunch, flows)
-        refs = []
+        staged = []
+        seen = set()
         for index, node in enumerate(layout.nodes):
             ref = vars(node).get("_native_ref")
-            if ref is not None and ref.tree is not self:
-                raise ValueError("node belongs to another Bunch")
-            refs.append(Reference(self, index))
-        candidate = self.native.LiveCore(layout.encode())
-        for node in self.nodes:
-            vars(node).pop("_native_ref", None)
-        for node, ref in zip(layout.nodes, refs, strict=True):
-            vars(node)["_native_ref"] = ref
+            if ref is not None:
+                if ref.tree is not self:
+                    raise ValueError("node belongs to another Bunch")
+                layout.previous.append((index, ref.index))
+            main = Reference(self, index)
+            for obj, fields, pos in components(node):
+                prior = vars(obj).get("_native_ref")
+                if id(obj) in seen or (prior is not None and prior.tree is not self):
+                    raise ValueError("a mutable field cannot belong to two nodes")
+                seen.add(id(obj))
+                capture(layout, node, index, obj, fields, pos)
+                staged.append(
+                    (obj, fields, main if not pos else Reference(self, index, pos))
+                )
+        candidate = self.native.LiveCore(layout.encode(), self.core)
+        for obj, fields, _ in self.components:
+            if id(obj) not in seen:
+                detach(obj, fields)
+        for obj, fields, ref in staged:
+            bind(obj, fields, ref)
+        self.components = staged
         self.nodes = layout.nodes
         self.core = candidate
         self.dirty = False
+
+    def publish(self):
+        changes = self.core.commit()
+        tracker = getattr(self.bunch, "_query_tracker", None)
+        if tracker is None or not changes:
+            return
+        tracker.begin()
+        try:
+            for path, groups, invalidate in changes:
+                tracker.mark(path, *groups, invalidate=invalidate)
+        finally:
+            tracker.end()
 
     def flush(self):
         if self.dirty:

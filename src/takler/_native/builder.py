@@ -27,6 +27,10 @@ class Layout:
         if flows is None:
             flows = bunch.flows
         self.nodes = []
+        self.previous = []
+        self.fields = []
+        self.causes = [cause.value for cause in bunch.server_state.halt_causes]
+        self.stopping = bunch._service_stopping
         self.deferred = []
         self.paths = []
         self._seen = set()
@@ -123,7 +127,14 @@ class Layout:
 
     def encode(self):
         return json.dumps(
-            {"definition": self.definition, "deferred": self.deferred},
+            {
+                "definition": self.definition,
+                "deferred": self.deferred,
+                "previous": self.previous,
+                "fields": self.fields,
+                "causes": self.causes,
+                "stopping": self.stopping,
+            },
             separators=(",", ":"),
             ensure_ascii=False,
             allow_nan=False,

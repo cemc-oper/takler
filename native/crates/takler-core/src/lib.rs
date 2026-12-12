@@ -16,6 +16,7 @@ mod child;
 mod control;
 pub use child::{ChildCredential, ChildIdentity, ChildMessage};
 mod execution;
+mod local;
 pub mod recovery;
 mod replace;
 pub use control::{Control, Dependency};
@@ -329,6 +330,7 @@ impl Engine {
                 time_free: vec![false; spec.times.len()],
                 generated: Default::default(),
                 execution: Execution::default(),
+                task_generation: None,
                 complete_triggered: false,
                 suspended: false,
                 free_trigger: false,

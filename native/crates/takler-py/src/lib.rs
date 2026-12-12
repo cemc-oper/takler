@@ -1,4 +1,5 @@
 //! Private host interface. No callbacks, process launches or checkpoint I/O.
+mod fields;
 mod live;
 mod service;
 mod version;
