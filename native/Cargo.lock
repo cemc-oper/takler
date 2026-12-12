@@ -266,6 +266,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "takler-py"
+version = "0.1.0"
+dependencies = [
+ "pyo3",
+ "serde",
+ "serde_json",
+ "takler-core",
+]
+
+[[package]]
 name = "takler-query"
 version = "0.1.0"
 dependencies = [

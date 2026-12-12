@@ -1,0 +1,16 @@
+[package]
+name = "takler-py"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+pyo3.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+takler-core = { path = "../takler-core" }
+
+[lib]
+name = "takler_core_native"
+crate-type = ["cdylib"]
