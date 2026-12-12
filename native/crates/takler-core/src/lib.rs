@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod calendar;
+mod dispatch;
+pub use dispatch::{Outcome, Slice, Ticket};
 mod control;
 mod execution;
 mod replace;
@@ -122,6 +124,8 @@ pub struct Engine {
     halted: bool,
     parameters: Vec<Parameter>,
     last_attempt: u64,
+    round: Option<std::ops::Range<Id>>,
+    pending: Option<(Id, Ticket, bool)>,
 }
 
 impl Engine {
@@ -148,6 +152,8 @@ impl Engine {
             begun: Default::default(),
             halted: false,
             last_attempt: 0,
+            round: None,
+            pending: None,
         };
         for (number, flow) in flows.into_iter().enumerate() {
             engine.insert(flow, None, (number + 1) as u64)?;

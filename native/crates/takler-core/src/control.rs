@@ -61,6 +61,8 @@ impl Engine {
             }
             Control::Run { force } => {
                 if self.halted
+                    || self.pending.is_some()
+                    || self.nodes[id].execution.unknown.is_some()
                     || self.nodes[id].kind() != Kind::Task
                     || (!force && self.nodes[id].status.holds_resources())
                     || !self.capacity_available(id)
@@ -81,9 +83,19 @@ impl Engine {
         } else {
             start + 1
         };
+        if self.pending.is_some() {
+            return Err(Error::State("pending submission"));
+        }
         // Validate the whole subtree before changing any reservation.
         for id in start..end {
             let node = &self.nodes[id];
+            if node.execution.unknown.is_some()
+                && (recursive || !matches!(status, Status::Complete | Status::Aborted))
+            {
+                return Err(Error::State(
+                    "unknown submission requires direct terminal force",
+                ));
+            }
             if status.holds_resources()
                 && node.kind() == Kind::Task
                 && (!node.status.holds_resources()

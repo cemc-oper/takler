@@ -37,6 +37,9 @@ impl Engine {
 
     /// Build an isolated candidate. Never edit live references while binding.
     fn install(&mut self, flow: Spec, replace: Option<Id>) -> Result<(), Error> {
+        if self.pending.is_some() {
+            return Err(Error::State("pending submission"));
+        }
         let path = format!("/{}", flow.name);
         let mut incoming = Some(flow);
         let mut definitions = Vec::new();

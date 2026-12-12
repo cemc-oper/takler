@@ -33,7 +33,7 @@ impl Engine {
             })
     }
 
-    fn allows(&mut self, id: Id) -> bool {
+    pub(super) fn allows(&mut self, id: Id) -> bool {
         let node = &self.nodes[id];
         if !self.started(id)
             || self.halted
@@ -60,20 +60,23 @@ impl Engine {
     /// before the next task can compete for any of its resources.
     pub fn scan(&mut self) -> Vec<String> {
         let mut submitted = Vec::new();
-        let mut id = 0;
-        while id < self.nodes.len() {
-            if !self.allows(id) {
-                id = self.nodes[id].end;
-                continue;
-            }
-            if self.nodes[id].kind() == Kind::Task
-                && self.nodes[id].status == Status::Queued
-                && self.capacity_available(id)
+        if self.start_round(None).is_err() {
+            return submitted;
+        }
+        loop {
+            match self
+                .next_action(usize::MAX)
+                .expect("exclusive offline executor")
             {
-                self.submit(id);
-                submitted.push(self.nodes[id].path.clone());
+                crate::Slice::Done => break,
+                crate::Slice::Yield => continue,
+                crate::Slice::Submit(ticket) => {
+                    self.authorize(&ticket).expect("no intervening changes");
+                    self.settle(&ticket, crate::Outcome::Submitted)
+                        .expect("fresh ticket");
+                    submitted.push(ticket.path);
+                }
             }
-            id += 1;
         }
         submitted
     }
@@ -99,6 +102,9 @@ impl Engine {
                 }
             }
         }
+        if !next.holds_resources() {
+            self.nodes[id].execution.unknown = None;
+        }
         self.nodes[id].status = next;
         if let Some(parent) = self.nodes[id].parent {
             let counts = &mut self.nodes[parent].child_counts;
@@ -111,6 +117,13 @@ impl Engine {
         let start = self.id(path)?;
         if !self.started(start) {
             return Err(Error::State("not begun"));
+        }
+        if self.nodes[start..self.nodes[start].end]
+            .iter()
+            .any(|n| n.execution.unknown.is_some())
+            || self.pending.is_some()
+        {
+            return Err(Error::State("unresolved submission"));
         }
         self.reset_subtree(start, true);
         Ok(())

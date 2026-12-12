@@ -8,6 +8,7 @@ pub struct Execution {
     pub attempt: Option<u64>,
     pub task_id: Option<String>,
     pub reason: Option<String>,
+    pub unknown: Option<String>,
     pub submitted: bool,
     pub started: bool,
     pub ended: bool,
@@ -74,6 +75,7 @@ impl Engine {
                 Status::Aborted
             }
         };
+        e.unknown = None;
         self.transition(id, status);
         Ok(())
     }
