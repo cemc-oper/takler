@@ -24,6 +24,21 @@ pub enum Command {
         #[serde(default)]
         force: bool,
     },
+    BeginAt {
+        flow: Option<String>,
+        #[serde(default)]
+        force: bool,
+        initial: String,
+        real: String,
+    },
+    Tick {
+        path: String,
+        now: String,
+    },
+    ChangeRepeat {
+        path: String,
+        number: i64,
+    },
     Scan {},
     Start {
         flow: Option<String>,
@@ -231,6 +246,14 @@ impl Engine {
         use Command::*;
         match command {
             Begin { flow, force } => e.begin_selected(flow.as_deref(), force)?,
+            BeginAt {
+                flow,
+                force,
+                initial,
+                real,
+            } => e.begin_at(flow.as_deref(), force, &initial, &real)?,
+            Tick { path, now } => e.tick(&path, &now)?,
+            ChangeRepeat { path, number } => e.set_repeat(e.key(&path)?, number)?,
             Scan {} => return Ok(Reply::Submitted(e.scan()?)),
             Start { flow } => e.start_round(flow.as_deref())?,
             Next { budget } => {

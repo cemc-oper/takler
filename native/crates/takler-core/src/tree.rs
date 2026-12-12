@@ -20,6 +20,7 @@ impl Node {
             .iter()
             .find(|p| p.name == name)
             .map(|p| &p.value)
+            .or_else(|| self.runtime.generated.get(name))
             .or_else(|| {
                 self.runtime
                     .repeat

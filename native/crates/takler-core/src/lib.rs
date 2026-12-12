@@ -149,6 +149,7 @@ pub struct Engine {
     slots: HashMap<u64, Id>,
     nodes: Vec<Node>,
     index: HashMap<String, Id>,
+    timed: Vec<Id>,
     service: ServiceState,
     journal: changes::Journal,
     bunch: Bunch,
@@ -220,6 +221,7 @@ impl Engine {
             bunch,
             nodes: Vec::new(),
             index: HashMap::new(),
+            timed: Vec::new(),
             service: ServiceState::default(),
             journal: Default::default(),
             last_attempt: 0,
@@ -396,6 +398,8 @@ impl Engine {
             needs.retain(|(owner, name, _)| seen.insert((*owner, name.clone())));
             self.nodes[id].resources = needs;
         }
+        self.timed
+            .extend((first..self.nodes.len()).filter(|&id| !self.nodes[id].minutes.is_empty()));
         observe(BuildStep::Resources);
         Ok(())
     }
