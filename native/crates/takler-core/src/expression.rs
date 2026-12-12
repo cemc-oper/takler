@@ -111,10 +111,33 @@ impl Engine {
     }
 
     fn bind_trigger(&self, owner: Id, text: &str, local: bool) -> Result<Expression, Error> {
+        let syntax = parse_trigger(text)
+            .map_err(|_| invalid(self.nodes[owner].path(), "expression_syntax"))?;
+        self.bind_parsed(owner, syntax, local)
+    }
+
+    /// Check resolved targets of an already parsed expression without
+    /// installing it. Useful for preflight inspection of definition batches.
+    pub fn validate_parsed(
+        &self,
+        owner: NodeKey,
+        syntax: crate::syntax::Trigger,
+        local: bool,
+    ) -> Result<Vec<Binding>, Error> {
+        Ok(self
+            .bind_parsed(self.slot(owner)?, syntax, local)?
+            .references(self))
+    }
+
+    fn bind_parsed(
+        &self,
+        owner: Id,
+        syntax: crate::syntax::Trigger,
+        local: bool,
+    ) -> Result<Expression, Error> {
         let current = &self.nodes[owner];
         let path = current.path();
         let bad = || invalid(path, "unresolved_reference");
-        let syntax = parse_trigger(text).map_err(|_| invalid(path, "expression_syntax"))?;
         let resolve = |name: &str| -> Result<Id, Error> {
             let id = self.resolve(owner, name)?;
             if (local || !name.starts_with('/')) && current.flow != self.nodes[id].flow {
@@ -133,7 +156,11 @@ impl Engine {
                 Ast::Status(status) => Term::State(status),
                 Ast::Integer(digits) => match digits.parse() {
                     Ok(v) => Term::Integer(v),
-                    Err(_) => Term::LargeInteger(digits.parse().expect("validated decimal digits")),
+                    Err(_) => Term::LargeInteger(
+                        digits
+                            .parse()
+                            .map_err(|_| invalid(path, "expression_syntax"))?,
+                    ),
                 },
                 Ast::Binary(a, op, b) => Term::Binary(a, op, b),
             });

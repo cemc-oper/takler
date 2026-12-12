@@ -1,25 +1,8 @@
+#[path = "support/shape.rs"]
+mod syntax_shape;
 use serde_json::{Value, json};
-use takler_core::syntax::{Ast, Operator, parse_trigger};
-fn shape(nodes: &[Ast]) -> Value {
-    let mut result: Vec<Value> = vec![];
-    for item in nodes {
-        let row = match item {
-            Ast::Node(n) => json!(["node", n]),
-            Ast::Variable(n, key) => json!(["variable", n, key]),
-            Ast::Status(st) => json!(["status", st]),
-            Ast::Integer(n) => json!(["integer", n]),
-            Ast::Binary(left, op, right) => {
-                let name = match op {
-                    Operator::Add => "AstMathAdd".to_owned(),
-                    _ => format!("AstOp{op:?}"),
-                };
-                json!([name, result[*left], result[*right]])
-            }
-        };
-        result.push(row)
-    }
-    result.pop().unwrap()
-}
+use syntax_shape::shape;
+use takler_core::syntax::parse_trigger;
 
 #[test]
 fn python_ast_and_error_locations_match() {
