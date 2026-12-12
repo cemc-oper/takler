@@ -103,6 +103,9 @@ class Bunch(NodeContainer):
         if isinstance(flow, str):
             flow = Flow(name=flow)
         flow.ensure_definition_generation()
+        tree = getattr(self, "_native_tree", None)
+        if tree is not None:
+            tree.attach(flow)
         self.flows[flow.name] = flow
         flow.bunch = self
         self._artifact_path_index = None
@@ -132,6 +135,9 @@ class Bunch(NodeContainer):
                 node_path=f"/{flow_name}",
             )
 
+        tree = getattr(self, "_native_tree", None)
+        if tree is not None:
+            tree.detach(flow_name)
         flow = self.flows.pop(flow_name)
         flow.bunch = None
         self._artifact_path_index = None

@@ -23,7 +23,9 @@ def _parameters(node):
 class Layout:
     """The original objects stay in preorder. Only scheduling fields cross to Rust."""
 
-    def __init__(self, bunch: Bunch):
+    def __init__(self, bunch: Bunch, flows=None):
+        if flows is None:
+            flows = bunch.flows
         self.nodes = []
         self.deferred = []
         self.paths = []
@@ -31,7 +33,7 @@ class Layout:
         root = {
             "name": bunch.name,
             "type_id": "takler.bunch",
-            "flows": [self._project(f, "") for f in bunch.flows.values()],
+            "flows": [self._project(f, "") for f in flows.values()],
         }
         if bunch.user_parameters:
             root["user_parameters"] = _parameters(bunch)
