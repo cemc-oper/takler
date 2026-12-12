@@ -195,7 +195,8 @@ class GrpcTransport(
         Stop gRPC server with time limit.
         """
         logger.info("service shutting down..")
-        await self.grpc_server.stop(5)
+        if getattr(self, "grpc_server", None) is not None:
+            await self.grpc_server.stop(5)
         logger.info("service shutting down..done")
 
     # RPC methods ----------------------------------------------------

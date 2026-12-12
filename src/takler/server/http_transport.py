@@ -474,6 +474,7 @@ class HttpTransport(ServerTransport):
         self.tls_cert_file: Optional[str] = tls_cert_file
         self.tls_key_file: Optional[str] = tls_key_file
         self._server: Optional[uvicorn.Server] = None
+        self._serving = False
 
     @property
     def listen_address(self) -> str:
@@ -552,8 +553,13 @@ class HttpTransport(ServerTransport):
         """
         if self._server is None:
             raise RuntimeError("HttpTransport.start() must run before run()")
-        await self._server.main_loop()
-        await self._server.shutdown()
+        self._serving = True
+        try:
+            await self._server.main_loop()
+        finally:
+            await self._server.shutdown()
+            self._server = None
+            self._serving = False
 
     async def stop(self):
         """
@@ -565,3 +571,6 @@ class HttpTransport(ServerTransport):
         """
         if self._server is not None:
             self._server.should_exit = True
+            if not self._serving and self._server.started:
+                await self._server.shutdown()
+                self._server = None

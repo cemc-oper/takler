@@ -113,6 +113,8 @@ class Scheduler:
         self.command_queue: Queue = Queue(maxsize=128)
         self.should_stop: bool = False
         self._stop_event = asyncio.Event()
+        self._idle = asyncio.Event()
+        self._idle.set()
         # Exception-handling policy and fatal-shutdown trigger are threaded in
         # from ``TaklerServer`` (task 3.2). They are stored here so the main
         # loop can consult them once the per-flow exception boundary lands in
@@ -137,8 +139,14 @@ class Scheduler:
         """
         Start main loop.
         """
-        await self.main_loop()
-        await self.shutdown()
+        if not self._idle.is_set():
+            raise RuntimeError("scheduler is already running")
+        self._idle.clear()
+        try:
+            await self.main_loop()
+        finally:
+            await self.shutdown()
+            self._idle.set()
 
     async def shutdown(self):
         """
@@ -269,14 +277,15 @@ class Scheduler:
         """
         logger.info("scheduler shutting down...")
         self.begin_shutdown()
+        if self._idle.is_set():
+            return
         self.should_stop = True
         # Wake only once the loop can exit. On Python 3.12+, wait_for on
         # an already-set Event does not yield; waking earlier would spin
         # and prevent the transport shutdown task from reaching stop().
         self._stop_event.set()
 
-        while self.should_stop:
-            await asyncio.sleep(0.1)
+        await self._idle.wait()
         logger.info("scheduler shutting down...done")
 
     def _trigger_fatal_shutdown(self):

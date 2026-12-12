@@ -214,7 +214,9 @@ class TaklerServer:
         # A Boolean guard alone lets run() return while stop() is still
         # writing the final checkpoint, closing its event loop too early.
         self._stopped: bool = False
+        self._startup_failed = False
         self._shutdown_task: Optional[asyncio.Task] = None
+        self._network_tasks: list[asyncio.Task] = []
         self.shutdown_checkpoint_ok: bool = True
 
         # The one Zombie_Detector of this server, built from the settings already
@@ -521,6 +523,16 @@ class TaklerServer:
         (Requirement 6.1), and the periodic snapshot task is created last, so its
         first write cannot race the restore (Requirement 5.1).
         """
+        if self._stopped or self._shutdown_task is not None:
+            raise RuntimeError("server has already stopped")
+        try:
+            await self._start_services()
+        except BaseException:
+            self._startup_failed = True
+            raise
+
+    async def _start_services(self):
+        self._startup_failed = False
         from takler.core.task_node import ensure_synchronous_tasks
 
         # Reject an in-memory async task before any startup service is active.
@@ -579,16 +591,33 @@ class TaklerServer:
         # pair aborts startup instead of opening an empty scheduling service.
         self.checkpoint_manager.restore()
         ensure_synchronous_tasks(self.bunch)
+        tree = getattr(self.bunch, "_native_tree", None)
+        if tree is not None:
+            tree.flush()
         self.scheduler.last_checkpoint_at = self.checkpoint_manager.last_checkpoint_at
         self.scheduler.restore_summary = self.checkpoint_manager.restore_summary
         self.scheduler.version_store.rebuild(
             state_version=self.scheduler.query_changes.revision
         )
-        await self.scheduler.start()
-        await self.grpc_transport.start()
-        if self.http_transport is not None:
-            await self.http_transport.start()
-        await self.checkpoint_manager.start()
+        try:
+            await self.scheduler.start()
+            await self.grpc_transport.start()
+            if self.http_transport is not None:
+                await self.http_transport.start()
+            await self.checkpoint_manager.start()
+        except BaseException:
+            # A failed start cannot publish a final checkpoint. Unwind
+            # listeners already opened, even if this coroutine was cancelled.
+            self._stopped = True
+            self.scheduler.begin_shutdown()
+            if self.http_transport is not None:
+                await self.http_transport.stop()
+            await self.grpc_transport.stop()
+            await self.scheduler.stop()
+            self.scheduler.query_service.close()
+            if tree is not None:
+                tree.close()
+            raise
         logger.info("start server...done")
 
     async def run(self):
@@ -604,37 +633,40 @@ class TaklerServer:
         as :meth:`stop` before returning, so the two modes share one identical
         clean shutdown path (Requirements 2.4, 2.5, 3.4).
         """
+        if self._shutdown_task is not None:
+            await self._shutdown()
+            return
+        if self._network_tasks:
+            raise RuntimeError("server is already running")
         loop = asyncio.get_running_loop()
-        loop.create_task(
-            self.grpc_transport.run(), name="takler.server.network_service"
+        self._network_tasks.append(
+            loop.create_task(
+                self.grpc_transport.run(), name="takler.server.network_service"
+            )
         )
         if self.http_transport is not None:
-            loop.create_task(
-                self.http_transport.run(), name="takler.server.http_transport"
+            self._network_tasks.append(
+                loop.create_task(
+                    self.http_transport.run(), name="takler.server.http_transport"
+                )
             )
-
         scheduler_task = loop.create_task(
             self.scheduler.run(), name="takler.server.scheduler"
         )
-        # ``asyncio.wait`` requires awaitables wrapped as tasks/futures, so wrap
-        # the event wait in its own task and wait for whichever finishes first.
-        fatal_task = asyncio.ensure_future(self._fatal_error_event.wait())
-
+        fatal_task = loop.create_task(
+            self._fatal_error_event.wait(), name="takler.server.fatal"
+        )
         try:
-            await asyncio.wait(
-                {scheduler_task, fatal_task},
+            done, _ = await asyncio.wait(
+                {scheduler_task, fatal_task, *self._network_tasks},
                 return_when=asyncio.FIRST_COMPLETED,
             )
+            for task in done:
+                task.result()
         finally:
-            # Tidy up the fatal-error waiter if it did not complete (scheduler
-            # finished first), so it does not linger as a pending task.
-            if not fatal_task.done():
-                fatal_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await fatal_task
-
-        # Whichever branch woke us up, go through the shared clean shutdown flow.
-        await self._shutdown()
+            fatal_task.cancel()
+            await self._shutdown()
+            await asyncio.gather(scheduler_task, fatal_task, return_exceptions=True)
 
     async def _shutdown(self):
         """
@@ -643,6 +675,10 @@ class TaklerServer:
         Both callers await the same task, including the final checkpoint.
         Shielding it lets shutdown finish if one waiter is cancelled.
         """
+        if self._startup_failed:
+            # Even an unconditional stop() in a caller's finally block must
+            # leave a rejected recovery pair untouched.
+            return
         task = self._shutdown_task
         if task is None:
             # Close the process-start gate before create_task yields. Deferred
@@ -650,7 +686,12 @@ class TaklerServer:
             self.scheduler.begin_shutdown()
             task = asyncio.create_task(self._shutdown_once())
             self._shutdown_task = task
-        await asyncio.shield(task)
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # The final writer may still need this caller's event loop.
+            await asyncio.shield(task)
+            raise
 
     async def _shutdown_once(self):
         """Stop services once, with the final checkpoint after the scheduler.
@@ -666,10 +707,20 @@ class TaklerServer:
         await self.grpc_transport.stop()
         if self.http_transport is not None:
             await self.http_transport.stop()
+        if self._network_tasks:
+            await asyncio.gather(*self._network_tasks, return_exceptions=True)
+            self._network_tasks.clear()
         await self.scheduler.stop()
         self.scheduler.query_service.close()
         # Cancels the periodic task and reports the final write outcome.
-        self.shutdown_checkpoint_ok = await self.checkpoint_manager.stop() is not False
+        try:
+            self.shutdown_checkpoint_ok = (
+                await self.checkpoint_manager.stop() is not False
+            )
+        finally:
+            tree = getattr(self.bunch, "_native_tree", None)
+            if tree is not None:
+                tree.close()
         logger.info("stop server...done")
 
     async def stop(self):
@@ -709,11 +760,24 @@ async def run_server_until_complete(server: TaklerServer, check_interval: int = 
     >>> asyncio.run(run_server_until_complete(server))
 
     """
-    await start_server(server)
-
-    await wait_server_until_complete(server, check_interval)
-
-    await stop_server(server)
+    running = await start_server(server)
+    completed = asyncio.create_task(wait_server_until_complete(server, check_interval))
+    try:
+        done, _ = await asyncio.wait(
+            {running, completed}, return_when=asyncio.FIRST_COMPLETED
+        )
+        if running in done:
+            await running
+        else:
+            await completed
+            await stop_server(server)
+    finally:
+        completed.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await completed
+        if server._shutdown_task is None:
+            await server.stop()
+        await running
 
 
 async def start_server(server: TaklerServer):
@@ -728,6 +792,13 @@ async def start_server(server: TaklerServer):
     await server.start()
     loop = asyncio.get_running_loop()
     task = loop.create_task(server.run(), name="takler.server")
+    # Enter the run coroutine before exposing a cancellable task to its caller.
+    try:
+        await asyncio.sleep(0)
+    except asyncio.CancelledError:
+        await server.stop()
+        await task
+        raise
     return task
 
 
