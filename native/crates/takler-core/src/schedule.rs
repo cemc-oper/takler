@@ -146,6 +146,7 @@ impl Engine {
                 || node.runtime.free_trigger
                 || node.runtime.time_free.contains(&true);
             node.runtime.execution = Default::default();
+            // A requeued attempt must no longer bind the prior host identifiers.
             node.runtime.generated.retain(|k, _| {
                 !matches!(
                     *k,

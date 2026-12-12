@@ -54,7 +54,16 @@ pub fn launch_allowed(
 impl Engine {
     /// Child reports are accepted only after authentication by the host.
     pub fn report(&mut self, path: &str, attempt: u64, report: Report) -> Result<(), Error> {
-        let id = self.id(path)?;
+        self.report_at(self.id(path)?, attempt, report, None)
+    }
+
+    pub(super) fn report_at(
+        &mut self,
+        id: usize,
+        attempt: u64,
+        report: Report,
+        when: Option<String>,
+    ) -> Result<(), Error> {
         let node = &mut self.nodes[id];
         if self
             .pending
@@ -94,6 +103,15 @@ impl Engine {
             }
         };
         e.unknown = None;
+        if let Some(details) = e.details.as_deref_mut() {
+            if status == Status::Active {
+                if details.started_at.is_none() {
+                    details.started_at = when;
+                }
+            } else {
+                details.ended_at = when;
+            }
+        }
         self.mark(
             id,
             if status == Status::Active {

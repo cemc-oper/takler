@@ -284,6 +284,11 @@ impl Engine {
         {
             return Err(Error::AttemptMismatch);
         }
+        self.write_attribute(self.key_at(target_id), value)
+    }
+
+    pub fn write_attribute(&mut self, key: NodeKey, value: Update<'_>) -> Result<(), Error> {
+        let target_id = self.slot(key)?;
         let node = &mut self.nodes[target_id];
         match value {
             Update::Event(name, v) => {
