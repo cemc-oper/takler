@@ -26,6 +26,7 @@ def select_backend():
             "launch_allowed",
             "PublicVersion",
             "delta_paths",
+            "validate_recovery",
         )
     ):
         raise RuntimeError("incompatible takler-core-native service API")

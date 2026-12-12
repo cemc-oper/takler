@@ -109,7 +109,33 @@ fn delta_paths(
     takler_query::delta(scope, depth, rows).map(|s| (s.updates, s.invalidated))
 }
 
+type TaskRow = (String, u8, Option<String>, Option<String>, bool);
+
+#[pyfunction]
+fn validate_recovery(
+    tasks: Vec<TaskRow>,
+    flows: std::collections::HashMap<String, Option<String>>,
+    needs: takler_core::recovery::Requirements,
+    usage: takler_core::recovery::Occupancy,
+    credentials: std::collections::HashMap<String, String>,
+) -> PyResult<Option<&'static str>> {
+    let tasks = tasks
+        .into_iter()
+        .map(|(path, s, generation, attempt, tried)| {
+            Ok(takler_core::recovery::RecoveryTask {
+                path,
+                state: status(s)?,
+                generation,
+                attempt,
+                tried,
+            })
+        })
+        .collect::<PyResult<_>>()?;
+    Ok(takler_core::recovery::validate_recovery(tasks, flows, needs, usage, credentials).err())
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(validate_recovery, m)?)?;
     m.add_function(wrap_pyfunction!(delta_paths, m)?)?;
     m.add_function(wrap_pyfunction!(accepts_report, m)?)?;
     m.add_function(wrap_pyfunction!(launch_allowed, m)?)?;

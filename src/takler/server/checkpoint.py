@@ -1373,7 +1373,13 @@ class CheckpointManager:
         Unknown types or invalid runtime reject the complete snapshot, allowing
         restore() to try the backup without any changes to the live tree.
         """
-        candidate = restore_checkpoint(snapshot)
+        scheduler = getattr(self, "query_scheduler", None)
+        if scheduler is not None and scheduler.core_backend.native is not None:
+            from takler.serialization.checkpoint import _restore_checkpoint
+
+            candidate = _restore_checkpoint(snapshot, native=True)
+        else:
+            candidate = restore_checkpoint(snapshot)
         if not isinstance(candidate, Bunch):
             raise DefinitionError("invalid_structure")
         # Rebuild before publishing the candidate. A bad retained path must

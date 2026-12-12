@@ -396,7 +396,7 @@ def _capture_node(node, registry) -> NodeRuntime:
 
 
 def _validate_checkpoint_view(
-    document: CheckpointDocument, definition, registry, *, live_nodes=None
+    document: CheckpointDocument, definition, registry, *, live_nodes=None, native=False
 ) -> None:
     """Check the path-keyed view without constructing or changing a live tree."""
     definitions = {}
@@ -411,11 +411,18 @@ def _validate_checkpoint_view(
             visit(flow, f"/{flow.name}")
 
     visit(definition.root, "/")
-    _validate_checkpoint_nodes(document, definitions, registry, live_nodes=live_nodes)
+    _validate_checkpoint_nodes(
+        document, definitions, registry, live_nodes=live_nodes, native=native
+    )
 
 
 def _validate_checkpoint_nodes(
-    document: CheckpointDocument, definitions, registry, *, live_nodes=None
+    document: CheckpointDocument,
+    definitions,
+    registry,
+    *,
+    live_nodes=None,
+    native=False,
 ) -> None:
     """Cross-check a unique, canonical path index of validated definitions."""
     runtime = document.runtime.nodes
@@ -528,6 +535,39 @@ def _validate_checkpoint_nodes(
         path: [(resolve(path, item), item.tokens) for item in items]
         for path, items in in_limits.items()
     }
+    if native:
+        from takler_core_native import validate_recovery
+
+        error = validate_recovery(
+            [
+                (
+                    path,
+                    state.state.status,
+                    state.definition_generation,
+                    state.attempt_id,
+                    bool(state.try_no),
+                )
+                for path, state in runtime.items()
+                if state.kind == "task"
+            ],
+            {
+                path: state.definition_generation
+                for path, state in runtime.items()
+                if state.kind == "flow"
+            },
+            {path: items for path, items in resolved.items() if items},
+            {
+                key: (usage.value, usage.node_paths)
+                for key, (_, usage) in limits.items()
+            },
+            {
+                path: item.attempt_id
+                for path, item in document.secrets.job_passwords.items()
+            },
+        )
+        if error:
+            raise DefinitionError(error)
+        return
     expected = {}
     in_flight = set()
     for path, state in runtime.items():
@@ -739,6 +779,10 @@ def restore_checkpoint(
     document: CheckpointDocument | dict | str | bytes, *, registry=None
 ) -> Bunch:
     """Decode an entire candidate tree; publish it only after this returns."""
+    return _restore_checkpoint(document, registry=registry)
+
+
+def _restore_checkpoint(document, *, registry=None, native=False) -> Bunch:
     registry = registry or get_registry()
     with using_registry(registry):
         try:
@@ -759,7 +803,7 @@ def restore_checkpoint(
             definition = parse_definition(
                 document.definition, model=registry.document_model()
             )
-            _validate_checkpoint_view(document, definition, registry)
+            _validate_checkpoint_view(document, definition, registry, native=native)
             nodes = {_path(node): node for node in walk(root)}
             _same_names(nodes, document.runtime.nodes)
             for path, node in nodes.items():

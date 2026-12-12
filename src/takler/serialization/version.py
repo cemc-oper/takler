@@ -154,6 +154,7 @@ class StateVersion:
     cwd: str
     retained_bytes: int
     _projection: tuple | None = None
+    _native_checkpoint: bool = False
 
     @property
     def native(self):
@@ -293,7 +294,9 @@ class StateVersion:
             secrets=SecretsDocument(job_passwords=passwords),
             source_address=SourceAddress.model_validate_json(self.source_address),
         )
-        _validate_checkpoint_view(document, definition, registry)
+        _validate_checkpoint_view(
+            document, definition, registry, native=self._native_checkpoint
+        )
         return document
 
     def checkpoint_stream(
@@ -435,7 +438,9 @@ class StateVersion:
             runtime=SimpleNamespace(nodes=runtime),
             secrets=SimpleNamespace(job_passwords=passwords),
         )
-        _validate_checkpoint_nodes(view, definitions, registry)
+        _validate_checkpoint_nodes(
+            view, definitions, registry, native=self._native_checkpoint
+        )
         del view, runtime, passwords, definitions
 
         def compact(value):
@@ -524,7 +529,14 @@ class StateVersion:
 
 
 def _unpickle_checkpoint_shards(
-    state_version, as_of, compressed, server_state, source_address, cwd, retained_bytes
+    state_version,
+    as_of,
+    compressed,
+    server_state,
+    source_address,
+    cwd,
+    retained_bytes,
+    native_checkpoint=False,
 ) -> StateVersion:
     nodes = []
     secrets = []
@@ -547,6 +559,7 @@ def _unpickle_checkpoint_shards(
         source_address,
         cwd,
         retained_bytes,
+        _native_checkpoint=native_checkpoint,
     )
 
 
@@ -589,6 +602,7 @@ class CheckpointTransfer:
                 version.source_address,
                 version.cwd,
                 version.retained_bytes,
+                version._native_checkpoint,
             ),
         )
 
@@ -822,6 +836,7 @@ class VersionStore:
             os.getcwd(),
             retained,
             (rows, native) if native is not None else None,
+            self.native_version is not None,
         )
 
     def rebuild(self, *, state_version: int) -> None:

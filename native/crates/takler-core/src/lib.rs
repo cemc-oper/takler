@@ -8,6 +8,7 @@ mod dispatch;
 pub use dispatch::{Outcome, Slice, Ticket};
 mod control;
 mod execution;
+pub mod recovery;
 mod replace;
 pub use control::{Control, Dependency};
 mod expression;
