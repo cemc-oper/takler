@@ -101,6 +101,7 @@ class Scheduler:
 
         self.version_store = VersionStore(
             bunch,
+            native_version=getattr(self.core_backend.native, "PublicVersion", None),
             status_provider=lambda: self.server_status_response().model_dump(),
             redacted_parameters=query_redacted_parameters,
             state_version=self.query_changes.revision,

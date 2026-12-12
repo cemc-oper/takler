@@ -10,6 +10,7 @@ pyo3.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 takler-core = { path = "../takler-core" }
+takler-protocol = { path = "../takler-protocol" }
 
 [lib]
 name = "takler_core_native"

@@ -16,9 +16,11 @@ pub use expression::Update;
 mod model;
 pub use execution::{Execution, Report, accepts_report, launch_allowed};
 mod schedule;
+mod version;
 use model::Limit;
 pub use model::{Definition, Kind, Parameter, Spec, Status, Value};
 use std::collections::{BTreeMap, HashMap};
+pub use version::{PublicRecord, ReadVersion};
 
 /// Internal indices are local to one definition. Public operations use paths.
 type Id = usize;

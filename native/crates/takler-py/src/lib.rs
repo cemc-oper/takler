@@ -1,5 +1,6 @@
 //! Private host interface. No callbacks, process launches or checkpoint I/O.
 mod service;
+mod version;
 use pyo3::exceptions::{PyLookupError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -259,6 +260,7 @@ impl Core {
 #[pymodule]
 fn takler_core_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     service::register(m)?;
+    m.add_class::<version::PublicVersion>()?;
     m.add("API_VERSION", 1)?;
     m.add_class::<Core>()?;
     m.add(

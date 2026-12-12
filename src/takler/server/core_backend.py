@@ -20,7 +20,7 @@ def select_backend():
         raise RuntimeError("Rust backend requires takler-core-native") from exc
     if getattr(native, "SERVICE_API", None) != 1 or not all(
         callable(getattr(native, name, None))
-        for name in ("select", "accepts_report", "launch_allowed")
+        for name in ("select", "accepts_report", "launch_allowed", "PublicVersion")
     ):
         raise RuntimeError("incompatible takler-core-native service API")
     return RustBackend(native)

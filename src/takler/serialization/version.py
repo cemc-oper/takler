@@ -153,6 +153,7 @@ class StateVersion:
     source_address: bytes
     cwd: str
     retained_bytes: int
+    native: object | None = None
 
     def _slot(self, path: str) -> tuple[int, int]:
         try:
@@ -596,7 +597,9 @@ class VersionStore:
         max_bytes: int = MAX_VERSION_BYTES,
         state_version: int = 1,
         transaction_open: Callable[[], bool] = lambda: False,
+        native_version=None,
     ) -> None:
+        self.native_version = native_version
         self.bunch = bunch
         self.registry = registry or get_registry()
         self.status_provider = status_provider
@@ -745,6 +748,15 @@ class VersionStore:
             _encode(self.bunch.server_config.to_dict()),
         )
 
+    @staticmethod
+    def _public_record(row):
+        # Only the typed summary and flow generation cross this boundary.
+        # Keep the private checkpoint shards on the Python side.
+        generation = None
+        if row.parent == "/" and row.public is not None:
+            generation = json.loads(row.public).get("definition_generation")
+        return row.path, row.summary, generation
+
     def _make_version(
         self,
         rows: tuple[tuple[FrozenNode, ...], ...],
@@ -752,6 +764,7 @@ class VersionStore:
         index: Mapping[str, tuple[int, int]],
         state_version: int,
         retained_bytes: int | None = None,
+        updates=None,
     ) -> StateVersion:
         server_state, source_address = self._root_metadata()
         retained = retained_bytes
@@ -762,6 +775,21 @@ class VersionStore:
                     _row_bytes(row, secret)
                     for row, secret in zip(shard, private, strict=True)
                 )
+        native = None
+        if self.native_version is not None:
+            if updates is None:
+                native = self.native_version(
+                    state_version,
+                    [self._public_record(row) for shard in rows for row in shard],
+                )
+            else:
+                previous = self.current.native
+                retained -= previous.retained
+                native = previous.update(
+                    state_version,
+                    [self._public_record(row) for row, _ in updates.values()],
+                )
+            retained += native.retained
         if retained > self.max_bytes:
             raise VersionUnavailable("version_memory_limit")
         return StateVersion(
@@ -776,6 +804,7 @@ class VersionStore:
             source_address,
             os.getcwd(),
             retained,
+            native,
         )
 
     def rebuild(self, *, state_version: int) -> None:
@@ -1004,7 +1033,12 @@ class VersionStore:
                     old.nodes[shard_no][offset], old.secrets[shard_no][offset]
                 )
         return self._make_version(
-            rows, secrets, index, self._pending_revision, retained_bytes=retained
+            rows,
+            secrets,
+            index,
+            self._pending_revision,
+            retained_bytes=retained,
+            updates=None if structural else updates,
         )
 
     def pin(self) -> StateVersion:
