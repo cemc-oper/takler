@@ -3,21 +3,11 @@
 from __future__ import annotations
 
 import json
-from pathlib import PurePath
 
 from takler.core import Bunch, Flow, NodeContainer, NodeStatus, Task, RepeatDate
 from takler.core.node import Node
 from takler.tasks.shell import ShellScriptTask
-
-
-def _parameters(node):
-    return [
-        {
-            "name": p.name,
-            "value": str(p.value) if isinstance(p.value, PurePath) else p.value,
-        }
-        for p in node.user_parameters.values()
-    ]
+from takler.serialization.definition import _parameters
 
 
 class Layout:
