@@ -76,6 +76,10 @@ impl Default for Journal {
 }
 
 impl Journal {
+    pub(super) fn is_dirty(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     pub(super) fn mark(&mut self, path: &str, fields: Fields) {
         if self.invalidate_all {
             return;

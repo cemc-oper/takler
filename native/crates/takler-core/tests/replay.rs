@@ -1,13 +1,13 @@
 mod common;
 use serde_json::{Value, json};
-use takler_core::{Engine, Error, Kind, Report};
+use takler_core::{Command, Engine, Error, Kind, Reply, Report};
 
 fn step(e: &mut Engine, command: &Value) -> Result<Vec<String>, Error> {
-    match command["op"].as_str().unwrap() {
-        "begin" => e.begin()?,
-        "scan" => return Ok(e.scan().unwrap()),
+    let cmd = match command["op"].as_str().unwrap() {
+        "begin" => Command::Begin { flow: None },
+        "scan" => Command::Scan {},
         op => {
-            let path = command["path"].as_str().unwrap();
+            let path = command["path"].as_str().unwrap().to_owned();
             let attempt = command["attempt"].as_u64().unwrap();
             let report = match op {
                 "init" => Report::Init {
@@ -19,10 +19,24 @@ fn step(e: &mut Engine, command: &Value) -> Result<Vec<String>, Error> {
                 "complete" => Report::Complete,
                 _ => panic!("bad fixture command: {op}"),
             };
-            e.report(path, attempt, report)?;
+            Command::Report {
+                path,
+                attempt,
+                report,
+            }
         }
+    };
+    let before = e.revision();
+    let outcome = e.apply(cmd);
+    assert_eq!(
+        outcome.revision,
+        before + u64::from(outcome.changes.is_some())
+    );
+    match outcome.result? {
+        Reply::Submitted(paths) => Ok(paths),
+        Reply::Done => Ok(vec![]),
+        other => panic!("unexpected replay reply {other:?}"),
     }
-    Ok(vec![])
 }
 
 fn snapshot(e: &Engine, result: Result<Vec<String>, Error>) -> Value {
