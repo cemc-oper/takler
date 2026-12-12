@@ -41,3 +41,4 @@ The [capacity protocol](benches/acceptance.md) freezes the workloads, observatio
 The [timing report](benches/timing.md) separates 100k scheduling, loopback reads, fixed saves and actual Shell startup. The opt-in service scan regressed on this load. Keep Python as the default.
 The [five capacity runs](benches/capacity.md) passed their scenario checks, including two hours of mixed load. The large-tree stalls and child CLI tails exceed the joint rollout limits.
 The [local package matrix](tests/release.md) covers upgrades, default and opt-in restarts, independent extension removal and incompatible service code on CPython 3.11–3.14.
+The [rollback rehearsal](tests/rollback.md) uses separate installations and sequential processes. It covers an untouched cutover, acknowledged changes, a crash with an unpersisted report and damage to one or both checkpoint candidates. These local results leave the live state migration and performance gates open.
