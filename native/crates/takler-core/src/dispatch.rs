@@ -30,6 +30,7 @@ impl Engine {
         let id = self.id(path)?;
         let node = &mut self.nodes[id];
         let limit = node
+            .runtime
             .limits
             .get_mut(name)
             .ok_or_else(|| Error::NotFound(name.into()))?;
@@ -88,7 +89,7 @@ impl Engine {
                     path: node.path.clone(),
                     generation: node.generation,
                     attempt: self.last_attempt,
-                    try_no: node.execution.try_no + 1,
+                    try_no: node.runtime.execution.try_no + 1,
                 };
                 self.pending = Some((id, ticket.clone(), false));
                 return Ok(Slice::Submit(ticket));
@@ -106,7 +107,9 @@ impl Engine {
         if expected != ticket {
             return Err(Error::AttemptMismatch);
         }
-        if self.halted || !self.capacity_available(*id) || self.nodes[*id].status != Status::Queued
+        if !self.service.running()
+            || !self.capacity_available(*id)
+            || self.nodes[*id].runtime.status != Status::Queued
         {
             self.pending = None;
             return Err(Error::State("start blocked"));
@@ -149,7 +152,7 @@ impl Engine {
             _ => Status::Submitted,
         };
         execution.submitted = status == Status::Submitted;
-        self.nodes[id].execution = execution;
+        self.nodes[id].runtime.execution = execution;
         self.transition(id, status);
         if let Outcome::Inline(task_id) = outcome {
             self.report(&ticket.path, ticket.attempt, Report::Init { task_id })?;
@@ -161,15 +164,15 @@ impl Engine {
     fn waiting(&self, ticket: &Ticket) -> bool {
         self.node(&ticket.path).is_ok_and(|n| {
             n.generation == ticket.generation
-                && n.execution.attempt == Some(ticket.attempt)
-                && n.execution.try_no == ticket.try_no
-                && n.status == Status::Submitted
-                && n.execution.unknown.is_none()
+                && n.runtime.execution.attempt == Some(ticket.attempt)
+                && n.runtime.execution.try_no == ticket.try_no
+                && n.runtime.status == Status::Submitted
+                && n.runtime.execution.unknown.is_none()
         })
     }
 
     pub fn can_start(&self, ticket: &Ticket) -> bool {
-        !self.halted && self.waiting(ticket)
+        self.service.running() && self.waiting(ticket)
     }
 
     /// A delayed pre-start rejection or ambiguous external submission.
@@ -185,7 +188,7 @@ impl Engine {
         }
         if uncertain {
             let id = self.id(&ticket.path)?;
-            self.nodes[id].execution.unknown = Some(reason);
+            self.nodes[id].runtime.execution.unknown = Some(reason);
         } else {
             self.report(&ticket.path, ticket.attempt, Report::Abort { reason })?;
         }

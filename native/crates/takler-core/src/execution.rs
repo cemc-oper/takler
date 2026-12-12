@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 /// A local attempt number is scoped to this engine. It is never a credential.
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Execution {
+    #[serde(skip)]
+    pub details: Option<Box<crate::AttemptDetails>>,
     pub try_no: u64,
     pub attempt: Option<u64>,
     pub task_id: Option<String>,
@@ -24,7 +26,7 @@ pub enum Report {
 
 impl Node {
     pub fn execution(&self) -> &Execution {
-        &self.execution
+        &self.runtime.execution
     }
 }
 
@@ -52,7 +54,7 @@ pub fn launch_allowed(
 impl Engine {
     pub(super) fn submit(&mut self, id: Id) {
         self.last_attempt += 1;
-        let e = &mut self.nodes[id].execution;
+        let e = &mut self.nodes[id].runtime.execution;
         *e = Execution {
             try_no: e.try_no + 1,
             attempt: Some(self.last_attempt),
@@ -67,17 +69,17 @@ impl Engine {
         let id = self.id(path)?;
         let node = &mut self.nodes[id];
         if !accepts_report(
-            node.status,
+            node.runtime.status,
             node.kind().is_task(),
-            node.execution.attempt,
+            node.runtime.execution.attempt,
             attempt,
         ) {
             return Err(Error::AttemptMismatch);
         }
-        let e = &mut node.execution;
+        let e = &mut node.runtime.execution;
         let status = match report {
             Report::Init { task_id } => {
-                if node.status == Status::Active {
+                if node.runtime.status == Status::Active {
                     return if e.task_id.as_ref() == Some(&task_id) {
                         Ok(())
                     } else {

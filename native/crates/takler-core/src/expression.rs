@@ -78,12 +78,17 @@ impl Expression {
 impl Term {
     fn read(&self, e: &Engine) -> Scalar {
         match self {
-            Self::State(i) => Scalar::State(e.nodes[*i].status),
-            Self::Event(i, v) => Scalar::Number(e.nodes[*i].events[*v].into()),
-            Self::Meter(i, v) => Scalar::Number(e.nodes[*i].meters[*v]),
-            Self::Repeat(i) => {
-                Scalar::Number(e.nodes[*i].repeat.as_ref().expect("bound repeat").number())
-            }
+            Self::State(i) => Scalar::State(e.nodes[*i].runtime.status),
+            Self::Event(i, v) => Scalar::Number(e.nodes[*i].runtime.events[*v].into()),
+            Self::Meter(i, v) => Scalar::Number(e.nodes[*i].runtime.meters[*v]),
+            Self::Repeat(i) => Scalar::Number(
+                e.nodes[*i]
+                    .runtime
+                    .repeat
+                    .as_ref()
+                    .expect("bound repeat")
+                    .number(),
+            ),
             Self::Literal(v) => v.clone(),
             Self::Binary(a, Op::Add, b) => match (a.read(e), b.read(e)) {
                 (Scalar::Number(x), Scalar::Number(y)) => {
@@ -165,6 +170,7 @@ impl Engine {
             }));
         }
         if self.nodes[id]
+            .runtime
             .repeat
             .as_ref()
             .is_some_and(|r| r.name == name)
@@ -238,8 +244,8 @@ impl Engine {
         let s = self.node(source)?;
         let target_id = self.id(target)?;
         if s.flow != self.nodes[target_id].flow
-            || !s.status.holds_resources()
-            || s.execution.attempt != Some(attempt)
+            || !s.runtime.status.holds_resources()
+            || s.runtime.execution.attempt != Some(attempt)
         {
             return Err(Error::AttemptMismatch);
         }
@@ -252,7 +258,7 @@ impl Engine {
                     .iter()
                     .position(|x| x.name == name)
                     .ok_or_else(|| Error::NotFound(name.into()))?;
-                node.events[i] = v;
+                node.runtime.events[i] = v;
             }
             Update::Meter(name, v) => {
                 let i = node
@@ -265,7 +271,7 @@ impl Engine {
                 if !(meter.min_value..=meter.max_value).contains(&v) {
                     return Err(Error::State("meter out of range"));
                 }
-                node.meters[i] = v;
+                node.runtime.meters[i] = v;
             }
         }
         Ok(())

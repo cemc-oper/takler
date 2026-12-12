@@ -39,8 +39,9 @@ impl Engine {
 
     fn require_idle(&self, root: Id) -> Result<(), Error> {
         if self.nodes[root..self.nodes[root].end].iter().any(|n| {
-            n.status.holds_resources()
-                || n.limits
+            n.runtime.status.holds_resources()
+                || n.runtime
+                    .limits
                     .values()
                     .any(|l| l.used > 0 || !l.holders.is_empty())
         }) {
@@ -73,7 +74,7 @@ impl Engine {
         let mut candidate = Self::from_flows(definitions, self.bunch.clone())?;
         let new_root = path.as_deref().map(|p| candidate.id(p)).transpose()?;
         candidate.inherit_keys(self, new_root)?;
-        candidate.halted = self.halted;
+        candidate.service = self.service.clone();
         candidate.last_attempt = self.last_attempt;
         for id in 0..candidate.nodes.len() {
             if Some(candidate.nodes[id].flow) == new_root {
@@ -81,29 +82,22 @@ impl Engine {
             }
             let old_id = self.id(candidate.nodes[id].path())?;
             let old = &self.nodes[old_id];
-            if self.begun.contains(&old_id) {
-                candidate.begun.insert(id);
-            }
             if old.kind().is_task()
-                && old.status.holds_resources()
+                && old.runtime.status.holds_resources()
                 && !candidate.capacity_available(id)
             {
                 return Err(Error::State("invalid external reservation"));
             }
-            candidate.set_only(id, old.status);
+            candidate.set_only(id, old.runtime.status);
             let n = &mut candidate.nodes[id];
-            n.execution = old.execution.clone();
-            n.suspended = old.suspended;
-            n.complete_triggered = old.complete_triggered;
-            n.free_trigger = old.free_trigger;
-            n.free_time = old.free_time;
-            n.events.clone_from(&old.events);
-            n.meters.clone_from(&old.meters);
-            n.repeat.clone_from(&old.repeat);
+            // Occupancy is rebuilt from the new arena's task indices.
+            let limits = std::mem::take(&mut n.runtime.limits);
+            n.runtime.clone_from(&old.runtime);
+            n.runtime.limits = limits;
         }
         if let (Some(old), Some(new_root), Some(path)) = (replace, new_root, path) {
             candidate.begin_flow(&path)?;
-            candidate.nodes[new_root].suspended = self.nodes[old].suspended;
+            candidate.nodes[new_root].runtime.suspended = self.nodes[old].runtime.suspended;
         }
         *self = candidate;
         Ok(())

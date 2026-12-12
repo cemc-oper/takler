@@ -21,7 +21,8 @@ impl Node {
             .find(|p| p.name == name)
             .map(|p| &p.value)
             .or_else(|| {
-                self.repeat
+                self.runtime
+                    .repeat
                     .as_ref()
                     .filter(|r| r.name == name)
                     .map(|r| &r.value)
@@ -33,7 +34,7 @@ impl Node {
             .events
             .iter()
             .position(|item| item.name == name)
-            .map(|i| self.events[i])
+            .map(|i| self.runtime.events[i])
     }
 
     pub fn meter(&self, name: &str) -> Option<i64> {
@@ -41,14 +42,14 @@ impl Node {
             .meters
             .iter()
             .position(|item| item.name == name)
-            .map(|i| self.meters[i])
+            .map(|i| self.runtime.meters[i])
     }
 
     pub fn computed_status(&self) -> Status {
         self.child_counts
             .iter()
             .rposition(|n| *n > 0)
-            .map_or(self.status, |ordinal| Status::ALL[ordinal])
+            .map_or(self.runtime.status, |ordinal| Status::ALL[ordinal])
     }
 }
 

@@ -17,6 +17,10 @@ pub use expression::Update;
 mod definition;
 mod model;
 pub use execution::{Execution, Report, accepts_report, launch_allowed};
+mod runtime;
+pub use runtime::{
+    AttemptDetails, CalendarState, FlowState, HaltCause, JobPassword, Runtime, ServiceState,
+};
 mod schedule;
 mod version;
 use model::Limit;
@@ -85,39 +89,33 @@ pub struct Node {
     serial: u64,
     path: String,
     spec: Spec,
-    status: Status,
+    runtime: Runtime,
     parent: Option<Id>,
     flow: Id,
     end: Id,
     generation: u64,
-    execution: Execution,
     trigger: Option<Expression>,
     complete: Option<Expression>,
-    complete_triggered: bool,
-    suspended: bool,
-    free_trigger: bool,
-    free_time: bool,
     minutes: Vec<u16>,
-    repeat: Option<calendar::Repeat>,
-    events: Vec<bool>,
-    meters: Vec<i64>,
     resources: Vec<(Id, String, u32)>,
-    limits: BTreeMap<String, Limit>,
     child_counts: [usize; 6],
 }
 
 impl Node {
+    pub fn runtime(&self) -> &Runtime {
+        &self.runtime
+    }
     pub fn suspended(&self) -> bool {
-        self.suspended
+        self.runtime.suspended
     }
     pub fn capacity(&self, name: &str) -> Option<u32> {
-        self.limits.get(name).map(|limit| limit.capacity)
+        self.runtime.limits.get(name).map(|limit| limit.capacity)
     }
     pub fn path(&self) -> &str {
         &self.path
     }
     pub fn status(&self) -> Status {
-        self.status
+        self.runtime.status
     }
     pub fn generation(&self) -> u64 {
         self.generation
@@ -135,8 +133,7 @@ pub struct Engine {
     slots: HashMap<u64, Id>,
     nodes: Vec<Node>,
     index: HashMap<String, Id>,
-    begun: std::collections::HashSet<Id>,
-    halted: bool,
+    service: ServiceState,
     bunch: Bunch,
     last_attempt: u64,
     round: Option<std::ops::Range<Id>>,
@@ -183,8 +180,7 @@ impl Engine {
             bunch,
             nodes: Vec::new(),
             index: HashMap::new(),
-            begun: Default::default(),
-            halted: false,
+            service: ServiceState::default(),
             last_attempt: 0,
             round: None,
             pending: None,
@@ -258,25 +254,29 @@ impl Engine {
         self.nodes.push(Node {
             serial: self.last_serial,
             minutes: calendar::minutes(&path, &spec.times)?,
-            repeat: calendar::repeat(&path, spec.repeat.as_ref())?,
-            events: spec.events.iter().map(|v| v.initial_value).collect(),
-            meters: spec.meters.iter().map(|v| v.min_value).collect(),
+            runtime: Runtime {
+                status: Status::Unknown,
+                repeat: calendar::repeat(&path, spec.repeat.as_ref())?,
+                events: spec.events.iter().map(|v| v.initial_value).collect(),
+                meters: spec.meters.iter().map(|v| v.min_value).collect(),
+                time_free: vec![false; spec.times.len()],
+                execution: Execution::default(),
+                complete_triggered: false,
+                suspended: false,
+                free_trigger: false,
+                free_complete_trigger: false,
+                flow_state: (spec.type_id == Kind::Flow).then(Box::default),
+                limits,
+            },
             path,
             spec,
-            status: Status::Unknown,
             parent,
             flow: parent.map(|p| self.nodes[p].flow).unwrap_or(id),
             end: id + 1,
             generation,
-            execution: Execution::default(),
             trigger: None,
             complete: None,
-            complete_triggered: false,
-            suspended: false,
-            free_trigger: false,
-            free_time: false,
             resources: Vec::new(),
-            limits,
             child_counts: [0; 6],
         });
         self.nodes[id].child_counts[Status::Unknown as usize] = children.len();
@@ -311,10 +311,11 @@ impl Engine {
                 let owner = match &need.node_path {
                     Some(path) => self.resolve(id, path)?,
                     None => std::iter::successors(Some(id), |&i| self.nodes[i].parent)
-                        .find(|&p| self.nodes[p].limits.contains_key(&need.limit_name))
+                        .find(|&p| self.nodes[p].runtime.limits.contains_key(&need.limit_name))
                         .ok_or_else(bad)?,
                 };
                 let limit = self.nodes[owner]
+                    .runtime
                     .limits
                     .get(&need.limit_name)
                     .ok_or_else(bad)?;
@@ -396,24 +397,28 @@ impl Engine {
         Ok(&self.nodes[self.id(path)?])
     }
     fn started(&self, id: Id) -> bool {
-        self.begun.contains(&self.nodes[id].flow)
+        self.flow_state(id).begun
     }
     pub fn begin_flow(&mut self, path: &str) -> Result<(), Error> {
         let id = self.id(path)?;
-        if self.nodes[id].kind() != Kind::Flow || !self.begun.insert(id) {
+        if self.nodes[id].kind() != Kind::Flow || self.started(id) {
             return Err(Error::State("expected unbegun flow"));
         }
+        self.flow_state_mut(id).begun = true;
         self.reset_subtree(id, true);
         Ok(())
     }
 
     pub fn begin(&mut self) -> Result<(), Error> {
-        if !self.begun.is_empty() {
+        if self
+            .flows()
+            .any(|n| n.runtime.flow_state.as_ref().is_some_and(|f| f.begun))
+        {
             return Err(Error::State("already begun"));
         }
         for id in 0..self.nodes.len() {
             if self.nodes[id].kind() == Kind::Flow {
-                self.begun.insert(id);
+                self.flow_state_mut(id).begun = true;
                 self.reset_subtree(id, true);
             }
         }

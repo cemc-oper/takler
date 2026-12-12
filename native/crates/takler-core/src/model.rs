@@ -154,7 +154,7 @@ fn one() -> u32 {
     1
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Limit {
     pub capacity: u32,
     pub used: u32,

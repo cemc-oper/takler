@@ -10,6 +10,7 @@ impl Engine {
     pub fn usage(&self, path: &str, name: &str) -> Result<(u32, Vec<&str>), Error> {
         let limit = self
             .node(path)?
+            .runtime
             .limits
             .get(name)
             .ok_or_else(|| Error::NotFound(name.into()))?;
@@ -27,7 +28,7 @@ impl Engine {
             .resources
             .iter()
             .all(|(owner, name, tokens)| {
-                let limit = &self.nodes[*owner].limits[name];
+                let limit = &self.nodes[*owner].runtime.limits[name];
                 limit.holders.contains_key(&id)
                     || *tokens <= limit.capacity.saturating_sub(limit.used)
             })
@@ -38,9 +39,9 @@ impl Engine {
         let node = &self.nodes[id];
         let action = crate::decide(
             node.kind().is_task(),
-            node.status,
-            !self.started(id) || self.halted || node.suspended,
-            Some(node.free_time || node.minutes.is_empty()),
+            node.runtime.status,
+            !self.started(id) || !self.service.running() || node.runtime.suspended,
+            Some(node.minutes.is_empty() || node.runtime.time_free.contains(&true)),
             || {
                 Some(
                     node.complete
@@ -50,14 +51,14 @@ impl Engine {
             },
             || {
                 Some(
-                    node.free_trigger
+                    node.runtime.free_trigger
                         || node.trigger.as_ref().is_none_or(|expr| expr.evaluate(self)),
                 )
             },
             || Some(self.capacity_available(id)),
         );
         if action == Decision::Complete {
-            self.nodes[id].complete_triggered = true;
+            self.nodes[id].runtime.complete_triggered = true;
             self.transition(id, Status::Complete);
         }
         action
@@ -90,13 +91,14 @@ impl Engine {
 
     /// Only a transition across the in-flight boundary changes reservations.
     pub(super) fn set_only(&mut self, id: Id, next: Status) {
-        let old = self.nodes[id].status;
+        let old = self.nodes[id].runtime.status;
         if old == next {
             return;
         }
         if self.nodes[id].kind().is_task() && old.holds_resources() != next.holds_resources() {
             for (owner, name, tokens) in self.nodes[id].resources.clone() {
                 let limit = self.nodes[owner]
+                    .runtime
                     .limits
                     .get_mut(&name)
                     .expect("bound limit");
@@ -110,9 +112,9 @@ impl Engine {
             }
         }
         if !next.holds_resources() {
-            self.nodes[id].execution.unknown = None;
+            self.nodes[id].runtime.execution.unknown = None;
         }
-        self.nodes[id].status = next;
+        self.nodes[id].runtime.status = next;
         if let Some(parent) = self.nodes[id].parent {
             let counts = &mut self.nodes[parent].child_counts;
             counts[old as usize] -= 1;
@@ -127,7 +129,7 @@ impl Engine {
         }
         if self.nodes[start..self.nodes[start].end]
             .iter()
-            .any(|n| n.execution.unknown.is_some())
+            .any(|n| n.runtime.execution.unknown.is_some())
             || self.pending.is_some()
         {
             return Err(Error::State("unresolved submission"));
@@ -141,7 +143,7 @@ impl Engine {
             let status = if id != start
                 && self.nodes[id]
                     .parent
-                    .is_some_and(|p| self.nodes[p].status == Status::Complete)
+                    .is_some_and(|p| self.nodes[p].runtime.status == Status::Complete)
             {
                 Status::Complete
             } else {
@@ -149,19 +151,19 @@ impl Engine {
             };
             self.set_only(id, status);
             let node = &mut self.nodes[id];
-            node.execution = Default::default();
-            node.complete_triggered = false;
-            node.free_trigger = false;
-            node.free_time = false;
+            node.runtime.execution = Default::default();
+            node.runtime.complete_triggered = false;
+            node.runtime.free_trigger = false;
+            node.runtime.time_free.fill(false);
             if (reset_repeat || id != start)
-                && let Some(repeat) = node.repeat.as_mut()
+                && let Some(repeat) = node.runtime.repeat.as_mut()
             {
                 repeat.reset()
             }
-            for (dst, spec) in node.events.iter_mut().zip(&node.spec.events) {
+            for (dst, spec) in node.runtime.events.iter_mut().zip(&node.spec.events) {
                 *dst = spec.initial_value
             }
-            for (dst, spec) in node.meters.iter_mut().zip(&node.spec.meters) {
+            for (dst, spec) in node.runtime.meters.iter_mut().zip(&node.spec.meters) {
                 *dst = spec.min_value
             }
         }
@@ -170,13 +172,17 @@ impl Engine {
     pub(super) fn transition(&mut self, mut id: Id, mut next: Status) {
         // Aggregate in O(tree depth), including for very wide flows.
         loop {
-            let old = self.nodes[id].status;
+            let old = self.nodes[id].runtime.status;
             if old == next {
                 break;
             }
             self.set_only(id, next);
             if next == Status::Complete
-                && self.nodes[id].repeat.as_mut().is_some_and(|r| r.advance())
+                && self.nodes[id]
+                    .runtime
+                    .repeat
+                    .as_mut()
+                    .is_some_and(|r| r.advance())
             {
                 self.reset_subtree(id, false);
             }

@@ -20,7 +20,7 @@ pub enum Control {
 
 impl Engine {
     pub fn halt(&mut self, halted: bool) {
-        self.halted = halted
+        self.set_halt(crate::HaltCause::Manual, halted)
     }
 
     /// Execute in command order. Failure on one path does not suppress the rest.
@@ -44,27 +44,30 @@ impl Engine {
                 .iter()
                 .position(|x| x.name == name)
                 .ok_or_else(|| Error::NotFound(path.into()))?;
-            node.events[index] = value;
+            node.runtime.events[index] = value;
             return Ok(());
         }
         let id = self.id(path)?;
         match action {
             Control::Suspend | Control::Resume => {
-                self.nodes[id].suspended = matches!(action, Control::Suspend)
+                self.nodes[id].runtime.suspended = matches!(action, Control::Suspend)
             }
             _ if !self.started(id) => return Err(Error::State("not begun")),
             Control::Requeue => return self.requeue(path),
             Control::Free(dep) => {
                 let node = &mut self.nodes[id];
-                node.free_trigger |= matches!(dep, Dependency::All | Dependency::Trigger);
-                node.free_time |= matches!(dep, Dependency::All | Dependency::Time);
+                node.runtime.free_trigger |=
+                    node.trigger.is_some() && matches!(dep, Dependency::All | Dependency::Trigger);
+                if matches!(dep, Dependency::All | Dependency::Time) {
+                    node.runtime.time_free.fill(true);
+                }
             }
             Control::Run { force } => {
-                if self.halted
+                if !self.service.running()
                     || self.pending.is_some()
-                    || self.nodes[id].execution.unknown.is_some()
+                    || self.nodes[id].runtime.execution.unknown.is_some()
                     || !self.nodes[id].kind().is_task()
-                    || (!force && self.nodes[id].status.holds_resources())
+                    || (!force && self.nodes[id].runtime.status.holds_resources())
                     || !self.capacity_available(id)
                 {
                     return Err(Error::State("run blocked"));
@@ -89,7 +92,7 @@ impl Engine {
         // Validate the whole subtree before changing any reservation.
         for id in start..end {
             let node = &self.nodes[id];
-            if node.execution.unknown.is_some()
+            if node.runtime.execution.unknown.is_some()
                 && (recursive || !matches!(status, Status::Complete | Status::Aborted))
             {
                 return Err(Error::State(
@@ -98,8 +101,8 @@ impl Engine {
             }
             if status.holds_resources()
                 && node.kind().is_task()
-                && (!node.status.holds_resources()
-                    || node.execution.attempt.is_none()
+                && (!node.runtime.status.holds_resources()
+                    || node.runtime.execution.attempt.is_none()
                     || !self.capacity_available(id))
             {
                 return Err(Error::State("force requires a current attempt"));
@@ -107,8 +110,8 @@ impl Engine {
         }
         for id in (start..end).rev() {
             if status == Status::Queued {
-                self.nodes[id].execution = Execution {
-                    try_no: self.nodes[id].execution.try_no,
+                self.nodes[id].runtime.execution = Execution {
+                    try_no: self.nodes[id].runtime.execution.try_no,
                     ..Default::default()
                 };
             }

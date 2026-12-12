@@ -43,7 +43,7 @@ pub(super) fn minutes(path: &str, times: &[TimeSpec]) -> Result<Vec<u16>, Error>
     Ok(out)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct Repeat {
     pub name: String,
     start: NaiveDate,
@@ -110,10 +110,12 @@ impl Engine {
         if self.nodes[root].kind() != Kind::Flow || hour >= 24 || minute >= 60 {
             return Err(Error::State("invalid flow time"));
         }
-        if self.started(root) && !self.halted {
+        if self.started(root) && self.service.running() {
             let end = self.nodes[root].end;
             for node in &mut self.nodes[root..end] {
-                node.free_time |= node.minutes.contains(&(hour * 60 + minute))
+                for (free, expected) in node.runtime.time_free.iter_mut().zip(&node.minutes) {
+                    *free |= *expected == hour * 60 + minute;
+                }
             }
         }
         Ok(())
