@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod model;
+mod schedule;
 use model::Limit;
 pub use model::{Definition, Kind, Spec, Status};
 use std::collections::{BTreeMap, HashMap};
@@ -44,6 +45,7 @@ pub struct Node {
     prerequisites: Vec<Id>,
     resources: Vec<(Id, String, u32)>,
     limits: BTreeMap<String, Limit>,
+    child_counts: [usize; 6],
 }
 
 impl Node {
@@ -138,6 +140,7 @@ impl Engine {
             prerequisites: Vec::new(),
             resources: Vec::new(),
             limits,
+            child_counts: [0; 6],
         });
         for child in children {
             self.insert(child, Some(id), generation)?;
@@ -201,8 +204,11 @@ impl Engine {
         if self.begun {
             return Err(Error::State("already begun"));
         }
-        for node in &mut self.nodes {
-            node.status = Status::Queued;
+        for id in 0..self.nodes.len() {
+            self.nodes[id].status = Status::Queued;
+            if let Some(p) = self.nodes[id].parent {
+                self.nodes[p].child_counts[Status::Queued as usize] += 1;
+            }
         }
         self.begun = true;
         Ok(())

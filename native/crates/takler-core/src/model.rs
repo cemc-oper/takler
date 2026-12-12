@@ -74,9 +74,15 @@ fn one() -> u32 {
 #[derive(Debug)]
 pub(crate) struct Limit {
     pub capacity: u32,
+    pub used: u32,
+    pub holders: std::collections::BTreeMap<super::Id, u32>,
 }
 impl Limit {
     pub fn new(capacity: u32) -> Self {
-        Self { capacity }
+        Self {
+            capacity,
+            used: 0,
+            holders: Default::default(),
+        }
     }
 }
