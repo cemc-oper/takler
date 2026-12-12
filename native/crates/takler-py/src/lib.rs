@@ -60,6 +60,11 @@ enum Command {
         #[serde(default)]
         detail: String,
     },
+    Failure {
+        ticket: Ticket,
+        uncertain: bool,
+        reason: String,
+    },
     CanStart {
         ticket: Ticket,
     },
@@ -146,6 +151,11 @@ fn execute(e: &mut Engine, command: Command) -> Result<Value, Error> {
         Authorize { ticket } => e.authorize(&ticket)?,
         Cancel { ticket } => e.cancel_preparation(&ticket)?,
         CanStart { ticket } => return Ok(json!(e.can_start(&ticket))),
+        Failure {
+            ticket,
+            uncertain,
+            reason,
+        } => return Ok(json!(e.submission_failure(&ticket, uncertain, reason)?)),
         Settle {
             ticket,
             outcome,

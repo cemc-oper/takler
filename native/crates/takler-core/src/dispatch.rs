@@ -160,13 +160,37 @@ impl Engine {
         Ok(())
     }
 
+    fn waiting(&self, ticket: &Ticket) -> bool {
+        self.node(&ticket.path).is_ok_and(|n| {
+            n.generation == ticket.generation
+                && n.execution.attempt == Some(ticket.attempt)
+                && n.execution.try_no == ticket.try_no
+                && n.status == Status::Submitted
+                && n.execution.unknown.is_none()
+        })
+    }
+
     pub fn can_start(&self, ticket: &Ticket) -> bool {
-        !self.halted
-            && self.node(&ticket.path).is_ok_and(|n| {
-                n.generation == ticket.generation
-                    && n.execution.attempt == Some(ticket.attempt)
-                    && n.status == Status::Submitted
-                    && n.execution.unknown.is_none()
-            })
+        !self.halted && self.waiting(ticket)
+    }
+
+    /// A delayed pre-start rejection or ambiguous external submission.
+    /// An init report already proves a successful handoff.
+    pub fn submission_failure(
+        &mut self,
+        ticket: &Ticket,
+        uncertain: bool,
+        reason: String,
+    ) -> Result<bool, Error> {
+        if !self.waiting(ticket) {
+            return Ok(false);
+        }
+        if uncertain {
+            let id = self.id(&ticket.path)?;
+            self.nodes[id].execution.unknown = Some(reason);
+        } else {
+            self.report(&ticket.path, ticket.attempt, Report::Abort { reason })?;
+        }
+        Ok(true)
     }
 }
