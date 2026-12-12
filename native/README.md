@@ -9,3 +9,7 @@ Run repository commands from the root of the Takler checkout. Build artifacts, v
 ## Offline reference
 
 Run `PYTHONPATH=../../repo/takler/src .venv/bin/python -B native/tools/reference/chain.py` from the development clone to compare against the pinned checkout. Use `--write` only when deliberately regenerating [the fixture](tests/fixtures/chain.json). Each case contains the exported definition and ordered inputs with their expected results. The runner records identities by order of first observation. Attempt zero denotes a syntactically valid stale identifier. Timestamp flags mean submitted, started and ended, respectively. No credential, job body or private snapshot is exported.
+
+Run `cargo test --locked --manifest-path native/Cargo.toml -p takler-core` for offline tests. The replay binary embeds the fixture at build time. It matched all 80 steps across six traces and the rejected reference with no Python executable on PATH or Python runtime linked. The negative control changes the expected state of `/chain/left` at step 5. Its assertion checks the case, step, path, field and both values.
+
+The first milestone covers built-in tasks and immediate in-memory submission only. Attempt numbers in this fixture are labels within one trace. They cannot be used to authenticate service commands.
