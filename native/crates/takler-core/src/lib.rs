@@ -2,6 +2,9 @@
 #![forbid(unsafe_code)]
 
 mod execution;
+mod expression;
+use expression::Expression;
+pub use expression::Update;
 mod model;
 pub use execution::{Execution, Report};
 mod schedule;
@@ -71,7 +74,11 @@ pub struct Node {
     end: Id,
     generation: u64,
     execution: Execution,
-    prerequisites: Vec<Id>,
+    trigger: Option<Expression>,
+    complete: Option<Expression>,
+    complete_triggered: bool,
+    events: Vec<bool>,
+    meters: Vec<i64>,
     resources: Vec<(Id, String, u32)>,
     limits: BTreeMap<String, Limit>,
     child_counts: [usize; 6],
@@ -169,7 +176,25 @@ impl Engine {
                 return Err(invalid(&path, "invalid_limit"));
             }
         }
+        let mut names = std::collections::HashSet::new();
+        if spec
+            .events
+            .iter()
+            .any(|v| v.name.is_empty() || !names.insert(&v.name))
+        {
+            return Err(invalid(&path, "invalid_event"));
+        }
+        names.clear();
+        if spec
+            .meters
+            .iter()
+            .any(|v| v.name.is_empty() || v.min_value > v.max_value || !names.insert(&v.name))
+        {
+            return Err(invalid(&path, "invalid_meter"));
+        }
         self.nodes.push(Node {
+            events: spec.events.iter().map(|v| v.initial_value).collect(),
+            meters: spec.meters.iter().map(|v| v.min_value).collect(),
             path,
             spec,
             status: Status::Unknown,
@@ -178,7 +203,9 @@ impl Engine {
             end: id + 1,
             generation,
             execution: Execution::default(),
-            prerequisites: Vec::new(),
+            trigger: None,
+            complete: None,
+            complete_triggered: false,
             resources: Vec::new(),
             limits,
             child_counts: [0; 6],
@@ -193,16 +220,8 @@ impl Engine {
     fn bind(&mut self) -> Result<(), Error> {
         for id in 0..self.nodes.len() {
             let node = &self.nodes[id];
-            let mut dependencies = Vec::new();
-            if let Some(expression) = &node.spec.trigger {
-                for term in expression.split(" and ") {
-                    let name = term
-                        .strip_suffix(" == complete")
-                        .filter(|n| !n.contains(' '))
-                        .ok_or_else(|| invalid(&node.path, "unsupported_trigger"))?;
-                    dependencies.push(self.resolve(id, name)?);
-                }
-            }
+            let trigger = self.compile(id, node.spec.trigger.as_deref())?;
+            let complete = self.compile(id, node.spec.complete_trigger.as_deref())?;
             let mut needs = Vec::new();
             for need in &node.spec.in_limits {
                 let owner = node
@@ -217,7 +236,8 @@ impl Engine {
                 }
                 needs.push((owner, need.limit_name.clone(), need.tokens));
             }
-            self.nodes[id].prerequisites = dependencies;
+            self.nodes[id].trigger = trigger;
+            self.nodes[id].complete = complete;
             self.nodes[id].resources = needs;
         }
         Ok(())

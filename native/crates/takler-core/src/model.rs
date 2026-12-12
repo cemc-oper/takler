@@ -47,10 +47,31 @@ pub struct Spec {
     #[serde(default = "queued")]
     pub default_node_status: Status,
     pub trigger: Option<String>,
+    pub complete_trigger: Option<String>,
+    #[serde(default)]
+    pub events: Vec<Event>,
+    #[serde(default)]
+    pub meters: Vec<Meter>,
     #[serde(default)]
     pub limits: Vec<LimitSpec>,
     #[serde(default)]
     pub in_limits: Vec<Need>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Event {
+    pub name: String,
+    #[serde(default)]
+    pub initial_value: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Meter {
+    pub name: String,
+    pub min_value: i64,
+    pub max_value: i64,
 }
 
 fn queued() -> Status {
@@ -76,7 +97,12 @@ pub struct Parameter {
 
 impl Spec {
     pub(crate) fn has_attributes(&self) -> bool {
-        self.trigger.is_some() || !self.limits.is_empty() || !self.in_limits.is_empty()
+        self.trigger.is_some()
+            || self.complete_trigger.is_some()
+            || !self.events.is_empty()
+            || !self.meters.is_empty()
+            || !self.limits.is_empty()
+            || !self.in_limits.is_empty()
     }
 }
 

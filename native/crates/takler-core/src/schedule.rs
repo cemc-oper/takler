@@ -32,34 +32,44 @@ impl Engine {
             })
     }
 
-    fn ready(&self, id: Id) -> bool {
+    fn allows(&mut self, id: Id) -> bool {
         let node = &self.nodes[id];
-        if !self.begun || node.kind() != Kind::Task || node.status != Status::Queued {
+        if !self.begun
+            || (node.kind() == Kind::Task
+                && !matches!(node.status, Status::Queued | Status::Aborted))
+        {
             return false;
         }
-        let mut cursor = Some(id);
-        while let Some(i) = cursor {
-            if !self.nodes[i]
-                .prerequisites
-                .iter()
-                .all(|&dep| self.nodes[dep].status == Status::Complete)
-            {
-                return false;
-            }
-            cursor = self.nodes[i].parent
+        if node
+            .complete
+            .as_ref()
+            .is_some_and(|expr| expr.evaluate(self))
+        {
+            self.nodes[id].complete_triggered = true;
+            self.transition(id, Status::Complete);
+            return false;
         }
-        self.capacity_available(id)
+        node.trigger.as_ref().is_none_or(|expr| expr.evaluate(self))
     }
 
     /// Visit in definition order. The offline executor accepts each submission
     /// before the next task can compete for any of its resources.
     pub fn scan(&mut self) -> Vec<String> {
         let mut submitted = Vec::new();
-        for id in 0..self.nodes.len() {
-            if self.ready(id) {
+        let mut id = 0;
+        while id < self.nodes.len() {
+            if !self.allows(id) {
+                id = self.nodes[id].end;
+                continue;
+            }
+            if self.nodes[id].kind() == Kind::Task
+                && self.nodes[id].status == Status::Queued
+                && self.capacity_available(id)
+            {
                 self.submit(id);
                 submitted.push(self.nodes[id].path.clone());
             }
+            id += 1;
         }
         submitted
     }
