@@ -183,6 +183,11 @@ def replace_flow(bunch, command):
         *((obj.__dict__, attribute, value) for obj, attribute, value in updates),
     ]
     candidate_state = candidate.state.__dict__
+    tree = getattr(bunch, "_native_tree", None)
+    if tree is not None:
+        # Any Python field projection or validation must precede the final gate.
+        candidate_state["suspended"] = old.state.suspended
+        plan = tree.prepare({**bunch.flows, name: candidate})
     response = ServiceResponse(
         flag=0, message="flow replaced in memory; checkpoint pending"
     )
@@ -193,7 +198,10 @@ def replace_flow(bunch, command):
             "replace target changed during preparation", flow_name=name
         )
     _check_idle(old, bunch)
-    candidate_state["suspended"] = old.state.suspended
+    if tree is not None:
+        tree.activate(plan)
+    else:
+        candidate_state["suspended"] = old.state.suspended
     # No extension __setattr__, add_flow, status propagation, user callback,
     # logger or IO runs here. Keys and plain backing dictionaries are prepared.
     for mapping, key, value in assignments:

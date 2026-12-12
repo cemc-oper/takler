@@ -340,6 +340,8 @@ class Node(ABC):
         else:
             raise TypeError("child must be a Node or string")
 
+        if "_native_ref" in vars(child_node):
+            raise ValueError("node already belongs to a Bunch")
         child_node.parent = self
         self.children.append(child_node)
         if hasattr(self, "_status_counts"):
@@ -380,11 +382,25 @@ class Node(ABC):
             )
 
         old_child = self.children[child_index]
+        if new_child_node is not old_child and "_native_ref" in vars(new_child_node):
+            raise ValueError("node already belongs to a Bunch")
         flow = self.get_flow()
         if flow is not None:
             flow._calendar_nodes = None
+        prior_parent = new_child_node.parent
         new_child_node.parent = self
         self.children[child_index] = new_child_node
+        tree = getattr(self.get_root().get_bunch(), "_native_tree", None)
+        if tree is not None:
+            if new_child_node is old_child:
+                return old_child
+            try:
+                flow.ensure_definition_generation(new_child_node)
+                tree.install(tree.bunch.flows)
+            except Exception:
+                self.children[child_index] = old_child
+                new_child_node.parent = prior_parent
+                raise
         if hasattr(self, "_status_counts"):
             self._status_counts = None
         old_child.parent = None
@@ -410,8 +426,15 @@ class Node(ABC):
         bunch = self.get_root().get_bunch()
         if bunch is not None:
             bunch._artifact_path_index = None
-        child_node.delete_children()
+        tree = getattr(bunch, "_native_tree", None)
+        if tree is not None:
+            try:
+                tree.install(bunch.flows)
+            except Exception:
+                self.children.insert(child_node_index, child_node)
+                raise
         child_node.parent = None
+        child_node.delete_children()
         self.notify_query_change(invalidate=True)
         return child_node
 
@@ -426,6 +449,17 @@ class Node(ABC):
             if bunch is not None:
                 bunch._artifact_path_index = None
             self.notify_query_change(invalidate=True)
+        if self.children and (ref := vars(self).get("_native_ref")) is not None:
+            children, self.children = self.children, []
+            try:
+                ref.tree.install(ref.tree.bunch.flows)
+            except Exception:
+                self.children = children
+                raise
+            for child in children:
+                child.parent = None
+                child.delete_children()
+            return
         while len(self.children) > 0:
             node = self.children.pop(0)
             node.delete_children()

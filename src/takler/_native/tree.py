@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import weakref
 
 from takler.exceptions import FlowStateError
 
@@ -12,9 +13,16 @@ from .fields import bind, capture, components, detach
 
 @dataclass(frozen=True, slots=True)
 class Reference:
-    tree: LiveTree
+    owner: weakref.ReferenceType
     index: int
     pos: int = 0
+
+    @property
+    def tree(self):
+        tree = self.owner()
+        if tree is None or tree.closed:
+            raise RuntimeError("detached node")
+        return tree
 
     def command(self, operation, **args):
         self.resolve()
@@ -39,6 +47,16 @@ class Reference:
         return node
 
 
+@dataclass(slots=True)
+class Registration:
+    prior: object
+    serial: int
+    core: object
+    layout: Layout
+    components: list
+    seen: set
+
+
 class LiveTree:
     """Stage every fallible operation before publishing a complete registry.
 
@@ -51,6 +69,9 @@ class LiveTree:
         if getattr(bunch, "_native_tree", None) is not None:
             raise ValueError("Bunch already has an owner")
         self.bunch = bunch
+        self.closed = False
+        self.serial = 0
+        self.owner = weakref.ref(self)
         self.native = native
         self.nodes = []
         self.components = []
@@ -60,7 +81,13 @@ class LiveTree:
         bunch._native_tree = self
 
     def install(self, flows):
-        layout = Layout(self.bunch, flows)
+        self.activate(self.prepare(flows))
+
+    def prepare(self, flows, root=None):
+        if self.closed:
+            raise RuntimeError("detached Bunch")
+        previous_core, serial = self.core, self.serial
+        layout = Layout(self.bunch if root is None else root, flows)
         staged = []
         seen = set()
         for index, node in enumerate(layout.nodes):
@@ -69,7 +96,7 @@ class LiveTree:
                 if ref.tree is not self:
                     raise ValueError("node belongs to another Bunch")
                 layout.previous.append((index, ref.index))
-            main = Reference(self, index)
+            main = Reference(self.owner, index)
             for obj, fields, pos in components(node):
                 prior = vars(obj).get("_native_ref")
                 if id(obj) in seen or (prior is not None and prior.tree is not self):
@@ -77,9 +104,19 @@ class LiveTree:
                 seen.add(id(obj))
                 capture(layout, node, index, obj, fields, pos)
                 staged.append(
-                    (obj, fields, main if not pos else Reference(self, index, pos))
+                    (
+                        obj,
+                        fields,
+                        main if not pos else Reference(self.owner, index, pos),
+                    )
                 )
-        candidate = self.native.LiveCore(layout.encode(), self.core)
+        candidate = self.native.LiveCore(layout.encode(), previous_core)
+        return Registration(previous_core, serial, candidate, layout, staged, seen)
+
+    def activate(self, plan):
+        if self.core is not plan.prior or self.serial != plan.serial or self.closed:
+            raise FlowStateError("registration changed during preparation")
+        layout, staged, seen = plan.layout, plan.components, plan.seen
         for obj, fields, _ in self.components:
             if id(obj) not in seen:
                 detach(obj, fields)
@@ -88,11 +125,14 @@ class LiveTree:
         self.components = staged
         self.nodes = layout.nodes
         self.calendar_hooks = layout.calendar_hooks
-        self.core = candidate
+        self.core = plan.core
+        self.serial += 1
         self.dirty = False
 
     def publish(self):
         changes = self.core.commit()
+        if changes:
+            self.serial += 1
         tracker = getattr(self.bunch, "_query_tracker", None)
         if tracker is None or not changes:
             return
@@ -104,9 +144,28 @@ class LiveTree:
             tracker.end()
 
     def flush(self):
+        if self.closed:
+            raise RuntimeError("detached Bunch")
         if self.dirty:
             self.install(self.bunch.flows)
         return self.core
+
+    def restore(self, candidate):
+        plan = self.prepare(candidate.flows, candidate)
+        self.activate(plan)
+        for flow in self.bunch.flows.values():
+            vars(flow)["bunch"] = None
+
+    def close(self):
+        if self.closed:
+            return
+        for obj, fields, _ in self.components:
+            detach(obj, fields)
+        vars(self.bunch).pop("_native_tree", None)
+        self.components.clear()
+        self.nodes.clear()
+        self.bunch = self.core = None
+        self.closed = True
 
     def attach(self, flow):
         if flow.bunch is not None and flow.bunch is not self.bunch:

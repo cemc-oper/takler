@@ -1390,6 +1390,9 @@ class CheckpointManager:
         candidate._artifact_path_index = ArtifactPathIndex(candidate)
         mapping = snapshot["secrets"][JOB_PASSWORDS_KEY]
         deployment = self.bunch.server_config
+        tree = getattr(self.bunch, "_native_tree", None)
+        if tree is not None:
+            tree.restore(candidate)
         self.bunch.__dict__.update(vars(candidate))
         self.bunch.server_config = deployment
         self.bunch.in_limit_manager.node = self.bunch
