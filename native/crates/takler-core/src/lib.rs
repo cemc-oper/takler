@@ -188,7 +188,7 @@ impl Engine {
         for (number, flow) in flows.into_iter().enumerate() {
             engine.insert(flow, None, (number + 1) as u64)?;
         }
-        engine.bind()?;
+        engine.bind_from(0)?;
         Ok(engine)
     }
 
@@ -219,7 +219,7 @@ impl Engine {
             _ => return Err(invalid(&path, "unsupported_node")),
         }
         let id = self.nodes.len();
-        if self.index.insert(path.clone(), id).is_some() {
+        if self.index.contains_key(&path) {
             return Err(invalid(&path, "duplicate_name"));
         }
         let children = std::mem::take(&mut spec.children);
@@ -249,14 +249,20 @@ impl Engine {
         {
             return Err(invalid(&path, "invalid_meter"));
         }
-        self.last_serial += 1;
+        let minutes = calendar::minutes(&path, &spec.times)?;
+        let repeat = calendar::repeat(&path, spec.repeat.as_ref())?;
+        self.last_serial = self
+            .last_serial
+            .checked_add(1)
+            .ok_or(Error::State("node identity exhausted"))?;
         self.slots.insert(self.last_serial, id);
+        self.index.insert(path.clone(), id);
         self.nodes.push(Node {
             serial: self.last_serial,
-            minutes: calendar::minutes(&path, &spec.times)?,
+            minutes,
             runtime: Runtime {
                 status: Status::Unknown,
-                repeat: calendar::repeat(&path, spec.repeat.as_ref())?,
+                repeat,
                 events: spec.events.iter().map(|v| v.initial_value).collect(),
                 meters: spec.meters.iter().map(|v| v.min_value).collect(),
                 time_free: vec![false; spec.times.len()],
@@ -287,8 +293,8 @@ impl Engine {
         Ok(())
     }
 
-    fn bind(&mut self) -> Result<(), Error> {
-        for id in 0..self.nodes.len() {
+    fn bind_from(&mut self, first: Id) -> Result<(), Error> {
+        for id in first..self.nodes.len() {
             let node = &self.nodes[id];
             let trigger = self.compile(id, node.spec.trigger.as_deref())?;
             let complete = self.compile(id, node.spec.complete_trigger.as_deref())?;

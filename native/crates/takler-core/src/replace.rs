@@ -1,4 +1,4 @@
-use crate::{Engine, Error, Id, Kind, Spec, invalid};
+use crate::{Engine, Error, Id, Kind, NodeKey, Spec, invalid};
 
 impl Engine {
     fn definition_at(&self, id: Id) -> Spec {
@@ -11,11 +11,46 @@ impl Engine {
         spec
     }
 
+    /// Export the same scheduling shape used for local, remote and recovery inputs.
+    pub fn definition(&self, path: &str) -> Result<Spec, Error> {
+        Ok(self.definition_at(self.id(path)?))
+    }
+
     pub fn load(&mut self, flow: Spec) -> Result<(), Error> {
         if self.index.contains_key(&format!("/{}", flow.name)) {
             return Err(Error::State("duplicate flow"));
         }
-        self.install(Some(flow), None)
+        self.load_many(vec![flow])
+    }
+
+    /// Stage construction first so later flows can satisfy earlier references.
+    /// The caller holds the only mutable borrow. On error discard the whole tail.
+    pub fn load_many(&mut self, flows: Vec<Spec>) -> Result<(), Error> {
+        if self.pending.is_some() {
+            return Err(Error::State("pending submission"));
+        }
+        let first = self.nodes.len();
+        let serial = self.last_serial;
+        let generation = self.last_generation;
+        let result = (|| {
+            for flow in flows {
+                self.last_generation = self
+                    .last_generation
+                    .checked_add(1)
+                    .ok_or(Error::State("flow generation exhausted"))?;
+                self.insert(flow, None, self.last_generation)?;
+            }
+            self.bind_from(first)
+        })();
+        if result.is_err() {
+            for node in self.nodes.drain(first..) {
+                self.index.remove(&node.path);
+                self.slots.remove(&node.serial);
+            }
+            self.last_serial = serial;
+            self.last_generation = generation;
+        }
+        result
     }
 
     pub fn replace(&mut self, path: &str, flow: Spec) -> Result<(), Error> {
@@ -35,6 +70,74 @@ impl Engine {
         }
         self.require_idle(root)?;
         self.install(None, Some(root))
+    }
+
+    /// Edit a local subtree without replacing unrelated handles. New children
+    /// start unknown until explicitly requeued or the flow begins.
+    pub fn append_child(&mut self, parent: NodeKey, child: Spec) -> Result<NodeKey, Error> {
+        let path = format!("{}/{}", self.lookup(parent)?.path(), child.name);
+        self.edit_child(self.slot(parent)?, None, Some(child))?;
+        self.key(&path)
+    }
+
+    pub fn replace_child(&mut self, key: NodeKey, child: Spec) -> Result<NodeKey, Error> {
+        let id = self.slot(key)?;
+        let parent = self.nodes[id]
+            .parent
+            .ok_or(Error::State("expected a child"))?;
+        let path = format!("{}/{}", self.nodes[parent].path(), child.name);
+        self.edit_child(parent, Some(id), Some(child))?;
+        self.key(&path)
+    }
+
+    pub fn delete_child(&mut self, key: NodeKey) -> Result<(), Error> {
+        let id = self.slot(key)?;
+        let parent = self.nodes[id]
+            .parent
+            .ok_or(Error::State("expected a child"))?;
+        self.edit_child(parent, Some(id), None)
+    }
+
+    fn edit_child(
+        &mut self,
+        parent: Id,
+        old: Option<Id>,
+        child: Option<Spec>,
+    ) -> Result<(), Error> {
+        if self.pending.is_some() {
+            return Err(Error::State("pending submission"));
+        }
+        if let Some(id) = old {
+            self.require_idle(id)?;
+        }
+        let path = self.nodes[parent].path();
+        let fresh = child.as_ref().map(|c| format!("{path}/{}", c.name));
+        let mut definitions = self
+            .flows()
+            .map(|n| self.definition(n.path()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut names = path[1..].split('/');
+        let mut parent_spec = find_mut(&mut definitions, names.next().expect("flow"))?;
+        for name in names {
+            parent_spec = find_mut(&mut parent_spec.children, name)?;
+        }
+        let children = &mut parent_spec.children;
+        let slot = if let Some(old) = old {
+            let i = children
+                .iter()
+                .position(|c| c.name == self.nodes[old].spec.name)
+                .ok_or(Error::State("missing child"))?;
+            children.remove(i);
+            i
+        } else {
+            children.len()
+        };
+        if let Some(child) = child {
+            children.insert(slot, child)
+        }
+        let candidate = self.build_candidate(definitions, fresh.as_deref())?;
+        *self = candidate;
+        Ok(())
     }
 
     fn require_idle(&self, root: Id) -> Result<(), Error> {
@@ -71,13 +174,27 @@ impl Engine {
             debug_assert_eq!(n.flow, id);
         }
         definitions.extend(incoming);
+        let mut candidate = self.build_candidate(definitions, path.as_deref())?;
+        if let (Some(old), Some(path)) = (replace, path) {
+            candidate.begin_flow(&path)?;
+            let new_root = candidate.id(&path)?;
+            candidate.nodes[new_root].runtime.suspended = self.nodes[old].runtime.suspended;
+        }
+        *self = candidate;
+        Ok(())
+    }
+
+    fn build_candidate(&self, definitions: Vec<Spec>, fresh: Option<&str>) -> Result<Self, Error> {
         let mut candidate = Self::from_flows(definitions, self.bunch.clone())?;
-        let new_root = path.as_deref().map(|p| candidate.id(p)).transpose()?;
+        let new_root = fresh.map(|p| candidate.id(p)).transpose()?;
+        let inserted = new_root
+            .map(|id| id..candidate.nodes[id].end)
+            .unwrap_or_default();
         candidate.inherit_keys(self, new_root)?;
         candidate.service = self.service.clone();
         candidate.last_attempt = self.last_attempt;
         for id in 0..candidate.nodes.len() {
-            if Some(candidate.nodes[id].flow) == new_root {
+            if inserted.contains(&id) {
                 continue;
             }
             let old_id = self.id(candidate.nodes[id].path())?;
@@ -95,11 +212,13 @@ impl Engine {
             n.runtime.clone_from(&old.runtime);
             n.runtime.limits = limits;
         }
-        if let (Some(old), Some(new_root), Some(path)) = (replace, new_root, path) {
-            candidate.begin_flow(&path)?;
-            candidate.nodes[new_root].runtime.suspended = self.nodes[old].runtime.suspended;
-        }
-        *self = candidate;
-        Ok(())
+        Ok(candidate)
     }
+}
+
+fn find_mut<'s>(children: &'s mut [Spec], name: &str) -> Result<&'s mut Spec, Error> {
+    children
+        .iter_mut()
+        .find(|c| c.name == name)
+        .ok_or(Error::State("missing definition"))
 }

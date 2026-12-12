@@ -52,19 +52,28 @@ impl Engine {
     pub(super) fn inherit_keys(&mut self, old: &Self, incoming: Option<Id>) -> Result<(), Error> {
         self.instance = old.instance;
         self.last_serial = old.last_serial;
+        let fresh = incoming
+            .map(|id| id..self.nodes[id].end)
+            .unwrap_or_default();
+        let new_flow = incoming.is_some_and(|id| self.nodes[id].flow == id);
         self.last_generation = old
             .last_generation
-            .checked_add(u64::from(incoming.is_some()))
+            .checked_add(u64::from(new_flow))
             .ok_or(Error::State("flow generation exhausted"))?;
+        let generation = if let Some(id) = incoming.filter(|_| !new_flow) {
+            old.node(self.nodes[self.nodes[id].flow].path())?.generation
+        } else {
+            self.last_generation
+        };
         self.slots.clear();
         for (id, node) in self.nodes.iter_mut().enumerate() {
-            if Some(node.flow) == incoming {
+            if fresh.contains(&id) {
                 self.last_serial = self
                     .last_serial
                     .checked_add(1)
                     .ok_or(Error::State("node identity exhausted"))?;
                 node.serial = self.last_serial;
-                node.generation = self.last_generation;
+                node.generation = generation;
             } else {
                 let original = old.node(&node.path)?;
                 node.serial = original.serial;
