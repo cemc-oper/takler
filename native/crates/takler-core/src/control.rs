@@ -66,8 +66,8 @@ impl Engine {
                 let before = node.runtime.free_trigger;
                 let time_change = matches!(dep, Dependency::All | Dependency::Time)
                     && node.runtime.time_free.contains(&false);
-                node.runtime.free_trigger |=
-                    node.trigger.is_some() && matches!(dep, Dependency::All | Dependency::Trigger);
+                node.runtime.free_trigger |= node.spec.trigger.is_some()
+                    && matches!(dep, Dependency::All | Dependency::Trigger);
                 if matches!(dep, Dependency::All | Dependency::Time) {
                     node.runtime.time_free.fill(true);
                 }

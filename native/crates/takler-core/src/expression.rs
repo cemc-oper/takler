@@ -1,6 +1,7 @@
-//! Bind the supported trigger grammar once, then read live values by index.
-use crate::{Engine, Error, Id, Status, Value, invalid};
-use std::cmp::Ordering;
+//! Bind every reference before publishing a definition. The evaluator keeps
+//! arena indices only until the next structural commit.
+use crate::syntax::{Ast, Operator, parse_trigger};
+use crate::{Engine, Error, Id, Kind, NodeKey, Status, invalid};
 
 #[derive(Debug)]
 pub enum Update<'a> {
@@ -8,202 +9,97 @@ pub enum Update<'a> {
     Meter(&'a str, i64),
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum Scalar {
-    Number(i64),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Status,
+    Event(usize),
+    Meter(usize),
+    Parameter(usize),
+    Generated(&'static str),
+    Repeat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Binding {
+    pub target: NodeKey,
+    pub source: Source,
+}
+
+#[derive(Debug)]
+pub(super) struct Expression {
+    pub(super) terms: Vec<Term>,
+}
+#[derive(Debug)]
+pub(super) enum Term {
+    Reference(Id, Source),
     State(Status),
-    Other(Value),
-    Invalid,
-}
-impl Scalar {
-    fn cmp(&self, other: &Self) -> Option<Ordering> {
-        match (self, other) {
-            (Self::Number(a), Self::Number(b)) => Some(a.cmp(b)),
-            (Self::State(a), Self::State(b)) => Some(a.cmp(b)),
-            (Self::Other(Value::Float(a)), Self::Number(b)) => a.partial_cmp(&(*b as f64)),
-            (Self::Number(a), Self::Other(Value::Float(b))) => (*a as f64).partial_cmp(b),
-            (Self::Other(Value::Text(a)), Self::Other(Value::Text(b))) => Some(a.cmp(b)),
-            (Self::Other(a), Self::Other(b)) if a == b => Some(Ordering::Equal),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug)]
-pub(super) struct Expression(Term);
-
-#[derive(Debug)]
-enum Term {
-    State(Id),
-    Event(Id, usize),
-    Meter(Id, usize),
-    Repeat(Id),
-    Literal(Scalar),
-    Binary(Box<Term>, Op, Box<Term>),
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Op {
-    Or,
-    And,
-    Eq,
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Add,
-}
-impl Op {
-    fn parse(token: &str) -> Option<(u8, Self)> {
-        match token.to_ascii_lowercase().as_str() {
-            "or" => Some((1, Self::Or)),
-            "and" => Some((2, Self::And)),
-            "==" | "eq" => Some((3, Self::Eq)),
-            ">=" => Some((3, Self::Ge)),
-            ">" => Some((3, Self::Gt)),
-            "<=" => Some((3, Self::Le)),
-            "<" => Some((3, Self::Lt)),
-            "+" => Some((4, Self::Add)),
-            _ => None,
-        }
-    }
+    Integer(i128),
+    LargeInteger(String),
+    Binary(usize, Operator, usize),
 }
 
 impl Expression {
-    pub(super) fn evaluate(&self, e: &Engine) -> bool {
-        self.0.test(e)
+    fn references(&self, engine: &Engine) -> Vec<Binding> {
+        self.terms
+            .iter()
+            .filter_map(|term| match term {
+                Term::Reference(id, source) => Some(Binding {
+                    target: engine.key_at(*id),
+                    source: *source,
+                }),
+                _ => None,
+            })
+            .collect()
     }
-}
-
-impl Term {
-    fn read(&self, e: &Engine) -> Scalar {
-        match self {
-            Self::State(i) => Scalar::State(e.nodes[*i].runtime.status),
-            Self::Event(i, v) => Scalar::Number(e.nodes[*i].runtime.events[*v].into()),
-            Self::Meter(i, v) => Scalar::Number(e.nodes[*i].runtime.meters[*v]),
-            Self::Repeat(i) => Scalar::Number(
-                e.nodes[*i]
-                    .runtime
-                    .repeat
-                    .as_ref()
-                    .expect("bound repeat")
-                    .number(),
-            ),
-            Self::Literal(v) => v.clone(),
-            Self::Binary(a, Op::Add, b) => match (a.read(e), b.read(e)) {
-                (Scalar::Number(x), Scalar::Number(y)) => {
-                    x.checked_add(y).map_or(Scalar::Invalid, Scalar::Number)
-                }
-                _ => Scalar::Invalid,
-            },
-            _ => Scalar::Invalid,
-        }
-    }
-    fn test(&self, e: &Engine) -> bool {
-        match self {
-            Self::Binary(a, Op::And, b) => a.test(e) && b.test(e),
-            Self::Binary(a, Op::Or, b) => a.test(e) || b.test(e),
-            Self::Binary(a, op, b) => a.read(e).cmp(&b.read(e)).is_some_and(|c| match op {
-                Op::Eq => c.is_eq(),
-                Op::Ge => c.is_ge(),
-                Op::Gt => c.is_gt(),
-                Op::Le => c.is_le(),
-                Op::Lt => c.is_lt(),
-                _ => false,
-            }),
-            _ => false,
-        }
-    }
-}
-
-fn tokens(mut text: &str) -> Vec<&str> {
-    let mut result = Vec::new();
-    while !text.is_empty() {
-        text = text.trim_start();
-        if text.is_empty() {
-            break;
-        }
-        let n = if text.starts_with("==") || text.starts_with(">=") || text.starts_with("<=") {
-            2
-        } else if text.starts_with(['<', '>', '=', '+', '(', ')']) {
-            1
-        } else {
-            text.find(|c: char| c.is_whitespace() || "<>+=()".contains(c))
-                .unwrap_or(text.len())
-        };
-        result.push(&text[..n]);
-        text = &text[n..];
-    }
-    result
 }
 
 impl Engine {
-    fn atom(&self, owner: Id, token: &str) -> Result<Term, Error> {
-        let bad = || invalid(&self.nodes[owner].path, "unsupported_trigger");
-        if !token.starts_with(['/', '.']) {
-            let v = match token.to_ascii_lowercase().as_str() {
-                "complete" => Scalar::State(Status::Complete),
-                "aborted" => Scalar::State(Status::Aborted),
-                "active" => Scalar::State(Status::Active),
-                "set" => Scalar::Number(1),
-                "unset" => Scalar::Number(0),
-                _ => Scalar::Number(token.parse().map_err(|_| bad())?),
-            };
-            return Ok(Term::Literal(v));
+    fn variable_source(&self, id: Id, key: &str) -> Option<Source> {
+        let node = &self.nodes[id];
+        let spec = &node.spec;
+        if let Some(i) = spec.events.iter().position(|x| x.name == key) {
+            return Some(Source::Event(i));
         }
-        let Some((path, name)) = token.split_once(':') else {
-            return Ok(Term::State(self.resolve(owner, token)?));
+        if let Some(i) = spec.meters.iter().position(|x| x.name == key) {
+            return Some(Source::Meter(i));
+        }
+        // Shell job artifacts are resolved by the host at execution time.
+        if !(node.kind() == Kind::Shell && matches!(key, "TAKLER_JOB" | "TAKLER_JOBOUT"))
+            && let Some(i) = spec.user_parameters.iter().position(|p| p.name == key)
+        {
+            return Some(Source::Parameter(i));
+        }
+        let names: &[&'static str] = match node.kind() {
+            Kind::Flow => &["DATE", "TIME"],
+            Kind::Task => &[
+                "TASK",
+                "TAKLER_NAME",
+                "TAKLER_RID",
+                "TAKLER_TRY_NO",
+                "TAKLER_ATTEMPT_ID",
+                "TAKLER_PASS",
+            ],
+            Kind::Shell => &[
+                "TASK",
+                "TAKLER_NAME",
+                "TAKLER_RID",
+                "TAKLER_TRY_NO",
+                "TAKLER_ATTEMPT_ID",
+                "TAKLER_PASS",
+                "TAKLER_SCRIPT",
+                "TAKLER_JOB",
+                "TAKLER_JOBOUT",
+            ],
+            _ => &[],
         };
-        let id = self.resolve(owner, path)?;
-        let spec = &self.nodes[id].spec;
-        if let Some(i) = spec.events.iter().position(|x| x.name == name) {
-            return Ok(Term::Event(id, i));
+        if let Some(&name) = names.iter().find(|&&n| n == key) {
+            return Some(Source::Generated(name));
         }
-        if let Some(i) = spec.meters.iter().position(|x| x.name == name) {
-            return Ok(Term::Meter(id, i));
-        }
-        if let Some(p) = spec.user_parameters.iter().find(|p| p.name == name) {
-            return Ok(Term::Literal(match &p.value {
-                Value::Bool(b) => Scalar::Number((*b).into()),
-                Value::Integer(n) => Scalar::Number(*n),
-                v => Scalar::Other(v.clone()),
-            }));
-        }
-        if self.nodes[id]
-            .runtime
+        node.runtime
             .repeat
             .as_ref()
-            .is_some_and(|r| r.name == name)
-        {
-            return Ok(Term::Repeat(id));
-        }
-        Err(invalid(&self.nodes[owner].path, "unresolved_reference"))
-    }
-
-    fn parse(&self, owner: Id, t: &mut &[&str], min: u8, depth: usize) -> Result<Term, Error> {
-        let bad = || invalid(&self.nodes[owner].path, "unsupported_trigger");
-        if depth > 64 {
-            return Err(bad());
-        }
-        let mut left = match t.split_off_first().ok_or_else(bad)? {
-            &"(" => {
-                let sub = self.parse(owner, t, 0, depth + 1)?;
-                if t.split_off_first() != Some(&")") {
-                    return Err(bad());
-                }
-                sub
-            }
-            token => self.atom(owner, token)?,
-        };
-        while let Some((precedence, op)) = t.first().and_then(|s| Op::parse(s)) {
-            if precedence < min {
-                break;
-            }
-            t.split_off_first();
-            let right = self.parse(owner, t, precedence + 1, depth + 1)?;
-            left = Term::Binary(Box::new(left), op, Box::new(right));
-        }
-        Ok(left)
+            .filter(|r| r.name == key)
+            .map(|_| Source::Repeat)
     }
 
     pub(super) fn compile(
@@ -211,27 +107,111 @@ impl Engine {
         owner: Id,
         text: Option<&str>,
     ) -> Result<Option<Expression>, Error> {
-        let Some(text) = text else { return Ok(None) };
-        let parts = tokens(text);
-        let mut t = parts.as_slice();
-        let bad = || invalid(&self.nodes[owner].path, "unsupported_trigger");
-        if t.len() > 1024 {
-            return Err(bad());
+        text.map(|s| self.bind_trigger(owner, s, false)).transpose()
+    }
+
+    fn bind_trigger(&self, owner: Id, text: &str, local: bool) -> Result<Expression, Error> {
+        let current = &self.nodes[owner];
+        let path = current.path();
+        let bad = || invalid(path, "unresolved_reference");
+        let syntax = parse_trigger(text).map_err(|_| invalid(path, "expression_syntax"))?;
+        let resolve = |name: &str| -> Result<Id, Error> {
+            let id = self.resolve(owner, name)?;
+            if (local || !name.starts_with('/')) && current.flow != self.nodes[id].flow {
+                return Err(bad());
+            }
+            Ok(id)
+        };
+        let mut terms = Vec::with_capacity(syntax.nodes.len());
+        for part in syntax.nodes {
+            terms.push(match part {
+                Ast::Node(name) => Term::Reference(resolve(&name)?, Source::Status),
+                Ast::Variable(name, key) => {
+                    let id = resolve(&name)?;
+                    Term::Reference(id, self.variable_source(id, &key).ok_or_else(bad)?)
+                }
+                Ast::Status(status) => Term::State(status),
+                Ast::Integer(digits) => match digits.parse() {
+                    Ok(v) => Term::Integer(v),
+                    Err(_) => Term::LargeInteger(digits),
+                },
+                Ast::Binary(a, op, b) => Term::Binary(a, op, b),
+            });
         }
-        let term = self.parse(owner, &mut t, 0, 0)?;
-        if !t.is_empty()
-            || !matches!(
-                term,
-                Term::Binary(
-                    _,
-                    Op::Eq | Op::Ge | Op::Gt | Op::Le | Op::Lt | Op::And | Op::Or,
-                    _
-                )
-            )
-        {
-            return Err(bad());
+        Ok(Expression { terms })
+    }
+
+    /// Local Python parse=True resolves within the owner's own flow. The
+    /// definition builder additionally accepts absolute cross-flow references.
+    pub fn validate_trigger(
+        &self,
+        owner: NodeKey,
+        text: &str,
+        local: bool,
+    ) -> Result<Vec<Binding>, Error> {
+        Ok(self
+            .bind_trigger(self.slot(owner)?, text, local)?
+            .references(self))
+    }
+
+    /// A local replacement can be deliberately lazy. Parse before assignment
+    /// when requested, so syntax and lookup failures leave the old cache intact.
+    pub fn set_local_trigger(
+        &mut self,
+        owner: NodeKey,
+        text: Option<String>,
+        complete: bool,
+        parse: bool,
+    ) -> Result<(), Error> {
+        let id = self.slot(owner)?;
+        let compiled = text
+            .as_deref()
+            .filter(|_| parse)
+            .map(|s| self.bind_trigger(id, s, true))
+            .transpose()?
+            .map(std::sync::OnceLock::from)
+            .unwrap_or_default();
+        let n = &mut self.nodes[id];
+        if complete {
+            n.spec.complete_trigger = text;
+            n.complete = compiled;
+            n.runtime.free_complete_trigger = false;
+        } else {
+            n.spec.trigger = text;
+            n.trigger = compiled;
+            n.runtime.free_trigger = false;
         }
-        Ok(Some(Expression(term)))
+        self.mark(id, crate::Fields::DEFINITION | crate::Fields::RUNTIME);
+        Ok(())
+    }
+
+    pub(super) fn resolve_trigger(
+        &self,
+        id: Id,
+        complete: bool,
+    ) -> Result<Option<&Expression>, Error> {
+        let n = &self.nodes[id];
+        let (cache, text) = if complete {
+            (&n.complete, &n.spec.complete_trigger)
+        } else {
+            (&n.trigger, &n.spec.trigger)
+        };
+        if let Some(text) = text {
+            if cache.get().is_none() {
+                let compiled = self.bind_trigger(id, text, true)?;
+                cache.get_or_init(|| compiled);
+            }
+            Ok(cache.get())
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn bindings(&self, path: &str, complete: bool) -> Result<Vec<Binding>, Error> {
+        Ok(self
+            .resolve_trigger(self.id(path)?, complete)?
+            .map(|e| e.references(self))
+            .unwrap_or_default())
     }
 
     pub fn update(

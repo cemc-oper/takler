@@ -136,6 +136,9 @@ pub struct Runtime {
     pub free_trigger: bool,
     pub free_complete_trigger: bool,
     pub time_free: Vec<bool>,
+    /// Values computed by a registered host (e.g. script paths) are bound
+    /// by name. Passwords stay in the separate private attempt record.
+    pub(super) generated: BTreeMap<&'static str, crate::Value>,
     pub events: Vec<bool>,
     pub meters: Vec<i64>,
     pub flow_state: Option<Box<FlowState>>,

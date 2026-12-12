@@ -81,7 +81,7 @@ impl Engine {
                 self.round = None;
                 return Ok(Slice::Done);
             };
-            let action = self.admission(id);
+            let action = self.admission(id).inspect_err(|_| self.round = None)?;
             if matches!(action, crate::Decision::Skip | crate::Decision::Complete) {
                 self.round.as_mut().unwrap().start = self.nodes[id].end;
                 continue;

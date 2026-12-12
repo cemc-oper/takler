@@ -15,7 +15,9 @@ mod replace;
 pub use control::{Control, Dependency};
 mod expression;
 use expression::Expression;
-pub use expression::Update;
+pub use expression::{Binding, Source, Update};
+mod evaluate;
+pub use evaluate::EvaluationError;
 mod definition;
 mod model;
 pub use execution::{Execution, Report, accepts_report, launch_allowed};
@@ -32,6 +34,7 @@ mod identity;
 mod tree;
 pub use identity::NodeKey;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
 pub use version::{PublicRecord, ReadVersion};
 
 /// Internal indices are local to one tree layout. Handles survive unrelated edits.
@@ -39,9 +42,16 @@ type Id = usize;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
-    Definition { path: String, reason: &'static str },
+    Definition {
+        path: String,
+        reason: &'static str,
+    },
     NotFound(String),
     State(&'static str),
+    Evaluation {
+        path: String,
+        error: EvaluationError,
+    },
     AttemptMismatch,
     ConflictingTaskId,
 }
@@ -52,6 +62,7 @@ impl std::fmt::Display for Error {
             Self::Definition { path, reason } => write!(f, "{reason} at {path}"),
             Self::NotFound(path) => write!(f, "node not found at {path}"),
             Self::State(message) => f.write_str(message),
+            Self::Evaluation { path, error } => write!(f, "{error:?} evaluating trigger at {path}"),
             Self::AttemptMismatch => f.write_str("attempt_mismatch"),
             Self::ConflictingTaskId => f.write_str("conflicting task_id"),
         }
@@ -97,8 +108,8 @@ pub struct Node {
     flow: Id,
     end: Id,
     generation: u64,
-    trigger: Option<Expression>,
-    complete: Option<Expression>,
+    trigger: OnceLock<Expression>,
+    complete: OnceLock<Expression>,
     minutes: Vec<u16>,
     resources: Vec<(Id, String, u32)>,
     child_counts: [usize; 6],
@@ -290,6 +301,7 @@ impl Engine {
                 events: spec.events.iter().map(|v| v.initial_value).collect(),
                 meters: spec.meters.iter().map(|v| v.min_value).collect(),
                 time_free: vec![false; spec.times.len()],
+                generated: Default::default(),
                 execution: Execution::default(),
                 complete_triggered: false,
                 suspended: false,
@@ -304,8 +316,8 @@ impl Engine {
             flow: parent.map(|p| self.nodes[p].flow).unwrap_or(id),
             end: id + 1,
             generation,
-            trigger: None,
-            complete: None,
+            trigger: OnceLock::new(),
+            complete: OnceLock::new(),
             resources: Vec::new(),
             child_counts: [0; 6],
         });
@@ -336,8 +348,8 @@ impl Engine {
             let node = &self.nodes[id];
             let trigger = self.compile(id, node.spec.trigger.as_deref())?;
             let complete = self.compile(id, node.spec.complete_trigger.as_deref())?;
-            self.nodes[id].trigger = trigger;
-            self.nodes[id].complete = complete;
+            self.nodes[id].trigger = trigger.map(OnceLock::from).unwrap_or_default();
+            self.nodes[id].complete = complete.map(OnceLock::from).unwrap_or_default();
         }
         observe(BuildStep::Expressions);
         for id in first..self.nodes.len() {

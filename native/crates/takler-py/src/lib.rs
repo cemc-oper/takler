@@ -20,6 +20,17 @@ fn invalid(e: serde_json::Error) -> PyErr {
 fn exception(e: Error) -> PyErr {
     let message = e.to_string();
     match e {
+        Error::Evaluation { error, .. } => match error {
+            takler_core::EvaluationError::TypeError => {
+                pyo3::exceptions::PyTypeError::new_err(message)
+            }
+            takler_core::EvaluationError::NotImplementedError => {
+                pyo3::exceptions::PyNotImplementedError::new_err(message)
+            }
+            takler_core::EvaluationError::OverflowError => {
+                pyo3::exceptions::PyOverflowError::new_err(message)
+            }
+        },
         Error::AttemptMismatch => AttemptMismatchError::new_err(message),
         Error::ConflictingTaskId => ZombieError::new_err(message),
         Error::State(_) => PyRuntimeError::new_err(message),
