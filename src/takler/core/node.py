@@ -8,6 +8,7 @@ from abc import ABC
 from itertools import count
 
 from takler.exceptions import (
+    FlowStateError,
     InvalidRequestError,
     NodeNotFoundError,
     UnsupportedValueError,
@@ -341,7 +342,7 @@ class Node(ABC):
             raise TypeError("child must be a Node or string")
 
         if "_native_ref" in vars(child_node):
-            raise ValueError("node already belongs to a Bunch")
+            raise FlowStateError("node already belongs to a Bunch")
         child_node.parent = self
         self.children.append(child_node)
         if hasattr(self, "_status_counts"):
@@ -383,7 +384,7 @@ class Node(ABC):
 
         old_child = self.children[child_index]
         if new_child_node is not old_child and "_native_ref" in vars(new_child_node):
-            raise ValueError("node already belongs to a Bunch")
+            raise FlowStateError("node already belongs to a Bunch")
         flow = self.get_flow()
         if flow is not None:
             flow._calendar_nodes = None

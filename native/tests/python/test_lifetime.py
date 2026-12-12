@@ -77,7 +77,7 @@ def test_stale_installation_and_foreign_child():
     foreign = Bunch()
     other = foreign.add_flow("g")
     LiveTree(foreign, native)
-    with pytest.raises(ValueError):
+    with pytest.raises(FlowStateError):
         other.add_task(f.children[0])
     assert f.children[0].parent is f and not other.children
 
