@@ -266,6 +266,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "takler-query"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "takler-protocol",
+]
+
+[[package]]
 name = "takler-summary-kernel"
 version = "0.1.0"
 dependencies = [
