@@ -1,5 +1,11 @@
 # Python compatibility checks
 
+## Live migration contract
+
+[The pinned public fixture](fixtures/python-api.json) records the exports of `takler.core` and 159 callable signatures on Python `16e11efc9b09`. Each entry stores coroutine status and ordered parameters with their kind and default when present. Annotations are omitted to avoid interpreter-specific formatting. [The executable example](../tools/reference/public_api.py) exercises both ways to construct a Flow, a custom Task, ShellScriptTask with a Path parameter, stored references to state and attributes, direct writes, return values, exact exception classes and visitor order. The [registered codec fixture](python/test_node_api.py) additionally checks a typed extension. Run `PYTHONPATH=../../repo/takler/src .venv/bin/python -B native/tools/reference/public_api.py` to verify the reference. Only regenerate with `--write` on the pinned Python checkout.
+
+## Historical M3 binding checks
+
 Run `python -m pytest -q native/tests/python` in an environment containing the service wheel and Python package. These are host-interface tests. They do not select a service backend.
 
 | Surface | Contract and evidence |
