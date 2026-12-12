@@ -36,3 +36,11 @@ A preloaded flow and a client-loaded flow share one token. The test suspends the
 An initial run exposed three concurrent-observer errors during TLS and authentication checks. The candidate now serializes access to each Rust engine. A detached scan releases its guard before reacquiring the GIL. The host converts Python input and runs callbacks outside that guard. A regression reads live fields 3,000 times on another thread during 80 passes. This guarantees individual reads and ordered native mutations. Use the fixed query API for a consistent multi-field view, and perform application mutations on the server loop.
 
 After the fix, 598 checks passed across the service binding, authentication, audit, handlers, zombie, TLS, real HTTP and gRPC groups. The subsequent paired run also passed the new cross-flow and observer tests. These are compatibility checks against existing policy, without an independent security assessment.
+
+## Shell, Orvix and in-process hooks
+
+The explicit Rust service selection passed 130 checks with the release wheel, including all four [real local Orvix scenarios](../../tests/integration/test_r3_13_real_local.py), the original example, Shell unit tests, restart, zombie and inline hooks. The Linux local executor used takflow `16a5acdddcb3`, Orvix binary revision `59855f64e3c2` and a Go child executable with SHA-256 `d142b59b1b999eea34c35171c706047466823cf7a7c97454bb43fe0aac970ed1`. No remote job system was exercised.
+
+Two jobs shared a token. The tests checked generated script and output paths, event and meter reports, a start ledger, sidecar status, requeue before deferred spawn, missing source, restart and lost acknowledgement. A genuine child report reconciled an uncertain submission. An old callback could neither abort a new attempt nor clear a pending acknowledgement. Inline tests ran before, body and after callbacks in order and admitted the next task after completion.
+
+Immediately before spawning a process the host still checks its local launch token and attachment. The live engine checks the generation, attempt, service state, begun flag, capacity and exact reservation. A registry rebuild for an unrelated Flow leaves a retained job eligible. A lost reservation prevents that job from starting. A result already classified as uncertain retains its reservation until confirmation.

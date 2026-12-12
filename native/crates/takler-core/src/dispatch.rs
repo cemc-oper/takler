@@ -470,6 +470,43 @@ impl Engine {
         })
     }
 
+    /// Re-resolve a delayed shell start against the current registry. A
+    /// retained Python object can acquire a new key after an unrelated Load.
+    /// Its definition, attempt and reservations must all still be current.
+    pub fn can_launch(&self, key: crate::NodeKey, generation: &str, attempt: &str) -> bool {
+        let Ok(id) = self.slot(key) else {
+            return false;
+        };
+        let n = &self.nodes[id];
+        let execution = n.execution();
+        let Some(serial) = execution.attempt else {
+            return false;
+        };
+        if generation.is_empty()
+            || attempt.is_empty()
+            || n.kind() != Kind::Shell
+            || n.runtime.task_generation.as_deref() != Some(generation)
+            || self.flow_state(id).definition_generation.as_deref() != Some(generation)
+            || execution
+                .details
+                .as_deref()
+                .and_then(|d| d.attempt_id.as_deref())
+                != Some(attempt)
+            || n.resources.iter().any(|(owner, name, tokens)| {
+                self.pools(*owner)[name].holders.get(&id) != Some(tokens)
+            })
+        {
+            return false;
+        }
+        self.can_start(&Ticket {
+            instance: self.instance,
+            path: n.path().to_owned(),
+            generation: n.generation,
+            attempt: serial,
+            try_no: execution.try_no,
+        })
+    }
+
     pub fn can_start(&self, ticket: &Ticket) -> bool {
         self.service.running()
             && self.waiting(ticket)

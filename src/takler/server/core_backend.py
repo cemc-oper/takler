@@ -24,7 +24,6 @@ def select_backend(bunch):
         for name in (
             "LiveCore",
             "accepts_report",
-            "launch_allowed",
             "PublicVersion",
             "delta_paths",
             "validate_recovery",
@@ -45,6 +44,7 @@ def select_backend(bunch):
         "release",
         "report",
         "accepts",
+        "can_launch",
         "pending",
         "ready",
         "evaluate",

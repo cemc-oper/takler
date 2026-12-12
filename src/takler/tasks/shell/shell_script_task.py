@@ -182,28 +182,23 @@ class ShellScriptTask(Task):
 
         def before_start() -> bool:
             current = is_current_submission()
-            check = getattr(
-                getattr(bunch, "_query_tracker", None), "launch_allowed", None
-            )
-            begun = flow is None or flow.begun
-            running = bunch is None or (
-                bunch.server_state.status is ServerStatus.running
-                and not bunch._service_stopping
-            )
-            if check is None:
+            ref = vars(self).get("_native_ref")
+            if ref is not None:
+                current = current and ref.tree.core.can_launch(
+                    ref.index, generation or "", attempt_id or ""
+                )
+            else:
                 current = (
                     current
                     and self.state.node_status is NodeStatus.submitted
-                    and begun
-                    and running
-                )
-            else:
-                current = check(
-                    self.state.node_status.value,
-                    current,
-                    begun,
-                    running,
-                    self.submission_unknown_reason is not None,
+                    and (flow is None or flow.begun)
+                    and (
+                        bunch is None
+                        or (
+                            bunch.server_state.status is ServerStatus.running
+                            and not bunch._service_stopping
+                        )
+                    )
                 )
             if not current:
                 logger.info(f"skip stale job start: {node_path}")
@@ -229,6 +224,7 @@ class ShellScriptTask(Task):
             if (
                 is_current_submission()
                 and self.state.node_status is NodeStatus.submitted
+                and self.submission_unknown_reason is None
             ):
                 self.abort("submission skipped before process start")
 

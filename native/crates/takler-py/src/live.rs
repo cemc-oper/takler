@@ -431,6 +431,11 @@ impl LiveCore {
             .authorize(&s.ticket(index, serial)?)
             .map_err(exception)
     }
+    fn can_launch(&self, index: usize, generation: &str, attempt: &str) -> PyResult<bool> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        Ok(s.engine.can_launch(s.key(index)?, generation, attempt))
+    }
     fn pending(&self) -> PyResult<bool> {
         let s = &mut *self.state()?;
         Ok(s.engine.preparing())

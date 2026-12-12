@@ -89,8 +89,6 @@ class Scheduler:
         self._initial_load = asyncio.Lock()
         self.query_revision = 0
         self.query_changes = QueryChanges()
-        if self.core_backend.native is not None:
-            self.query_changes.launch_allowed = self.core_backend.native.launch_allowed
         bunch._query_tracker = self.query_changes
         from takler.server.query_service import QueryService
 
