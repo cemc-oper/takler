@@ -54,7 +54,7 @@ impl Expression {
 }
 
 impl Engine {
-    fn variable_source(&self, id: Id, key: &str) -> Option<Source> {
+    pub(super) fn variable_source(&self, id: Id, key: &str) -> Option<Source> {
         let node = &self.nodes[id];
         let spec = &node.spec;
         if let Some(i) = spec.events.iter().position(|x| x.name == key) {

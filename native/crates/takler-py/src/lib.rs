@@ -42,12 +42,7 @@ fn execute(e: &mut Engine, command: takler_core::Command) -> Result<Value, Error
         Reply::Submitted(paths) => json!(paths),
         Reply::Bool(value) => json!(value),
         Reply::Usage(count, holders) => json!([count, holders]),
-        Reply::Batch(items) => json!(
-            items
-                .into_iter()
-                .map(|item| item.err().map(|e| e.to_string()))
-                .collect::<Vec<_>>()
-        ),
+        Reply::Batch(batch) => json!(batch),
         Reply::Step(step) => match step {
             Slice::Submit(t) => json!({"submit":t}),
             Slice::Yield => json!("yield"),

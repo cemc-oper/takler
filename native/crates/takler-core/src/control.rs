@@ -11,6 +11,7 @@ pub enum Dependency {
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Control {
+    Begin { force: bool },
     Suspend,
     Resume,
     Requeue,
@@ -54,6 +55,7 @@ impl Engine {
         }
         let id = self.id(path)?;
         match action {
+            Control::Begin { force } => return self.begin_selected(Some(path), force),
             Control::Suspend | Control::Resume => {
                 let suspended = matches!(action, Control::Suspend);
                 if self.nodes[id].runtime.suspended != suspended {
@@ -111,6 +113,12 @@ impl Engine {
                 && node.kind().is_task()
                 && (!node.runtime.status.holds_resources()
                     || node.runtime.execution.attempt.is_none()
+                    || node.runtime.execution.try_no == 0
+                    || (self.flow_state(id).definition_generation.is_some()
+                        && node.runtime.execution.details.as_ref().is_none_or(|d| {
+                            d.attempt_id.as_deref().is_none_or(str::is_empty)
+                                || d.password.as_ref().is_none_or(|p| p.expose().is_empty())
+                        }))
                     || !self.capacity_available(id))
             {
                 return Err(Error::State("force requires a current attempt"));
@@ -124,14 +132,23 @@ impl Engine {
                 };
                 if self.nodes[id].runtime.execution != next {
                     self.nodes[id].runtime.execution = next;
+                    self.nodes[id].runtime.generated.retain(|k, _| {
+                        !matches!(
+                            *k,
+                            "TAKLER_RID" | "TAKLER_ATTEMPT_ID" | "TAKLER_JOB" | "TAKLER_JOBOUT"
+                        )
+                    });
                     self.mark(id, crate::Fields::ATTEMPT);
                 }
             }
-            if id == start {
+            if id == start && !recursive {
                 self.transition(id, status)
             } else {
                 self.set_only(id, status)
             }
+        }
+        if recursive {
+            self.swim(start, true);
         }
         Ok(())
     }

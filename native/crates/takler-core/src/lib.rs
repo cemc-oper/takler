@@ -1,6 +1,8 @@
 //! Deterministic scheduling operations with explicit inputs and no external I/O.
 #![forbid(unsafe_code)]
 
+mod batch;
+pub use batch::{Batch, Item as BatchItem};
 mod command;
 pub use command::{Command, CommandResult, Effect, Reply, ResultKind};
 mod admission;

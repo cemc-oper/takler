@@ -56,6 +56,7 @@ pub struct ChangeBatch {
 
 #[derive(Debug)]
 pub(super) struct Journal {
+    pub(super) writes: u64,
     revision: u64,
     pending: Vec<Change>,
     positions: HashMap<String, usize>,
@@ -67,6 +68,7 @@ impl Default for Journal {
     fn default() -> Self {
         Self {
             revision: 1,
+            writes: 0,
             pending: vec![],
             positions: HashMap::new(),
             invalidate_all: false,
@@ -81,6 +83,7 @@ impl Journal {
     }
 
     pub(super) fn mark(&mut self, path: &str, fields: Fields) {
+        self.writes = self.writes.wrapping_add(1);
         if self.invalidate_all {
             return;
         }

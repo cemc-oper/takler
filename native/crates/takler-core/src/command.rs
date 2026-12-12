@@ -181,7 +181,7 @@ pub enum Reply {
     Submitted(Vec<String>),
     Step(Slice),
     Bool(bool),
-    Batch(Vec<Result<(), Error>>),
+    Batch(crate::Batch),
     Usage(u32, Vec<String>),
     Inspect(Option<String>),
 }
@@ -205,10 +205,7 @@ impl CommandResult {
     pub fn effect(&self) -> Effect {
         let (error, partial) = match &self.result {
             Err(_) => (true, false),
-            Ok(Reply::Batch(rows)) => (
-                rows.iter().any(Result::is_err),
-                rows.iter().any(Result::is_ok),
-            ),
+            Ok(Reply::Batch(rows)) => (rows.flag != 0, rows.results.iter().any(|r| r.flag == 0)),
             Ok(_) => (false, false),
         };
         match (error, self.changes.is_some()) {
@@ -327,11 +324,7 @@ impl Engine {
                 e.replace_child(e.key(&path)?, *child)?;
             }
             DeleteChild { path } => e.delete_child(e.key(&path)?)?,
-            Batch { paths, action } => {
-                return Ok(Reply::Batch(
-                    paths.iter().map(|p| e.control(p, action)).collect(),
-                ));
-            }
+            Batch { paths, action } => return Ok(Reply::Batch(e.control_batch(paths, action))),
             HaltCause { cause, enabled } => e.set_halt(cause, enabled),
             ResumeService {} => e.resume_service(),
             Shutdown {} => e.begin_shutdown(),

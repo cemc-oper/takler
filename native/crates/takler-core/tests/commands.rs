@@ -29,7 +29,11 @@ fn ordered_results_separate_no_change_rejection_and_partial_success() {
         panic!()
     };
     assert_eq!(
-        items.iter().map(Result::is_ok).collect::<Vec<_>>(),
+        items
+            .results
+            .iter()
+            .map(|item| item.flag == 0)
+            .collect::<Vec<_>>(),
         [true, false, true, true]
     );
     assert_eq!(
