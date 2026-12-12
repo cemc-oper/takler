@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path, PurePath
 
+from ._fixed import reader
 from .calendar import Calendar
 from .event import Event
 from .expression import Expression
@@ -75,7 +76,7 @@ class Field:
                 raise AttributeError(self.attr) from None
         if self.name == "begun" and "_begun_hook" in values:
             return values["_begun_hook"]
-        value = ref.tree.core.read(
+        value = reader(ref.tree.core).read(
             ref.index, values.get("_native_generated", self.name), ref.pos
         )
         return decode(self.name, value, self.attr in values.get("_native_paths", ()))

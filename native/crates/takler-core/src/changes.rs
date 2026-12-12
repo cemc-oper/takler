@@ -1,6 +1,6 @@
 //! Single-writer change aggregation. A commit corresponds to a visible command
 //! or scheduling slice. Readers never consume an uncommitted partial update.
-use crate::{Engine, Error, Id, NodeKey, Runtime, ServiceState};
+use crate::{Bunch, Engine, Error, Id, NodeKey, Runtime, ServiceState, Spec};
 use std::{collections::HashMap, sync::Arc};
 
 const MAX_PATH: usize = 4096;
@@ -117,6 +117,7 @@ impl Journal {
 pub struct RuntimeVersion {
     pub revision: u64,
     pub service: ServiceState,
+    root: Arc<Bunch>,
     index: Arc<HashMap<String, Id>>,
     shards: Vec<Arc<Vec<Arc<FrozenNode>>>>,
 }
@@ -126,12 +127,43 @@ pub struct FrozenNode {
     pub key: NodeKey,
     pub path: Arc<str>,
     pub runtime: Runtime,
+    pub spec: Arc<Spec>,
 }
 
 impl RuntimeVersion {
     pub fn node(&self, path: &str) -> Option<&FrozenNode> {
         let i = *self.index.get(path)?;
-        Some(&self.shards[i / SHARD][i % SHARD])
+        self.node_at(i)
+    }
+    pub fn node_at(&self, i: usize) -> Option<&FrozenNode> {
+        self.shards.get(i / SHARD)?.get(i % SHARD).map(Arc::as_ref)
+    }
+
+    pub fn pool(&self, owner: Option<&str>, name: &str) -> Result<(u32, u32, Vec<&str>), Error> {
+        let limits = if let Some(path) = owner {
+            &self
+                .node(path)
+                .ok_or_else(|| Error::NotFound(path.into()))?
+                .runtime
+                .limits
+        } else {
+            &self.root.limits
+        };
+        let limit = limits
+            .get(name)
+            .ok_or_else(|| Error::NotFound(name.into()))?;
+        let mut holders = Vec::with_capacity(limit.holders.len() + limit.external.len());
+        for &id in limit.holders.keys() {
+            holders.push(
+                self.node_at(id)
+                    .ok_or(Error::State("unknown holder"))?
+                    .path
+                    .as_ref(),
+            );
+        }
+        holders.extend(limit.external.keys().map(String::as_str));
+        holders.sort_unstable();
+        Ok((limit.capacity, limit.used, holders))
     }
     pub fn nodes(&self) -> impl Iterator<Item = &FrozenNode> {
         self.shards.iter().flat_map(|s| s.iter().map(Arc::as_ref))
@@ -163,12 +195,18 @@ impl Engine {
             view.service.clone_from(&self.service);
             for change in &changes {
                 if change.path == "/" {
+                    view.root = Arc::new(self.bunch.clone());
                     continue;
                 }
                 let id = self.index[&change.path];
                 let dest = &mut Arc::make_mut(&mut view.shards[id / SHARD])[id % SHARD];
                 *dest = Arc::new(FrozenNode {
                     key: dest.key,
+                    spec: if change.fields.contains(Fields::DEFINITION) {
+                        Arc::new(self.nodes[id].spec.clone())
+                    } else {
+                        dest.spec.clone()
+                    },
                     path: dest.path.clone(),
                     runtime: self.nodes[id].runtime.clone(),
                 });
@@ -194,6 +232,7 @@ impl Engine {
                         Arc::new(FrozenNode {
                             key: self.key_at(i * SHARD + j),
                             path: n.path().into(),
+                            spec: Arc::new(n.spec.clone()),
                             runtime: n.runtime.clone(),
                         })
                     })
@@ -202,6 +241,7 @@ impl Engine {
         }
         let snapshot = Arc::new(RuntimeVersion {
             index: Arc::new(self.index.clone()),
+            root: Arc::new(self.bunch.clone()),
             revision: self.revision(),
             service: self.service.clone(),
             shards,

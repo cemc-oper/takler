@@ -11,6 +11,7 @@ from takler.exceptions import (
     InvalidRequestError,
 )
 
+from ._fixed import reader
 from .node_container import NodeContainer
 from .flow import Flow
 from .node import Node
@@ -38,7 +39,7 @@ class Bunch(NodeContainer):
         tree = vars(self).get("_native_tree")
         if tree is None:
             return self._host_service
-        causes, halted, _ = tree.core.service()
+        causes, halted, _ = reader(tree.core).service()
         if halted and not causes:
             return ServerState(status=ServerStatus.halted)
         return ServerState.from_causes([HaltCause(cause) for cause in causes])

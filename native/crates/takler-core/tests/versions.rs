@@ -137,3 +137,28 @@ fn wide_batches_replace_incomplete_hints_with_one_full_invalidation() {
         Status::Queued
     );
 }
+
+#[test]
+fn fixed_layout_owns_definitions_and_both_kinds_of_resource_paths() {
+    let mut e = tree();
+    e.set_bunch_limits(vec![("pool".into(), 3)]).unwrap();
+    e.edit_usage(None, "pool", "acquire", "/outside", 2)
+        .unwrap();
+    e.begin().unwrap();
+    e.scan().unwrap();
+    e.commit();
+    let before = e.pin_runtime().unwrap();
+    assert_eq!(before.pool(None, "pool").unwrap(), (3, 2, vec!["/outside"]));
+    assert_eq!(before.pool(Some("/f"), "l").unwrap(), (1, 1, vec!["/f/t"]));
+    e.report("/f/t", 1, Report::Complete).unwrap();
+    e.edit_usage(None, "pool", "reset", "", 0).unwrap();
+    e.set_capacity("/f", "l", 2).unwrap();
+    e.commit();
+    let after = e.pin_runtime().unwrap();
+    assert_eq!(after.pool(None, "pool").unwrap(), (3, 0, vec![]));
+    assert_eq!(after.pool(Some("/f"), "l").unwrap(), (2, 0, vec![]));
+    assert_eq!(before.node("/f").unwrap().spec.limits[0].limit, 1);
+    assert_eq!(after.node("/f").unwrap().spec.limits[0].limit, 2);
+    assert_eq!(before.pool(None, "pool").unwrap().2, ["/outside"]);
+    assert_eq!(before.pool(Some("/f"), "l").unwrap().2, ["/f/t"]);
+}

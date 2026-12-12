@@ -14,12 +14,13 @@ import os
 import pickle
 import zlib
 from types import SimpleNamespace
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Callable, Mapping
 
 from takler.core import Bunch, Task
+from takler.core._fixed import fixed_fields
 from takler.core._run_effect import fingerprint as _run_effect_fingerprint
 from takler.core.state import NodeStatus
 from takler.protocol.query_v1 import SummaryNode
@@ -137,8 +138,8 @@ class FrozenNode:
     parent: str | None
     children: tuple[str, ...]
     identity: int
-    definition: bytes
-    runtime: bytes
+    definition: bytes = field(repr=False)
+    runtime: bytes = field(repr=False)
     public: bytes | None
     summary: bytes | None = None
     summary_encoding: _SummaryEncoding | None = None
@@ -149,7 +150,7 @@ class StateVersion:
     state_version: int
     as_of: str
     nodes: tuple[tuple[FrozenNode, ...], ...]
-    secrets: tuple[tuple[bytes | None, ...], ...]
+    secrets: tuple[tuple[bytes | None, ...], ...] = field(repr=False)
     index: Mapping[str, tuple[int, int]]
     server_state: bytes
     source_address: bytes
@@ -625,6 +626,7 @@ class VersionStore:
         native_version=None,
     ) -> None:
         self.native_version = native_version
+        self._tree = getattr(bunch, "_native_tree", None)
         self.bunch = bunch
         self.registry = registry or get_registry()
         self.status_provider = status_provider
@@ -850,8 +852,9 @@ class VersionStore:
     def rebuild(self, *, state_version: int) -> None:
         """Build a candidate off-root; publish only when complete and bounded."""
         self.error = "building"
+        serial = self._mark_serial
         try:
-            with using_registry(self.registry):
+            with using_registry(self.registry), fixed_fields(self._tree):
                 pairs = []
                 for node in _walk_nodes(self.bunch):
                     path = "/" if node is self.bunch else node.node_path
@@ -872,6 +875,8 @@ class VersionStore:
                 if len(index) != len(pairs) or "/" not in index:
                     raise VersionUnavailable("invalid_structure")
                 candidate = self._make_version(rows, secrets, index, state_version)
+                if serial != self._mark_serial:
+                    raise VersionUnavailable("state_changing")
             self.current = candidate
             self.error = None
             self._pending.clear()
@@ -908,7 +913,7 @@ class VersionStore:
         shard, private = [], []
         self._assembling = True
         try:
-            with using_registry(self.registry):
+            with using_registry(self.registry), fixed_fields(self._tree):
                 until = time.monotonic() + 0.003
                 next_poll = until + 0.009
                 for node in _walk_nodes(self.bunch):
@@ -983,8 +988,11 @@ class VersionStore:
             self.rebuild(state_version=self._pending_revision)
             return
         try:
-            with using_registry(self.registry):
+            with using_registry(self.registry), fixed_fields(self._tree):
+                serial = self._mark_serial
                 candidate = self._incremental()
+                if serial != self._mark_serial:
+                    raise VersionUnavailable("state_changing")
             self.current = candidate
             self.error = None
             self._pending.clear()

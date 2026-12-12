@@ -32,6 +32,7 @@ def select_backend(bunch):
         raise RuntimeError("incompatible takler-core-native service API")
     for method in (
         "read",
+        "pin",
         "edit_limit",
         "write",
         "service",

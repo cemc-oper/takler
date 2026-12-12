@@ -175,6 +175,18 @@ impl LiveCore {
         })
     }
 
+    fn pin(&self, py: Python<'_>) -> PyResult<crate::fixed::Fixed> {
+        py.detach(|| {
+            let mut s = self.state()?;
+            s.calls += 1;
+            Ok(crate::fixed::Fixed {
+                root: s.engine.pin_runtime().map_err(exception)?,
+                pools: s.pools.clone(),
+                count: s.keys.len(),
+            })
+        })
+    }
+
     fn read(&self, py: Python<'_>, index: usize, name: &str, pos: usize) -> PyResult<Py<PyAny>> {
         let mut guard = self.state()?;
         let s = &mut *guard;
@@ -327,22 +339,7 @@ impl LiveCore {
     }
 
     fn service(&self) -> PyResult<(Vec<&'static str>, bool, bool)> {
-        let s = &mut *self.state()?;
-        use takler_core::HaltCause::*;
-        let state = s.engine.service();
-        Ok((
-            state
-                .causes()
-                .iter()
-                .map(|cause| match cause {
-                    Manual => "manual",
-                    Recovery => "recovery",
-                    CheckpointFailure => "checkpoint_failure",
-                })
-                .collect(),
-            state.halted(),
-            state.stopping(),
-        ))
+        Ok(crate::fixed::service(self.state()?.engine.service()))
     }
 
     fn set_service(&self, causes: Vec<String>, halted: bool, stopping: bool) -> PyResult<()> {
