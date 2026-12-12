@@ -180,22 +180,18 @@ fn plain_read<'py>(
     let Ok(bytes) = takler_query::encode_summary(&node) else {
         return Ok(None);
     };
+    // Fixed-root verification compares the encoded fragment after a Python
+    // restore. Preserve project_show's insertion order, including nested needs.
     let mut public = json!({
         "name":s.name, "type_id":node.type_id, "node_kind":node.node_kind,
-        "state":state(row), "user_parameters":[], "generated_parameters":[],
-        "redacted_parameters":[], "events":[], "meters":[], "limits":[],
-        "in_limit_manager":{"in_limit_list":s.in_limits}, "times":[],
+        "state":state(row), "user_parameters":[],
     });
-    if let Some(expr) = &s.trigger {
-        public["trigger"] = json!(expr);
-    }
-    if let Some(expr) = &s.complete_trigger {
-        public["complete_trigger"] = json!(expr);
-    }
-    if s.type_id == Kind::Task {
+    let generated = if s.type_id == Kind::Task {
+        public["task_id"] = Value::Null;
+        public["try_no"] = json!(0);
+        public["attempt_id"] = Value::Null;
+        public["definition_generation"] = json!(r.task_generation);
         for key in [
-            "task_id",
-            "attempt_id",
             "submitted_at",
             "started_at",
             "ended_at",
@@ -207,15 +203,31 @@ fn plain_read<'py>(
         ] {
             public[key] = Value::Null;
         }
-        public["try_no"] = json!(0);
-        public["definition_generation"] = json!(r.task_generation);
-        public["generated_parameters"] = json!([
+        json!([
             {"name":"TASK","value":s.name},
             {"name":"TAKLER_NAME","value":node.path},
             {"name":"TAKLER_RID","value":null},
             {"name":"TAKLER_ATTEMPT_ID","value":null},
             {"name":"TAKLER_TRY_NO","value":0},
-        ]);
+        ])
+    } else {
+        json!([])
+    };
+    public["generated_parameters"] = generated;
+    public["redacted_parameters"] = json!([]);
+    if let Some(expr) = &s.trigger {
+        public["trigger"] = json!(expr);
     }
+    if let Some(expr) = &s.complete_trigger {
+        public["complete_trigger"] = json!(expr);
+    }
+    for field in ["events", "meters", "limits"] {
+        public[field] = json!([]);
+    }
+    let needs = s.in_limits.iter().map(|need| {
+        json!({"limit_name":need.limit_name, "tokens":need.tokens, "node_path":need.node_path})
+    }).collect::<Vec<_>>();
+    public["in_limit_manager"] = json!({"in_limit_list": needs});
+    public["times"] = json!([]);
     Ok(Some((pack(py, &public)?, PyBytes::new(py, &bytes))))
 }

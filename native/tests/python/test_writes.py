@@ -13,6 +13,47 @@ from takler.exceptions import FlowStateError
 from takler.server.query_changes import QueryChanges
 
 
+def test_import_does_not_turn_status_only_into_a_reservation():
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    pool = flow.add_limit("work", 1)
+    active = flow.add_task("active")
+    waiting = flow.add_task("waiting")
+    for task in (active, waiting):
+        task.add_in_limit("work")
+    flow.begin()
+    active.set_node_status_only(NodeStatus.submitted)
+    LiveTree(bunch, native)
+    assert active.state.node_status is NodeStatus.submitted
+    assert not pool.node_paths and pool.value == 0
+    with pytest.raises(FlowStateError, match="capacity"):
+        waiting.run()
+    assert not waiting.attempt_id
+    active.set_node_status_only(NodeStatus.complete)
+    assert waiting.run()
+    assert pool.node_paths == {waiting.node_path} and pool.value == 1
+
+
+def test_import_blocks_undercounted_holders_until_reconciled():
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    pool = flow.add_limit("work", 2)
+    active = flow.add_task("active")
+    active.add_in_limit("work")
+    waiting = flow.add_task("waiting")
+    waiting.add_in_limit("work")
+    flow.begin()
+    active.set_node_status_only(NodeStatus.submitted)
+    pool.node_paths = {active.node_path}
+    pool.value = 0
+    LiveTree(bunch, native)
+    with pytest.raises(FlowStateError, match="capacity"):
+        waiting.run()
+    pool.value = 1
+    assert waiting.run()
+    assert pool.value == 2 and pool.node_paths == {active.node_path, waiting.node_path}
+
+
 def test_public_example_unchanged():
     b = Bunch()
     LiveTree(b, native)

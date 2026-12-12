@@ -182,6 +182,9 @@ impl Engine {
         if self.preparing() || self.journal.pending.is_empty() {
             return None;
         }
+        if self.incomplete_claims {
+            self.finish_local_import();
+        }
         self.journal.revision += 1;
         let revision = self.revision();
         let changes = std::mem::take(&mut self.journal.pending);

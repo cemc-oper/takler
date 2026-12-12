@@ -4,6 +4,11 @@ Frozen on 2026-12-12 before running M12 workloads. This review covers a single
 Python host with one Rust state owner per Bunch. Both initial trees use the
 same Python server. Keep Python as the default throughout the review.
 
+The first application run exposed compatibility issues. Use the
+[revised release pair](../tests/revalidation.md#revised-pair) for the repeated
+application, transport, performance, installation and rollback checks.
+The workload definitions and decision limits below still apply.
+
 ## Release pair
 
 | Input | Revision or digest |

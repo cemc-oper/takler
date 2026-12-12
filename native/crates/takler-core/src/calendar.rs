@@ -234,7 +234,9 @@ impl Engine {
             let value = Value::Text(value);
             if self.nodes[id].runtime.generated.get(key) != Some(&value) {
                 self.nodes[id].runtime.generated.insert(key, value);
-                self.mark(id, crate::Fields::PARAMETERS);
+                // DATE and TIME are projected from the fixed calendar. A
+                // clock tick does not invalidate a summary subscription.
+                self.mark(id, crate::Fields::RUNTIME);
             }
         }
         self.update_calendar(flow, time.hour() as u16, time.minute() as u16)

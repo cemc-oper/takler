@@ -92,6 +92,31 @@ def test_native_preorder_and_meter_reuse(monkeypatch):
     service.close()
 
 
+def test_clock_ticks_keep_scoped_summary_live(monkeypatch):
+    from datetime import timedelta
+
+    server, task = tree(monkeypatch)
+    flow = task.get_flow()
+    service = server.query_service
+    try:
+        old = server.version_store.pin()
+        before = flow.calendar.last_real_time
+        flow.update_calendar(before + timedelta(minutes=1))
+        task.suspend()
+        latest = server.version_store.pin()
+        assert latest.node("/f").runtime != old.node("/f").runtime
+        assert latest.node("/f").public != old.node("/f").public
+        changes = server.query_changes.since(old.state_version)
+        updates, resets = service._delta_paths(changes, "/f", None)
+        assert "/f/t" in updates and not resets
+        flow.add_parameter("explicit", "new")
+        server.version_store.pin()
+        changes = server.query_changes.since(latest.state_version)
+        assert service._delta_paths(changes, "/f", None) is None
+    finally:
+        service.close()
+
+
 def test_incremental_replacement_excludes_old_generation(monkeypatch):
     from takler.protocol.commands import ReplaceCommand
     from takler.core import Flow

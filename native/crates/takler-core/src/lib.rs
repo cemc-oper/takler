@@ -11,7 +11,7 @@ mod changes;
 pub use admission::{Decision, decide};
 pub use changes::{Change, ChangeBatch, Fields, FrozenNode, RuntimeVersion};
 mod dispatch;
-pub use dispatch::{Cursor, Outcome, Progress, Slice, Ticket};
+pub use dispatch::{Cursor, HostSettlement, Outcome, Progress, Slice, Ticket};
 mod child;
 mod control;
 pub use child::{ChildCredential, ChildIdentity, ChildMessage};
@@ -169,6 +169,7 @@ pub struct Engine {
     round: Option<Cursor>,
     pending: Option<dispatch::Pending>,
     outer_actions: Vec<dispatch::Pending>,
+    incomplete_claims: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,6 +260,7 @@ impl Engine {
             round: None,
             pending: None,
             outer_actions: vec![],
+            incomplete_claims: false,
         };
         for (number, flow) in flows.into_iter().enumerate() {
             engine.insert(flow, None, (number + 1) as u64, building)?;
@@ -321,7 +323,10 @@ impl Engine {
         );
         if spec.name.is_empty()
             || matches!(spec.name.as_str(), "." | "..")
-            || spec.name.contains(['/', ':', '\0'])
+            || spec.name.contains(['/', '\0'])
+            // Local Python display names may include colons. Definition
+            // imports still reserve them for attribute references.
+            || (!local && spec.name.contains(':'))
             || !spec.flows.is_empty()
             || (spec.type_id != Kind::Shell && spec.script_path.is_some())
         {

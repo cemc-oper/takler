@@ -15,6 +15,7 @@ from takler.serialization.checkpoint import (
     restore_checkpoint,
 )
 from takler.serialization.definition import _project
+from takler.serialization.query import project_show
 from takler.serialization.registry import builtin_registry, using_registry
 from takler.serialization.version import CheckpointTransfer, _encode
 from takler.server.scheduler import Scheduler
@@ -43,6 +44,25 @@ def sample():
     plain.add_in_limit("workers")
     flow.begin()
     return bunch, source
+
+
+def test_plain_public_bytes_match_python_restore(monkeypatch):
+    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+    root = Bunch()
+    flow = root.add_flow("flow")
+    flow.add_limit("work", 3)
+    group = flow.add_container("group")
+    group.add_task("source")
+    task = group.add_task("plain")
+    task.add_trigger("/flow/group/source == complete")
+    task.add_complete_trigger("/flow/group/source == aborted")
+    task.add_in_limit("work", tokens=2)
+    fixed = Scheduler(root).version_store.pin()
+    restored = restore_checkpoint(fixed.checkpoint_document())
+    for node in (group, *group.children):
+        path = node.node_path
+        expected = project_show(restored.find_node(path), shallow=True)
+        assert fixed.node(path).public == _encode(expected)
 
 
 @pytest.mark.parametrize("custom_redaction", [False, True])

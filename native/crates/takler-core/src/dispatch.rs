@@ -24,6 +24,10 @@ pub(super) struct Pending {
     generated: Option<std::collections::BTreeMap<&'static str, crate::Value>>,
 }
 
+/// Held only until the synchronous host callback returns. It carries no
+/// authority to submit, complete or modify a newer attempt.
+pub struct HostSettlement(Pending);
+
 #[derive(Debug)]
 pub enum Slice {
     Yield,
@@ -402,16 +406,49 @@ impl Engine {
         let id = self.pending_id(ticket, false)?;
         let p = self.pending.take().unwrap();
         self.pending = self.outer_actions.pop();
+        self.restore_identity(id, p);
+        Ok(())
+    }
+
+    fn restore_identity(&mut self, id: usize, p: Pending) {
         if let Some(prior) = p.prior {
             self.nodes[id].runtime.task_generation = p.prior_task_generation;
             self.nodes[id].runtime.execution = *prior;
             self.nodes[id].runtime.generated = p.generated.unwrap();
             self.flow_state_mut(id).definition_generation = p.prior_generation;
         }
-        Ok(())
     }
 
     pub fn settle(&mut self, ticket: &Ticket, outcome: Outcome) -> Result<(), Error> {
+        self.apply_outcome(ticket, outcome).map(drop)
+    }
+
+    pub fn settle_host(
+        &mut self,
+        ticket: &Ticket,
+        outcome: Outcome,
+    ) -> Result<Option<HostSettlement>, Error> {
+        let p = self.apply_outcome(ticket, outcome)?;
+        // A successful first submission may already have external effects.
+        // Only a forced retry can reinstate an earlier in-flight identity.
+        Ok((p.status.holds_resources() && p.prior.is_some()).then_some(HostSettlement(p)))
+    }
+
+    /// An UnsupportedValueError can be raised by a host hook after submission.
+    /// Restore the prior identity only while this exact submission is current.
+    pub fn rollback_host(&mut self, receipt: HostSettlement) {
+        let p = receipt.0;
+        if self.waiting(&p.ticket)
+            && let Ok(id) = self.id(&p.ticket.path)
+        {
+            let status = p.status;
+            self.restore_identity(id, p);
+            self.transition(id, status);
+            self.mark(id, crate::Fields::ATTEMPT);
+        }
+    }
+
+    fn apply_outcome(&mut self, ticket: &Ticket, outcome: Outcome) -> Result<Pending, Error> {
         let id = self.pending_id(ticket, true)?;
         let pending = self.pending.take().unwrap();
         self.pending = self.outer_actions.pop();
@@ -449,7 +486,7 @@ impl Engine {
             self.report(&ticket.path, ticket.attempt, Report::Init { task_id })?;
             self.report(&ticket.path, ticket.attempt, Report::Complete)?;
         }
-        Ok(())
+        Ok(pending)
     }
 
     pub fn preparing(&self) -> bool {

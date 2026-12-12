@@ -1,0 +1,14 @@
+9ccae8f36ce17cb792ab5a4efe4e3a3d1e616ea4496c9dc33dbd7fffb2e1f098  old/takler-0.1.1.dev196+g16e11efc9-py3-none-any.whl
+299de14a060ac7b42a393e5670a516e50f1d515585d21d3730897d6ef9838d77  candidate/takler-0.1.1.dev291+rf870fcc11724-py3-none-any.whl
+664a2e20923ccf0490343f606c2bfb248845151957159f9cb0af1b11f50293c9  3.11/old/takler_summary_kernel-0.1.0-cp311-cp311-linux_x86_64.whl
+d337dbb849fd3a2ef5a3279fa9524c1bd8a744d17f579566442cf68edcc36f54  3.12/old/takler_summary_kernel-0.1.0-cp312-cp312-linux_x86_64.whl
+3b85f5fb87b2777e9894c677a6aa5be573bd1a2e7acaf8fbf8fe0fe047d40f5e  3.13/old/takler_summary_kernel-0.1.0-cp313-cp313-linux_x86_64.whl
+18e550e29198e0aada1f27b626bda1c9ec59ccf6cb9173096ac0198c9fc41dd8  3.14/old/takler_summary_kernel-0.1.0-cp314-cp314-linux_x86_64.whl
+172b00083ff2fa321d1b1069a1d43f28edf820bbc0b4d9738ee3549823e021d0  3.11/candidate/takler_core_native-0.1.0-cp311-cp311-linux_x86_64.whl
+fa070594c8b41e240195fc34ae9b04778690aaf577ef1f4c319d8a0c26523fc4  3.11/candidate/takler_summary_kernel-0.1.0-cp311-cp311-linux_x86_64.whl
+281a3ed01d637609cc251538b001148f5f0b343a15e3949b018be4a3b59970a4  3.12/candidate/takler_core_native-0.1.0-cp312-cp312-linux_x86_64.whl
+a74c439584a050ba9ef1878ea7a91dae91bd1ccaccc0d6ef87c7822190f3c8a8  3.12/candidate/takler_summary_kernel-0.1.0-cp312-cp312-linux_x86_64.whl
+859c24c0c18863b99b0395dfec84b06151c0af955cec05d4ace66216fdfdef72  3.13/candidate/takler_core_native-0.1.0-cp313-cp313-linux_x86_64.whl
+776d34dbda7baf4da8f0a0d1d5a4d7fee04c8bc60c83fd20743958f40d069564  3.13/candidate/takler_summary_kernel-0.1.0-cp313-cp313-linux_x86_64.whl
+f84f76fef1d71d961c6712c6116a8a9a5ff38a7b92a453609462c56b0bd2834b  3.14/candidate/takler_core_native-0.1.0-cp314-cp314-linux_x86_64.whl
+64eae90b05b2ea5964f2be06d89fab8a99d07b21b07353ded185ac8c3716e9ad  3.14/candidate/takler_summary_kernel-0.1.0-cp314-cp314-linux_x86_64.whl

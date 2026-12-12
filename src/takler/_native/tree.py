@@ -360,12 +360,26 @@ class LiveTree:
         self.closed = True
 
     def attach(self, flow):
-        if flow.bunch is not None and flow.bunch is not self.bunch:
-            raise ValueError("Flow already belongs to another Bunch")
+        source = flow.bunch
+        remaining = None
+        if source is not None and source is not self.bunch:
+            # Builders can populate a server by iterating source.flows.values().
+            # Never steal a flow from a live Python or Rust scheduler.
+            if (
+                getattr(source, "_native_tree", None) is not None
+                or getattr(source, "_query_tracker", None) is not None
+                or source.flows.get(flow.name) is not flow
+            ):
+                raise ValueError("Flow already belongs to another Bunch")
+            remaining = source.flows.copy()
+            del remaining[flow.name]
         flows = self.bunch.flows.copy()
         previous = flows.get(flow.name)
         flows[flow.name] = flow
         self.install(flows)
+        if remaining is not None:
+            source.flows = remaining
+            source._artifact_path_index = None
         if previous is not None and previous is not flow:
             previous.bunch = None
 

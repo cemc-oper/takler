@@ -649,6 +649,10 @@ def test_role_event_overflow_is_terminal_before_any_business_request(monkeypatch
             return object()
 
     monkeypatch.setattr(roles.os, "setsid", lambda: None)
+    # This test calls the child entry in the pytest process. Restore both
+    # role variables before subsequent operator CLI tests build whitelists.
+    for name in ("LOGNAME", "USER"):
+        monkeypatch.setenv(name, roles.os.environ.get(name, "test"))
     stop = threading.Event()
     roles.role_worker("Q", queue.Queue(1), Output(), Factory(), stop)
     assert stop.is_set()

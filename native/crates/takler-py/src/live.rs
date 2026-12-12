@@ -59,6 +59,7 @@ impl LiveCore {
 pub(super) struct LiveState {
     pub(super) engine: Engine,
     hooks: HashSet<NodeKey>,
+    settled: Vec<(usize, u64, takler_core::HostSettlement)>,
     pools: Vec<String>,
     pub(super) keys: Vec<NodeKey>,
     pub(super) calls: u64,
@@ -97,7 +98,11 @@ impl LiveState {
             engine.inherit_local(get(i)?, &prev_core.engine, other)?;
         }
         for (i, name, pos, v) in layout.fields {
-            engine.set_local_field(get(i)?, &name, pos, v)?;
+            if old.is_none() {
+                engine.import_local_field(get(i)?, &name, pos, v)?;
+            } else {
+                engine.set_local_field(get(i)?, &name, pos, v)?;
+            }
         }
         engine.configure_service(layout.causes, layout.halted, layout.stopping)?;
         let hooks = layout
@@ -105,14 +110,18 @@ impl LiveState {
             .into_iter()
             .map(get)
             .collect::<Result<_, _>>()?;
-        engine.audit_resources()?;
+        if old.is_some() {
+            engine.audit_resources()?;
+        }
         for (owner, name, used, paths) in layout.usage {
             engine.restore_usage(owner.map(get).transpose()?, &name, used, paths)?;
         }
+        engine.finish_local_import();
         engine.commit();
         Ok(Self {
             engine,
             hooks,
+            settled: Vec::new(),
             keys,
             pools,
             calls: 1,
@@ -456,7 +465,15 @@ impl LiveCore {
         let s = &mut *self.state()?;
         s.calls += 1;
         let key = s.key(index)?;
-        if let Some(ticket) = s.engine.host_ticket(key).cloned()
+        if s.settled
+            .last()
+            .is_some_and(|(i, n, _)| (*i, *n) == (index, serial))
+        {
+            let (_, _, receipt) = s.settled.pop().unwrap();
+            if rollback {
+                s.engine.rollback_host(receipt);
+            }
+        } else if let Some(ticket) = s.engine.host_ticket(key).cloned()
             && (serial == ticket.attempt || serial == 0 && !s.engine.preparing())
         {
             s.engine
@@ -474,7 +491,9 @@ impl LiveCore {
             return Ok(false);
         };
         let outcome = reason.map_or(Outcome::Submitted, Outcome::NotStarted);
-        s.engine.settle(&ticket, outcome).map_err(exception)?;
+        if let Some(receipt) = s.engine.settle_host(&ticket, outcome).map_err(exception)? {
+            s.settled.push((index, ticket.attempt, receipt));
+        }
         Ok(true)
     }
 

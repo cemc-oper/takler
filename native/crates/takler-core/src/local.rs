@@ -65,6 +65,21 @@ impl Engine {
         self.set_status(key, src.status(), false)
     }
 
+    /// A prebuilt Python tree may contain status-only edits. Import its
+    /// explicit holder table separately, just as the original builder does.
+    pub fn import_local_field(
+        &mut self,
+        key: NodeKey,
+        name: &str,
+        pos: usize,
+        value: Value,
+    ) -> Result<(), Error> {
+        if name == "node_status" {
+            return self.set_raw_status(key, status(value)?);
+        }
+        self.set_local_field(key, name, pos, value)
+    }
+
     pub fn set_local_field(
         &mut self,
         key: NodeKey,
@@ -194,11 +209,8 @@ impl Engine {
                     return Ok(());
                 }
                 r.generated.insert(key, value);
-                // Attempt-derived task variables are leaf runtime changes.
-                // Only inherited flow variables invalidate descendant details.
-                if n.spec.type_id == Kind::Flow {
-                    fields = Fields::PARAMETERS;
-                }
+                // Attempt and clock variables are derived from runtime.
+                // Explicit user parameter edits below still invalidate scope.
             }
             "parameter" => {
                 n.spec

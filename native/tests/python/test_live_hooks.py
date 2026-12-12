@@ -89,6 +89,88 @@ def test_inline_callback_and_delegated_dependency_visit_once():
     assert limit.value == 0
 
 
+def test_failed_log_hook_cannot_requeue_a_first_submission(monkeypatch):
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    current = flow.add_task("t")
+    pool = flow.add_limit("work", 1)
+    current.add_in_limit("work")
+    flow.begin()
+    tree = LiveTree(bunch, native)
+    after = current.after_run
+
+    def reject():
+        after()
+        raise UnsupportedValueError("hook rejected")
+
+    monkeypatch.setattr(current, "after_run", reject)
+    with pytest.raises(UnsupportedValueError, match="hook rejected"):
+        current.run()
+    assert current.state.node_status is NodeStatus.submitted
+    assert current.attempt_id and current.job_password
+    assert pool.value == 1 and not tree.core.pending()
+    current.complete()
+    assert pool.value == 0
+
+
+@pytest.mark.parametrize("inline", [False, True])
+def test_rejected_after_hook_cannot_rewind_an_inline_report(monkeypatch, inline):
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    current = flow.add_task("t")
+    current.add_in_limit("work")
+    pool = flow.add_limit("work", 1)
+    flow.begin()
+    tree = LiveTree(bunch, native)
+    current.run()
+    previous = current.attempt_id
+    after = current.after_run
+
+    def reject():
+        after()
+        if inline:
+            current.init("observed")
+        raise UnsupportedValueError("hook rejected")
+
+    monkeypatch.setattr(current, "after_run", reject)
+    with pytest.raises(UnsupportedValueError, match="hook rejected"):
+        current.run()
+    assert not tree.core.pending()
+    assert (current.attempt_id != previous) is inline
+    assert current.try_no == (2 if inline else 1)
+    assert current.state.node_status is (
+        NodeStatus.active if inline else NodeStatus.submitted
+    )
+    assert pool.value == 1 and pool.node_paths == {current.node_path}
+    current.complete()
+    assert pool.value == 0
+
+
+def test_outer_rejection_keeps_a_newer_nested_attempt(monkeypatch):
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    current = flow.add_task("t")
+    flow.begin()
+    tree = LiveTree(bunch, native)
+    assert current.run()
+    after = current.after_run
+    started = []
+
+    def retry():
+        after()
+        monkeypatch.setattr(current, "after_run", after)
+        assert current.run()
+        started.append(current.attempt_id)
+        raise UnsupportedValueError("outer hook failed")
+
+    monkeypatch.setattr(current, "after_run", retry)
+    with pytest.raises(UnsupportedValueError, match="outer hook failed"):
+        current.run()
+    assert current.try_no == 3 and started == [current.attempt_id]
+    assert current.state.node_status is NodeStatus.submitted
+    assert not tree.core.pending()
+
+
 def test_nested_run_competes_for_last_slot(monkeypatch):
     b = Bunch()
     f = b.add_flow("f")

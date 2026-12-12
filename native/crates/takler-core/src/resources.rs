@@ -157,6 +157,7 @@ impl Engine {
 
     pub(super) fn capacity_available(&self, id: Id) -> bool {
         !self.nodes[id].unresolved
+            && !self.incomplete_claims
             && self.nodes[id]
                 .resources
                 .iter()
@@ -264,11 +265,27 @@ impl Engine {
         self.nodes[id].resources = resources;
     }
 
-    /// Check both directions. Identical totals alone cannot detect swapped
-    /// holders or a stale dense index after a structural edit.
-    pub fn audit_resources(&self) -> Result<(), Error> {
+    /// Local status-only edits are readable. Block new launches until the
+    /// builder has reconciled the reservations of all running tasks.
+    pub fn finish_local_import(&mut self) {
+        self.incomplete_claims = self.check_claims().is_err()
+            || self
+                .nodes
+                .iter()
+                .flat_map(|n| n.runtime.limits.values())
+                .chain(self.bunch.limits.values())
+                .any(|pool| {
+                    let held: u64 = pool.holders.values().map(|&n| u64::from(n)).sum();
+                    held > u64::from(pool.used)
+                });
+    }
+
+    fn check_claims(&self) -> Result<(), Error> {
         for (id, n) in self.nodes.iter().enumerate() {
             if n.kind().is_task() && n.status().holds_resources() {
+                if n.unresolved {
+                    return Err(Error::State("unresolved task reservation"));
+                }
                 for (owner, name, tokens) in &n.resources {
                     if self.pools(*owner)[name].holders.get(&id) != Some(tokens) {
                         return Err(Error::State("missing task reservation"));
@@ -276,6 +293,13 @@ impl Engine {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Check both directions. Identical totals alone cannot detect swapped
+    /// holders or a stale dense index after a structural edit.
+    pub fn audit_resources(&self) -> Result<(), Error> {
+        self.check_claims()?;
         for id in (0..self.nodes.len()).map(Some).chain(std::iter::once(None)) {
             for (name, limit) in self.pools(id) {
                 if !limit.external.is_empty() {

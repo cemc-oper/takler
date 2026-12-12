@@ -38,6 +38,18 @@ def test_construction_order_and_codec(register_first):
     assert export_definition(restored) == export_definition(bunch)
 
 
+def test_local_display_name_does_not_relax_definition_input():
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    flow.add_task("item:local")
+    layout = Layout(bunch)
+    assert native.LiveCore(layout.encode()).paths() == ["/f", "/f/item:local"]
+    with pytest.raises(ValueError, match="invalid_structure"):
+        native.Core(json.dumps(layout.definition).encode())
+    with pytest.raises(DefinitionError):
+        build_definition(layout.definition)
+
+
 def test_incremental_limit_is_blocking_until_bound():
     bunch = Bunch()
     f = bunch.add_flow("f")

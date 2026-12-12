@@ -1122,11 +1122,16 @@ class QueryService:
                 invalidations,
                 version,
             )
-            work.add_done_callback(self._delta_worker_done)
             return await asyncio.shield(work)
         finally:
+            # Deliver an available result before waking the next FIFO waiter.
+            # A cancelled request still owns its worker until that worker exits.
             if work is None:
                 self._capture_slots.release()
+            elif work.done():
+                self._delta_worker_done(work)
+            else:
+                work.add_done_callback(self._delta_worker_done)
 
     async def since(self, request: SinceRequest) -> QueryModel:
         if request.field_groups != ["summary"]:
