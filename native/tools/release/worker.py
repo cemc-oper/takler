@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime
+from hmac import compare_digest
 import json
 import os
 from pathlib import Path
@@ -81,9 +82,24 @@ def identity(bunch):
     }
 
 
-async def run(root, port, stage):
+def verify_credentials(bunch, saved):
+    expected = saved["secrets"]["job_passwords"]
+    active = {
+        t.node_path: t
+        for t in bunch.find_flow("f").children
+        if t.state.node_status.name in ("submitted", "active")
+    }
+    assert active.keys() == expected.keys()
+    for path, task in active.items():
+        record = expected[path]
+        assert record["attempt_id"] == task.attempt_id
+        if not compare_digest(record["password"].encode(), task.job_password.encode()):
+            raise AssertionError("credential changed during handoff")
+
+
+async def run(root, port, stage, backend):
     assert sys.flags.isolated and Path(takler.__file__).is_relative_to(sys.prefix)
-    rust = stage in {"before", "written", "crash", "backup", "corrupt"}
+    rust = backend == "rust"
     if rust:
         os.environ["TAKLER_CORE_BACKEND"] = "rust"
     else:
@@ -100,7 +116,12 @@ async def run(root, port, stage):
     server.grpc_transport.host = "127.0.0.1"
     assert server.checkpoint_manager.interval == (15 if stage == "written" else 600)
     if rust:
+        import takler_core_native
+
+        assert Path(takler_core_native.__file__).is_relative_to(sys.prefix)
+        assert takler_core_native.SERVICE_API == 3
         assert server.scheduler.core_backend.name == "rust"
+        assert server.scheduler.core_backend.tree.bunch is server.bunch
     else:
         assert not hasattr(server.scheduler, "core_backend")
     if stage == "corrupt":
@@ -173,6 +194,7 @@ async def run(root, port, stage):
             saved["saved_at"]
         )
         assert identity(bunch) == expected
+        verify_credentials(bunch, saved)
         assert marker.read_text().split() == [external.attempt_id, external.task_id]
         view = await asyncio.to_thread(client.run_query_snapshot)
         assert (
@@ -256,8 +278,9 @@ async def run(root, port, stage):
         await server.stop()
         await asyncio.wait_for(runner, 10)
         assert server.shutdown_checkpoint_ok and checkpoint.exists()
+        verify_credentials(server.bunch, json.loads(checkpoint.read_bytes()))
 
 
 if __name__ == "__main__":
     os.umask(0o077)
-    asyncio.run(run(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3]))
+    asyncio.run(run(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]))

@@ -159,3 +159,32 @@ periodic saves, background process errors, cancellation and draining, final
 saves, fallback, fatal refusal of two invalid files, all six rotation cases
 and restored credential checks. Tests explicitly requesting Rust still run
 with that backend in the Python selection.
+
+## Installed releases in both directions
+
+The baseline wheel came from `16e11efc9b09` (SHA-256 prefix `9ccae8f36ce1`),
+the candidate application and native service API 3 from `46eb4f90c89f`
+(application `c667a9bea4d6`). Build once using
+`bash native/tools/release/build.sh PRIVATE`. Use a new private path. Run
+`python3 -B native/tools/release/rehearse.py PRIVATE/3.14 --bidirectional`
+and repeat with the other built minors. The driver launches isolated
+interpreters against installed wheels on loopback and waits for each to exit.
+Only one process owns the checkpoint and listener at a time.
+
+| CPython | Core SHA-256 prefix | Python → Rust → Python | Rust → Python → Rust |
+| --- | --- | --- | --- |
+| 3.11.15 | `755d9fa6de8c` | Passed | Passed |
+| 3.12.3 | `6bbe4e660b72` | Passed | Passed |
+| 3.13.12 | `5e0e4bbd2b45` | Passed | Passed |
+| 3.14.3 | `9049e3023021` | Passed | Passed |
+
+All 24 worker exits passed. Each independent seed executed one real local
+Shell script. Other tasks modeled a submitted job, an unresolved submission,
+a waiting task and a date Repeat advanced once. The receiving process verified
+the primary file, saved time, two flows, manual and recovery holds, all three
+occupied slots in the other flow, exact in-flight credentials and attempts,
+and eight public paths. A stale completion was rejected. The valid late
+reports were applied while halted, followed by resume and completion of
+the remaining work. A final restart found every task complete, zero holders
+and one Shell marker line. This covers controlled late reports and a local
+process, with no live external cluster.

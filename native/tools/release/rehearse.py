@@ -26,7 +26,13 @@ def freeze(root, folder):
     assert pair(root) == pair(folder)
 
 
-def run_worker(python, root, port, stage):
+def run_worker(python, root, port, stage, backend=None):
+    if backend is None:
+        backend = (
+            "rust"
+            if stage in {"before", "written", "crash", "backup", "corrupt"}
+            else "python"
+        )
     log = root / f"{stage}.log"
     command = [
         str(python),
@@ -36,6 +42,7 @@ def run_worker(python, root, port, stage):
         str(root),
         str(port),
         stage,
+        backend,
     ]
     with (
         log.open("x") as output,
@@ -62,7 +69,25 @@ def run_worker(python, root, port, stage):
         probe.settimeout(1)
         assert probe.connect_ex(("127.0.0.1", port)) != 0
     assert len((root / "started").read_text().splitlines()) == 1
-    print("PASS", root.name, stage, flush=True)
+    print("PASS", root.name, stage, backend, flush=True)
+
+
+def bidirectional(old, new, work):
+    """Both services write an identical mixture and consume the other's v3 file."""
+    for src, writer, dst, reader in (
+        ("python", old, "rust", new),
+        ("rust", new, "python", old),
+    ):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        root = work / f"{src}-to-{dst}"
+        root.mkdir(mode=0o700)
+        run_worker(writer, root, port, "seed", src)
+        freeze(root, root / "seeded")
+        run_worker(reader, root, port, "restore-before", dst)
+        assert pair(root)["state.check"] != pair(root / "seeded")["state.check"]
+        run_worker(writer, root, port, "verify", src)
 
 
 def rehearse(old, new, work):
@@ -98,6 +123,7 @@ def rehearse(old, new, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--bidirectional", action="store_true")
     args = parser.parse_args()
     if not __debug__:
         raise RuntimeError("the rehearsal requires assertions")
@@ -126,4 +152,7 @@ if __name__ == "__main__":
         ],
         check=True,
     )
-    rehearse(old, new, work)
+    if args.bidirectional:
+        bidirectional(old, new, work)
+    else:
+        rehearse(old, new, work)
