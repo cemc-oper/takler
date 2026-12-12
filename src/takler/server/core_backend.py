@@ -19,7 +19,7 @@ def select_backend(bunch):
         native = import_module("takler_core_native")
     except (ImportError, OSError) as exc:
         raise RuntimeError("Rust backend requires takler-core-native") from exc
-    if getattr(native, "SERVICE_API", None) != 2 or not all(
+    if getattr(native, "SERVICE_API", None) != 3 or not all(
         callable(getattr(native, name, None))
         for name in (
             "LiveCore",

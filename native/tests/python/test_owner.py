@@ -53,7 +53,7 @@ def test_two_servers_distinct_engines_and_same_public_references(monkeypatch, tm
     )
 
 
-@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("version", [1, 2, 3])
 def test_legacy_or_incomplete_service_wheel_cannot_bind(monkeypatch, version):
     monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     root = Bunch()
@@ -61,7 +61,7 @@ def test_legacy_or_incomplete_service_wheel_cannot_bind(monkeypatch, version):
     before = root.to_dict()
     bad = SimpleNamespace(**vars(native))
     bad.SERVICE_API = version
-    if version == 2:
+    if version == 3:
         bad.LiveCore = object
     monkeypatch.setitem(sys.modules, "takler_core_native", bad)
     with pytest.raises(RuntimeError, match="incompatible"):

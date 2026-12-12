@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Callable, Mapping
 
-from takler.core import Bunch, Task
+from takler.core import Bunch, Flow, NodeContainer, Task, RepeatDate
 from takler.core._fixed import fixed_fields, reader
 from takler.core._run_effect import fingerprint as _run_effect_fingerprint
 from takler.core.state import NodeStatus
@@ -32,6 +32,7 @@ from takler.serialization.checkpoint import (
     RuntimeDocument,
     SecretsDocument,
     SourceAddress,
+    _capture_calendar,
     _capture_node,
     _validate_checkpoint_nodes,
     _validate_checkpoint_view,
@@ -40,16 +41,25 @@ from takler.serialization.definition import _project
 from takler.serialization.query import project_show, query_hidden_parameters
 from takler.serialization.registry import (
     TypeRegistry,
+    _snapshot_type_checks,
     get_registry,
     require_codec,
     using_registry,
 )
 from takler.serialization.runtime import RuntimeServerState
+from takler.tasks.shell.shell_script_task import ShellScriptTask
 
 if TYPE_CHECKING:
     from takler.server.query_changes import ChangeBatch
 
 
+_BUILTIN_TYPES = {
+    Task: "takler.task",
+    NodeContainer: "takler.container",
+    Flow: "takler.flow",
+    ShellScriptTask: "takler.shell",
+}
+_PROJECT_SHOW = project_show
 SHARD_NODES = 256
 MAX_VERSION_BYTES = 768 * 1024 * 1024
 MAX_FIELD_BYTES = 16 * 1024 * 1024
@@ -126,11 +136,15 @@ class _SummaryEncoding:
     type_id: str
 
     def __init__(self, fields):
-        node = SummaryNode.model_validate(fields)
+        node = (
+            SummaryNode.model_validate_json(fields)
+            if type(fields) is bytes
+            else SummaryNode.model_validate(fields)
+        )
         object.__setattr__(self, "path", node.path)
         object.__setattr__(self, "type_id", node.type_id)
         object.__setattr__(
-            self, "data", _encode(node.model_dump(mode="json", exclude_unset=True))
+            self, "data", node.model_dump_json(exclude_unset=True).encode("utf-8")
         )
 
 
@@ -669,6 +683,44 @@ class VersionStore:
         """Record the revision after every marked mutation has committed."""
         self._pending_revision = batch.revision
 
+    def _builtin(self, node, path, entry):
+        # Leaf and container records do not cross the binding one field at
+        # a time. Keep the Python timezone adapter and registry validation.
+        require_codec(entry, "definition_schema", "export_definition")
+        for time_attr in node.times:
+            t = time_attr.time
+            if t.second or t.microsecond or t.tzinfo is not None:
+                raise DefinitionError("invalid_field", "$.root.times")
+        if node.repeat is not None and type(node.repeat.r) is not RepeatDate:
+            raise DefinitionError("unregistered_type", "$.root.repeat")
+        calendar = (
+            _encode(_capture_calendar(node.calendar)) if type(node) is Flow else None
+        )
+        script = (
+            str(node.script_path)
+            if type(node) is ShellScriptTask and node.script_path is not None
+            else None
+        )
+        source = reader(self._tree.core)
+        data = source.capture(
+            node._native_ref.index,
+            path,
+            not self.redacted_parameters and project_show is _PROJECT_SHOW,
+            calendar,
+            script,
+        )
+        definition, runtime, secret, plain = data
+        item = NodeRuntime.model_validate_json(runtime)
+        if item.kind == "task" and NodeStatus(item.state.status) in _IN_FLIGHT:
+            if not secret:
+                raise DefinitionError("incomplete_checkpoint")
+            if JobSecret.model_validate_json(secret).attempt_id != item.attempt_id:
+                raise DefinitionError("invalid_secret")
+        for encoded in (definition, runtime, secret, *(plain or ())):
+            if encoded is not None and len(encoded) > MAX_FIELD_BYTES:
+                _encode(json.loads(encoded))
+        return data
+
     def _capture(self, node, path: str) -> tuple[FrozenNode, bytes | None]:
         try:
             entry = self.registry.by_type(type(node))
@@ -676,7 +728,16 @@ class VersionStore:
             if exc.code != "unregistered_type":
                 raise
             entry = None
-        if entry is None:
+        plain = None
+        secret = None
+        builtin = (
+            self._tree is not None
+            and entry is not None
+            and _BUILTIN_TYPES.get(type(node)) == entry.type_id
+        )
+        if builtin:
+            definition, runtime, secret, plain = self._builtin(node, path, entry)
+        elif entry is None:
             # Public queries have always supported safe base fields on an
             # unregistered subclass. Keep that view fixed while making the
             # private checkpoint view explicitly unusable.
@@ -691,33 +752,37 @@ class VersionStore:
                     mode="json", exclude_unset=True
                 )
             )
-        status = self.status_provider() if path == "/" else None
-        value = project_show(
-            node,
-            self.redacted_parameters,
-            server_status=status,
-            shallow=True,
-        )
-        # Shell job paths are rederived from fixed ancestors at read time.
-        if entry is not None and entry.type_id == "takler.shell":
-            value["generated_parameters"] = [
-                item
-                for item in value["generated_parameters"]
-                if item["name"] not in {"TAKLER_JOB", "TAKLER_JOBOUT"}
-            ]
-        public = _encode(value)
-        summary_fields = {
-            "path": path,
-            "node_kind": value["node_kind"],
-            "type_id": value["type_id"],
-            "status": NodeStatus(value["state"]["status"]).name,
-            "suspended": value["state"]["suspended"],
-        }
-        if value["node_kind"] == "task" and value.get("attempt_id") is not None:
-            summary_fields["attempt_id"] = value["attempt_id"]
-            if value.get("submission_unknown_reason") is not None:
-                summary_fields["submission_unknown"] = True
-        summary = _encode(summary_fields)
+        if plain is not None:
+            public, summary = plain
+            summary_fields = None
+        else:
+            status = self.status_provider() if path == "/" else None
+            value = project_show(
+                node,
+                self.redacted_parameters,
+                server_status=status,
+                shallow=True,
+            )
+            # Shell job paths are rederived from fixed ancestors at read time.
+            if entry is not None and entry.type_id == "takler.shell":
+                value["generated_parameters"] = [
+                    item
+                    for item in value["generated_parameters"]
+                    if item["name"] not in {"TAKLER_JOB", "TAKLER_JOBOUT"}
+                ]
+            public = _encode(value)
+            summary_fields = {
+                "path": path,
+                "node_kind": value["node_kind"],
+                "type_id": value["type_id"],
+                "status": NodeStatus(value["state"]["status"]).name,
+                "suspended": value["state"]["suspended"],
+            }
+            if value["node_kind"] == "task" and value.get("attempt_id") is not None:
+                summary_fields["attempt_id"] = value["attempt_id"]
+                if value.get("submission_unknown_reason") is not None:
+                    summary_fields["submission_unknown"] = True
+            summary = _encode(summary_fields)
         previous = (
             self.current.node(path)
             if self.current is not None and path in self.current.index
@@ -735,14 +800,19 @@ class VersionStore:
             summary = proof.data
         else:
             try:
-                summary_encoding = _SummaryEncoding(summary_fields)
+                summary_encoding = _SummaryEncoding(
+                    summary if summary_fields is None else summary_fields
+                )
                 summary = summary_encoding.data
             except ValueError:
                 # Keep unsupported/custom projections available to their
                 # existing consumers; queries retain their legacy validation.
                 summary_encoding = None
-        secret = None
-        if isinstance(node, Task) and node.state.node_status in _IN_FLIGHT:
+        if (
+            not builtin
+            and isinstance(node, Task)
+            and node.state.node_status in _IN_FLIGHT
+        ):
             if not node.attempt_id or not node.job_password:
                 raise DefinitionError("incomplete_checkpoint")
             secret = _encode(
@@ -856,7 +926,11 @@ class VersionStore:
         self.error = "building"
         serial = self._mark_serial
         try:
-            with using_registry(self.registry), fixed_fields(self._tree):
+            with (
+                using_registry(self.registry),
+                fixed_fields(self._tree),
+                _snapshot_type_checks(),
+            ):
                 pairs = []
                 for node in _walk_nodes(self.bunch):
                     path = "/" if node is self.bunch else node.node_path
@@ -915,7 +989,11 @@ class VersionStore:
         shard, private = [], []
         self._assembling = True
         try:
-            with using_registry(self.registry), fixed_fields(self._tree):
+            with (
+                using_registry(self.registry),
+                fixed_fields(self._tree),
+                _snapshot_type_checks(),
+            ):
                 until = time.monotonic() + 0.003
                 next_poll = until + 0.009
                 for node in _walk_nodes(self.bunch):
@@ -990,7 +1068,11 @@ class VersionStore:
             self.rebuild(state_version=self._pending_revision)
             return
         try:
-            with using_registry(self.registry), fixed_fields(self._tree):
+            with (
+                using_registry(self.registry),
+                fixed_fields(self._tree),
+                _snapshot_type_checks(),
+            ):
                 serial = self._mark_serial
                 candidate = self._incremental()
                 if serial != self._mark_serial:

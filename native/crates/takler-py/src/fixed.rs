@@ -89,6 +89,19 @@ pub(super) fn summary(row: &FrozenNode, type_id: String) -> SummaryNode {
 
 #[pymethods]
 impl Fixed {
+    #[pyo3(signature=(index,path,plain,calendar=None,script=None))]
+    fn capture<'py>(
+        &self,
+        py: Python<'py>,
+        index: usize,
+        path: &str,
+        plain: bool,
+        calendar: Option<&[u8]>,
+        script: Option<&str>,
+    ) -> PyResult<crate::checkpoint::Fragments<'py>> {
+        self.fragments(py, index, path, calendar, script, plain)
+    }
+
     #[pyo3(signature = (revision, labels, previous=None))]
     fn public(
         &self,

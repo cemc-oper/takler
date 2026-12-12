@@ -1,15 +1,15 @@
 //! Wall-clock input is supplied by the service using each flow's calendar.
 use crate::{Engine, Error, Kind, Value, invalid};
 use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, Timelike};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimeSpec {
     pub time: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RepeatSpec {
     pub type_id: String,

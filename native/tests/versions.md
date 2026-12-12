@@ -84,3 +84,40 @@ establish steady-state memory behavior.
 Both socket transports abandoned a stream with a 600 ms test timeout, then
 verified a late cursor failed and the old version was gone. Cancelling a live
 worker kept its slot and version until it finished. No production TTL changed.
+
+## Private v3 writer
+
+Service API 3 adds `LiveCore.pin` and the native fragment codec. Each built-in
+Flow, container, Task and Shell row exports its definition and runtime by path
+from the pin. A separate credential record binds a nonempty password to an
+in-flight attempt. The Bunch, local-time conversion and trusted extension
+codecs stay with Python. The existing v3 validators check fields, links and
+occupancy before the worker streams a document. The process transfer strips
+public content. No wire schema or storage format changed.
+
+Simple waiting rows also produce the allowlisted public fields in this call.
+Custom redaction, runtime paths, credentials and complex detail cases retain
+the host detail codec. A snapshot can reuse synchronous Task hook checks only
+while the class, function identities, code objects and attributes still match.
+
+`test_checkpoint_fragments.py` compares definitions, runtime, source address,
+in-flight credentials and a frozen extension with the existing codec. It also
+exercises the compressed worker transfer and streaming restore. A separate
+pipe delivered the candidate stream to the Python checkout at `16e11efc9b09`,
+which restored the active reservation, unknown submission, Repeat and Shell.
+No file or test log contains the pipe payload.
+
+A diagnostic repeat of `native/benches/service_loop.py --size 100000` with the
+Rust backend (100,102 nodes, 11,383,726 input bytes) measured Load at
+17,964.59 ms and Begin at 7,539.78 ms. Earlier runs in this change measured
+19,907.30 and 9,858.79 ms before reusing hook checks. The final 5 ms sampler
+saw worst lag of 125.592 and 105.780 ms respectively. Four scans used
+392–393 visits each in 8.98–13.26 ms. Peak RSS reached 1,557,304 KiB.
+Begin still holds the writer for seconds. These single diagnostic samples
+do not establish end-to-end capacity.
+
+The first broader run found one byte-order mismatch after a round trip.
+The final codec follows the v3 field order. The original comparison and the
+new per-node runtime and definition byte comparisons pass. The final run of
+all unit and binding tests plus checkpoint, startup recovery and full snapshot
+integration checks passed 3,663 with four skips.
