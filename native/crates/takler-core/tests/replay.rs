@@ -4,7 +4,10 @@ use takler_core::{Command, Engine, Error, Kind, Reply, Report};
 
 fn step(e: &mut Engine, command: &Value) -> Result<Vec<String>, Error> {
     let cmd = match command["op"].as_str().unwrap() {
-        "begin" => Command::Begin { flow: None },
+        "begin" => Command::Begin {
+            flow: None,
+            force: false,
+        },
         "scan" => Command::Scan {},
         op => {
             let path = command["path"].as_str().unwrap().to_owned();

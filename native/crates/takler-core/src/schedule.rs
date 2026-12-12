@@ -142,14 +142,30 @@ impl Engine {
         if !self.started(start) {
             return Err(Error::State("not begun"));
         }
-        if self.nodes[start..self.nodes[start].end]
+        self.reset_node(self.key_at(start), true)?;
+        Ok(())
+    }
+
+    /// Unlike the remote requeue command, the local builder can reset nodes
+    /// before Begin. The flow guard still prevents automatic submissions.
+    pub fn reset_node(&mut self, key: crate::NodeKey, reset_repeat: bool) -> Result<(), Error> {
+        let start = self.slot(key)?;
+        self.check_reset(start, self.nodes[start].end)?;
+        self.reset_subtree(start, reset_repeat);
+        Ok(())
+    }
+
+    pub(super) fn check_reset(&self, start: Id, end: Id) -> Result<(), Error> {
+        if self.nodes[start..end]
             .iter()
             .any(|n| n.runtime.execution.unknown.is_some())
-            || self.pending.is_some()
+            || self
+                .pending
+                .as_ref()
+                .is_some_and(|(id, _, _)| (start..end).contains(id))
         {
             return Err(Error::State("unresolved submission"));
         }
-        self.reset_subtree(start, true);
         Ok(())
     }
 
@@ -174,9 +190,7 @@ impl Engine {
             node.runtime.complete_triggered = false;
             node.runtime.free_trigger = false;
             node.runtime.time_free.fill(false);
-            if (reset_repeat || id != start)
-                && let Some(repeat) = node.runtime.repeat.as_mut()
-            {
+            if reset_repeat && let Some(repeat) = node.runtime.repeat.as_mut() {
                 changed |= !repeat.at_start();
                 repeat.reset()
             }
@@ -196,15 +210,43 @@ impl Engine {
         }
     }
 
-    pub(super) fn transition(&mut self, mut id: Id, mut next: Status) {
-        // Aggregate in O(tree depth), including for very wide flows.
+    pub fn set_status(
+        &mut self,
+        key: crate::NodeKey,
+        status: Status,
+        propagate: bool,
+    ) -> Result<(), Error> {
+        let id = self.slot(key)?;
+        if self.nodes[id].kind().is_task()
+            && status.holds_resources()
+            && !self.capacity_available(id)
+        {
+            return Err(Error::State("capacity unavailable"));
+        }
+        if propagate {
+            self.transition(id, status);
+        } else {
+            self.set_only(id, status);
+        }
+        Ok(())
+    }
+
+    pub(super) fn transition(&mut self, id: Id, next: Status) {
+        if self.nodes[id].runtime.status == next {
+            return;
+        }
+        self.set_only(id, next);
+        self.swim(id, true);
+    }
+
+    /// Recompute every ancestor even when this immediate aggregate is unchanged.
+    /// A previous status-only edit may have left higher ancestors unsynchronized.
+    pub(super) fn swim(&mut self, mut id: Id, mut advance: bool) {
         loop {
-            let old = self.nodes[id].runtime.status;
-            if old == next {
-                break;
-            }
+            let next = self.nodes[id].computed_status();
             self.set_only(id, next);
-            if next == Status::Complete
+            if advance
+                && next == Status::Complete
                 && self.nodes[id]
                     .runtime
                     .repeat
@@ -213,11 +255,18 @@ impl Engine {
             {
                 self.mark(id, crate::Fields::RUNTIME);
                 self.reset_subtree(id, false);
+                // A task repeat invokes swim_status_change_only on its parent.
+                // A container recomputes itself and then continues normally.
+                advance = !self.nodes[id].kind().is_task();
+                if advance {
+                    self.set_only(id, self.nodes[id].computed_status());
+                }
+            } else {
+                advance = true;
             }
             let Some(parent) = self.nodes[id].parent else {
                 break;
             };
-            next = self.nodes[parent].computed_status();
             id = parent;
         }
     }

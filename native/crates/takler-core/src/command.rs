@@ -21,6 +21,8 @@ pub enum ResultKind {
 pub enum Command {
     Begin {
         flow: Option<String>,
+        #[serde(default)]
+        force: bool,
     },
     Scan {},
     Start {
@@ -228,8 +230,7 @@ impl Engine {
         let e = self;
         use Command::*;
         match command {
-            Begin { flow: Some(path) } => e.begin_flow(&path)?,
-            Begin { flow: None } => e.begin()?,
+            Begin { flow, force } => e.begin_selected(flow.as_deref(), force)?,
             Scan {} => return Ok(Reply::Submitted(e.scan()?)),
             Start { flow } => e.start_round(flow.as_deref())?,
             Next { budget } => {

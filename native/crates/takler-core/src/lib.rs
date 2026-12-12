@@ -463,29 +463,42 @@ impl Engine {
         self.flow_state(id).begun
     }
     pub fn begin_flow(&mut self, path: &str) -> Result<(), Error> {
-        let id = self.id(path)?;
-        if self.nodes[id].kind() != Kind::Flow || self.started(id) {
-            return Err(Error::State("expected unbegun flow"));
-        }
-        self.flow_state_mut(id).begun = true;
-        self.mark(id, Fields::RUNTIME);
-        self.reset_subtree(id, true);
-        Ok(())
+        self.begin_selected(Some(path), false)
     }
 
     pub fn begin(&mut self) -> Result<(), Error> {
-        if self
-            .flows()
-            .any(|n| n.runtime.flow_state.as_ref().is_some_and(|f| f.begun))
+        self.begin_selected(None, false)
+    }
+
+    /// Begin validates the full selection before the first reset. Force
+    /// permits previously begun flows, never an unresolved launch.
+    pub fn begin_selected(&mut self, flow: Option<&str>, force: bool) -> Result<(), Error> {
+        let (start, end) = if let Some(path) = flow {
+            let id = self.id(path)?;
+            if self.nodes[id].kind() != Kind::Flow {
+                return Err(Error::State("expected flow"));
+            }
+            (id, self.nodes[id].end)
+        } else {
+            (0, self.nodes.len())
+        };
+        if !force
+            && self.nodes[start..end]
+                .iter()
+                .any(|n| n.runtime.flow_state.as_deref().is_some_and(|f| f.begun))
         {
             return Err(Error::State("already begun"));
         }
-        for id in 0..self.nodes.len() {
-            if self.nodes[id].kind() == Kind::Flow {
-                self.flow_state_mut(id).begun = true;
-                self.mark(id, Fields::RUNTIME);
-                self.reset_subtree(id, true);
-            }
+        self.check_reset(start, end)?;
+        let mut id = start;
+        while id < end {
+            let state = self.flow_state_mut(id);
+            state.begun = true;
+            state.calendar = CalendarState::default();
+            state.observed_minute = None;
+            self.mark(id, Fields::RUNTIME);
+            self.reset_subtree(id, true);
+            id = self.nodes[id].end;
         }
         Ok(())
     }
