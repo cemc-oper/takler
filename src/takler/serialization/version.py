@@ -20,7 +20,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Callable, Mapping
 
 from takler.core import Bunch, Task
-from takler.core._fixed import fixed_fields
+from takler.core._fixed import fixed_fields, reader
 from takler.core._run_effect import fingerprint as _run_effect_fingerprint
 from takler.core.state import NodeStatus
 from takler.protocol.query_v1 import SummaryNode
@@ -123,10 +123,12 @@ class _SummaryEncoding:
 
     path: str
     data: bytes
+    type_id: str
 
     def __init__(self, fields):
         node = SummaryNode.model_validate(fields)
         object.__setattr__(self, "path", node.path)
+        object.__setattr__(self, "type_id", node.type_id)
         object.__setattr__(
             self, "data", _encode(node.model_dump(mode="json", exclude_unset=True))
         )
@@ -779,13 +781,14 @@ class VersionStore:
         )
 
     @staticmethod
-    def _public_record(row):
-        # Only the typed summary and flow generation cross this boundary.
-        # Keep the private checkpoint shards on the Python side.
-        generation = None
-        if row.parent == "/" and row.public is not None:
-            generation = json.loads(row.public).get("definition_generation")
-        return row.path, row.summary, generation
+    def _label(row):
+        # The Bunch has no arena slot. All other Summary fields except
+        # the registry's type label are read directly from the Rust pin.
+        return (
+            row.path,
+            row.summary_encoding.type_id,
+            row.summary if row.path == "/" else None,
+        )
 
     def _make_version(
         self,
@@ -820,15 +823,14 @@ class VersionStore:
                     or row.summary_encoding
                     is not self.current.node(row.path).summary_encoding
                 ]
-                build = previous.update
             else:
                 candidates = [row for shard in rows for row in shard]
-                build = self.native_version
             # Custom rows without a validated projection still support
             # private checkpoints and retain the original query validation.
             if all(row.summary_encoding is not None for row in candidates):
-                native = build(
-                    state_version, [self._public_record(row) for row in candidates]
+                source = reader(self._tree.core)
+                native = source.public(
+                    state_version, [self._label(row) for row in candidates], previous
                 )
                 retained += native.retained
         if retained > self.max_bytes:

@@ -12,26 +12,29 @@ type Payload<'py> = (Bound<'py, PyBytes>, Vec<(String, String)>, Option<usize>);
 
 type Incoming = (String, Vec<u8>, Option<String>);
 
+pub(crate) fn record(node: SummaryNode, generation: Option<String>) -> PyResult<PublicRecord> {
+    let summary = takler_query::encode_summary(&node).map_err(PyValueError::new_err)?;
+    Ok(PublicRecord {
+        summary: summary.into(),
+        path: node.path.into(),
+        node_kind: node.node_kind,
+        type_id: node.type_id,
+        status: serde_json::from_value(serde_json::Value::String(node.status)).map_err(invalid)?,
+        suspended: node.suspended,
+        attempt_id: node.attempt_id,
+        submission_unknown: node.submission_unknown.unwrap_or(false),
+        flow_generation: generation,
+    })
+}
+
 fn records(rows: Vec<Incoming>) -> PyResult<Vec<PublicRecord>> {
     rows.into_iter()
         .map(|(path, data, generation)| {
             let node: SummaryNode = serde_json::from_slice(&data).map_err(invalid)?;
-            let summary = takler_query::encode_summary(&node).map_err(PyValueError::new_err)?;
             if path != node.path {
                 return Err(PyValueError::new_err("summary path mismatch"));
             }
-            Ok(PublicRecord {
-                summary: summary.into(),
-                path: path.into(),
-                node_kind: node.node_kind,
-                type_id: node.type_id,
-                status: serde_json::from_value(serde_json::Value::String(node.status))
-                    .map_err(invalid)?,
-                suspended: node.suspended,
-                attempt_id: node.attempt_id,
-                submission_unknown: node.submission_unknown.unwrap_or(false),
-                flow_generation: generation,
-            })
+            record(node, generation)
         })
         .collect()
 }

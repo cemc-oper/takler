@@ -1,10 +1,16 @@
 //! A private, read-only handle used only while projecting a writer transaction.
 //! Never expose credentials to the query layer or lend it a LiveCore.
-use crate::{exception, fields};
+use crate::{
+    exception, fields,
+    version::{PublicVersion, record},
+};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use takler_core::{Error, RuntimeVersion, ServiceState};
+use takler_core::{FrozenNode, Kind, ReadVersion};
+use takler_protocol::SummaryNode;
 
 pub(super) fn service(state: &ServiceState) -> (Vec<&'static str>, bool, bool) {
     use takler_core::HaltCause::*;
@@ -52,8 +58,80 @@ impl Fixed {
     }
 }
 
+/// Python supplies only registry labels and the root (which has no arena slot).
+/// All scheduling fields and flow generations come from the same committed pin.
+type Label = (String, String, Option<Vec<u8>>);
+
+pub(super) fn summary(row: &FrozenNode, type_id: String) -> SummaryNode {
+    let runtime = &row.runtime;
+    let attempt_id = runtime
+        .execution
+        .details
+        .as_ref()
+        .and_then(|d| d.attempt_id.clone());
+    let unknown = attempt_id.is_some() && runtime.execution.unknown.is_some();
+    SummaryNode {
+        path: row.path.to_string(),
+        node_kind: match row.spec.type_id {
+            Kind::Task | Kind::Shell => "task",
+            Kind::Flow => "flow",
+            Kind::Container => "container",
+            Kind::Bunch => "bunch",
+        }
+        .into(),
+        type_id,
+        status: format!("{:?}", runtime.status).to_ascii_lowercase(),
+        suspended: runtime.suspended,
+        attempt_id,
+        submission_unknown: unknown.then_some(true),
+    }
+}
+
 #[pymethods]
 impl Fixed {
+    #[pyo3(signature = (revision, labels, previous=None))]
+    fn public(
+        &self,
+        py: Python<'_>,
+        revision: u64,
+        labels: Vec<Label>,
+        previous: Option<&PublicVersion>,
+    ) -> PyResult<PublicVersion> {
+        py.detach(|| {
+            let mut rows = Vec::with_capacity(labels.len());
+            for (path, type_id, root) in labels {
+                if path == "/" {
+                    let raw = root.ok_or_else(|| PyValueError::new_err("missing root"))?;
+                    let node: SummaryNode = serde_json::from_slice(&raw).map_err(crate::invalid)?;
+                    if node.path != path || node.node_kind != "bunch" || node.type_id != type_id {
+                        return Err(PyValueError::new_err("invalid root"));
+                    }
+                    rows.push(record(node, None)?);
+                } else {
+                    if root.is_some() {
+                        return Err(PyValueError::new_err("unexpected host summary"));
+                    }
+                    let row = self
+                        .root
+                        .node(&path)
+                        .ok_or_else(|| PyValueError::new_err("unbound summary path"))?;
+                    let generation = row
+                        .runtime
+                        .flow_state
+                        .as_ref()
+                        .and_then(|f| f.definition_generation.clone());
+                    rows.push(record(summary(row, type_id), generation)?);
+                }
+            }
+            let view = match previous {
+                None => ReadVersion::new(revision, rows),
+                Some(prior) => prior.view.update(revision, rows),
+            }
+            .map_err(PyValueError::new_err)?;
+            Ok(PublicVersion { view })
+        })
+    }
+
     #[getter]
     fn revision(&self) -> u64 {
         self.root.revision

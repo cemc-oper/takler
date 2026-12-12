@@ -22,3 +22,18 @@ instances and reject a reentrant write. Rust `tests/versions.rs` checks root and
 flow holders, historical capacities and structural changes. The Rust-backed
 unit and binding run passed 3,583 checks with four skips before the three new
 cases passed separately. The workspace tests and Clippy also passed.
+
+## Summary pages
+
+Python supplies the root and the public registry labels. For every arena slot
+the private pin builds a validated `SummaryNode` directly from Rust fields.
+Only the presence of an unresolved submission is public. The resulting
+`ReadVersion` feeds `takler-query`'s page builder and delta encoder. Session
+identity, final wire validation and byte reservations remain in Python.
+
+The 86 focused checks passed, including 20 scope/depth combinations with
+near-prefix and Unicode names, tiny pages, a write during pagination, exact
+byte budgets and a Meter-only edit sharing the original encoding. Each
+decoded page matched the host reader. A larger run also exposed four failures
+outside page construction in incremental and full-detail reads. See the next
+section for their disposition.
