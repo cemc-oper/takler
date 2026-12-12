@@ -10,5 +10,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pyo3.workspace = true
-serde.workspace = true
+takler-query = { path = "../crates/takler-query" }
 serde_json.workspace = true
