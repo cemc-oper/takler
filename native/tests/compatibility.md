@@ -21,7 +21,7 @@ The M3 simulated executor uses a registered Python class and its codec. Only a k
 The twelve binding checks passed on CPython 3.14.3. They use no real shell processes. Local job exits and authentication remain responsibilities of the service executor.
 ## Optional service integration
 
-`TAKLER_CORE_BACKEND=rust` selects native live admission, child and deferred-launch guards, versioned public projections, page assembly, change selection and v3 execution identity and reservation checks. Host adapters still evaluate Python predicates and apply the selected effects to the single live Bunch. Detail sessions and checkpoint files use the existing codecs. Arbitrary dependency method overrides require Python. The selected service never replays a failed write on the other backend.
+`TAKLER_CORE_BACKEND=rust` selects native live admission, child and deferred-launch guards, versioned public projections, page assembly, change selection and v3 execution identity and reservation checks. Host adapters still evaluate Python predicates and apply the selected effects to the single live Bunch. Detail sessions and checkpoint files use the existing codecs. A custom resolver runs synchronously in Python and controls its own subtree. The selected service never replays a failed write on the other backend.
 
 The isolated service ran the successful shell job once before and once after requeue and a separate failing job once. A gRPC completion with the prior identity was rejected. Both HTTP and gRPC delivered four one-row native pages when the test reduced the target page size. Full and live details, cancellation, expiry and pinned reads passed.
 

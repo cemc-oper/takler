@@ -5,7 +5,6 @@ import os
 
 from takler.core import NodeContainer, NodeStatus, ServerStatus, Task
 from takler.core.task_node import ensure_synchronous_task
-from takler.exceptions import UnsupportedValueError
 
 
 def select_backend():
@@ -57,18 +56,17 @@ class RustBackend:
         self.budget = 1
 
     @staticmethod
-    def _observation(node):
-        task = isinstance(node, Task)
-        expected = Task if task else NodeContainer
-        if not isinstance(node, expected) or any(
+    def _host_hook(node):
+        expected = Task if isinstance(node, Task) else NodeContainer
+        return not isinstance(node, expected) or any(
             name in vars(node)
             or getattr(type(node), name) is not getattr(expected, name)
             for name in ("resolve_dependencies", "check_dependencies")
-        ):
-            raise UnsupportedValueError(
-                "custom dependency resolution requires the Python backend",
-                value=node.node_path,
-            )
+        )
+
+    @staticmethod
+    def _observation(node):
+        task = isinstance(node, Task)
         if task:
             ensure_synchronous_task(node)
         return [
@@ -84,12 +82,19 @@ class RustBackend:
     def _select(self, nodes, offset):
         # Speculate only over inert built-in tasks. Never evaluate a later
         # expression or extension in advance of a possible earlier effect.
+        if self._host_hook(nodes[offset]):
+            return 1, "extension", nodes[offset]
         candidates = [tuple(self._observation(nodes[offset]))]
         for i in range(offset + 1, min(len(nodes), offset + self.budget)):
             node = nodes[i]
-            if type(node) is not Task or node.state.node_status in (
-                NodeStatus.queued,
-                NodeStatus.aborted,
+            if (
+                type(node) is not Task
+                or self._host_hook(node)
+                or node.state.node_status
+                in (
+                    NodeStatus.queued,
+                    NodeStatus.aborted,
+                )
             ):
                 break
             candidates.append(
@@ -142,6 +147,10 @@ class RustBackend:
                     node.is_complete_triggered = True
                     node.notify_query_change("runtime")
                 node.set_node_status(NodeStatus.complete)
+            elif action == "extension":
+                # Trusted extension resolution is one indivisible host effect.
+                # Its own implementation controls traversal of its subtree.
+                node.resolve_dependencies()
             elif action == "submit":
                 node.run()
             elif action != "skip":

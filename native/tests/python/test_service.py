@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from takler.core import Bunch, NodeStatus, Task
+from takler.core import Bunch, NodeContainer, NodeStatus, Task
 from takler.server.scheduler import Scheduler
 
 
@@ -80,3 +80,22 @@ def test_live_actions_are_chosen_by_rust(monkeypatch):
     before = server.core_backend.calls
     server._process_flow("f", flow, datetime.now())
     assert server.core_backend.calls - before == 2
+
+
+def test_opaque_dependency_hook_runs_once(monkeypatch):
+    class Delegate(NodeContainer):
+        calls = 0
+
+        def resolve_dependencies(self):
+            self.calls += 1
+            return False
+
+    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+    root = Bunch()
+    flow = root.add_flow("f")
+    group = flow.add_container(Delegate("d"))
+    inside = group.add_task("inside")
+    sibling = flow.add_task("outside")
+    flow.begin()
+    Scheduler(root)._process_flow("f", flow, datetime.now())
+    assert group.calls == 1 and inside.try_no == 0 and sibling.try_no == 1
