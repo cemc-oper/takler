@@ -11,3 +11,7 @@ The repository-root command `uv build --offline --wheel native/summary` produced
 | The three-node Unicode page in `test_summary_native.page` through `RawTransport` | API 1, one native page, zero fallback pages, same snapshot as `PureClient` |
 
 The skip is the HTTP-only content-type check on gRPC. These checks exercise decoding and transport behavior, not production capacity.
+
+## Workspace verification
+
+After moving the lock to the workspace root, rerun the wheel build and install in a disposable environment. Run `python native/tools/reference/summary.py native` in a new process. Uninstall the wheel and run `python native/tools/reference/summary.py python`. Both modes returned the same three paths and the installed mode confirmed one native page with zero fallbacks. The native and transport suites repeated the 378/1 and 28/1 results above. No second lock appeared in the member directory.
