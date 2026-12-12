@@ -81,3 +81,35 @@ fn event_meter_and_completion() {
         assert_eq!(e.node("/f/skip").unwrap().execution().try_no, 0);
     }
 }
+
+#[test]
+fn deduplicate_reservations_across_flows_and_requeue_only_one_holder() {
+    let mut e = build(json!([
+        {"name":"shared","type_id":"takler.flow","limits":[{"name":"slots","limit":2}],
+         "children":[{"name":"local","type_id":"takler.task","in_limits":[{"limit_name":"slots"}]}]},
+        {"name":"use","type_id":"takler.flow","in_limits":[{"node_path":"/shared","limit_name":"slots","tokens":2}],
+         "children":[{"name":"group","type_id":"takler.container",
+         "children":[
+             {"name":"one","type_id":"takler.task","in_limits":[{"node_path":"/shared","limit_name":"slots","tokens":1}]},
+             {"name":"two","type_id":"takler.task"}]}]}
+    ]));
+    e.begin().unwrap();
+    assert_eq!(e.scan(), ["/shared/local", "/use/group/one"]);
+    assert_eq!(e.usage("/shared", "slots").unwrap().0, 2);
+    e.requeue("/use/group").unwrap();
+    e.requeue("/use/group").unwrap();
+    assert_eq!(
+        e.usage("/shared", "slots").unwrap(),
+        (1, vec!["/shared/local"])
+    );
+    assert_eq!(e.scan(), ["/use/group/one"]);
+    assert!(e.report("/use/group/one", 2, Report::Complete).is_err());
+    e.report("/use/group/one", 3, Report::Complete).unwrap();
+    assert!(e.scan().is_empty());
+    e.report("/shared/local", 1, Report::Complete).unwrap();
+    assert_eq!(e.scan(), ["/use/group/two"]);
+    assert_eq!(
+        e.usage("/shared", "slots").unwrap(),
+        (2, vec!["/use/group/two"])
+    );
+}

@@ -223,19 +223,29 @@ impl Engine {
             let trigger = self.compile(id, node.spec.trigger.as_deref())?;
             let complete = self.compile(id, node.spec.complete_trigger.as_deref())?;
             let mut needs = Vec::new();
+            let mut declared = std::collections::HashSet::new();
             for need in &node.spec.in_limits {
-                let owner = node
-                    .parent
-                    .ok_or_else(|| invalid(&node.path, "invalid_limit"))?;
-                if need.node_path.is_some()
-                    || need.tokens == 0
-                    || !self.nodes[owner].limits.contains_key(&need.limit_name)
-                    || needs.iter().any(|(_, name, _)| name == &need.limit_name)
-                {
-                    return Err(invalid(&node.path, "invalid_limit"));
+                let bad = || invalid(&node.path, "invalid_limit");
+                if need.tokens == 0 || !declared.insert((&need.node_path, &need.limit_name)) {
+                    return Err(bad());
+                }
+                let owner = match &need.node_path {
+                    Some(path) => self.resolve(id, path)?,
+                    None => std::iter::successors(Some(id), |&i| self.nodes[i].parent)
+                        .find(|&p| self.nodes[p].limits.contains_key(&need.limit_name))
+                        .ok_or_else(bad)?,
+                };
+                if !self.nodes[owner].limits.contains_key(&need.limit_name) {
+                    return Err(bad());
                 }
                 needs.push((owner, need.limit_name.clone(), need.tokens));
             }
+            // Local claims take precedence over inherited claims for the same resource.
+            if let Some(p) = node.parent {
+                needs.extend(self.nodes[p].resources.iter().cloned());
+            }
+            let mut seen = std::collections::HashSet::new();
+            needs.retain(|(owner, name, _)| seen.insert((*owner, name.clone())));
             self.nodes[id].trigger = trigger;
             self.nodes[id].complete = complete;
             self.nodes[id].resources = needs;

@@ -28,7 +28,8 @@ impl Engine {
             .iter()
             .all(|(owner, name, tokens)| {
                 let limit = &self.nodes[*owner].limits[name];
-                *tokens <= limit.capacity.saturating_sub(limit.used)
+                limit.holders.contains_key(&id)
+                    || *tokens <= limit.capacity.saturating_sub(limit.used)
             })
     }
 
@@ -75,8 +76,12 @@ impl Engine {
     }
 
     /// Only a transition across the in-flight boundary changes reservations.
-    pub(super) fn transition(&mut self, mut id: Id, mut next: Status) {
-        if self.nodes[id].status.holds_resources() != next.holds_resources() {
+    fn set_only(&mut self, id: Id, next: Status) {
+        let old = self.nodes[id].status;
+        if old == next {
+            return;
+        }
+        if self.nodes[id].kind() == Kind::Task && old.holds_resources() != next.holds_resources() {
             for (owner, name, tokens) in self.nodes[id].resources.clone() {
                 let limit = self.nodes[owner]
                     .limits
@@ -91,6 +96,48 @@ impl Engine {
                 }
             }
         }
+        self.nodes[id].status = next;
+        if let Some(parent) = self.nodes[id].parent {
+            let counts = &mut self.nodes[parent].child_counts;
+            counts[old as usize] -= 1;
+            counts[next as usize] += 1;
+        }
+    }
+
+    pub fn requeue(&mut self, path: &str) -> Result<(), Error> {
+        let start = self.id(path)?;
+        if !self.begun {
+            return Err(Error::State("not begun"));
+        }
+        self.reset_subtree(start);
+        Ok(())
+    }
+
+    fn reset_subtree(&mut self, start: Id) {
+        for id in start..self.nodes[start].end {
+            let status = if id != start
+                && self.nodes[id]
+                    .parent
+                    .is_some_and(|p| self.nodes[p].status == Status::Complete)
+            {
+                Status::Complete
+            } else {
+                self.nodes[id].spec.default_node_status
+            };
+            self.set_only(id, status);
+            let node = &mut self.nodes[id];
+            node.execution = Default::default();
+            node.complete_triggered = false;
+            for (dst, spec) in node.events.iter_mut().zip(&node.spec.events) {
+                *dst = spec.initial_value
+            }
+            for (dst, spec) in node.meters.iter_mut().zip(&node.spec.meters) {
+                *dst = spec.min_value
+            }
+        }
+    }
+
+    pub(super) fn transition(&mut self, mut id: Id, mut next: Status) {
         // Aggregate in O(tree depth), including for very wide flows.
         const PRIORITY: [Status; 6] = [
             Status::Aborted,
@@ -105,13 +152,11 @@ impl Engine {
             if old == next {
                 break;
             }
-            self.nodes[id].status = next;
+            self.set_only(id, next);
             let Some(parent) = self.nodes[id].parent else {
                 break;
             };
-            let counts = &mut self.nodes[parent].child_counts;
-            counts[old as usize] -= 1;
-            counts[next as usize] += 1;
+            let counts = &self.nodes[parent].child_counts;
             next = PRIORITY
                 .into_iter()
                 .find(|&state| counts[state as usize] != 0)
