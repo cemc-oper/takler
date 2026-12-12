@@ -153,7 +153,16 @@ class StateVersion:
     source_address: bytes
     cwd: str
     retained_bytes: int
-    native: object | None = None
+    _projection: tuple | None = None
+
+    @property
+    def native(self):
+        # A replacement root or revision cannot reuse another root's proof.
+        if self._projection is not None:
+            source, view = self._projection
+            if source is self.nodes and view.revision == self.state_version:
+                return view
+        return None
 
     def _slot(self, path: str) -> tuple[int, int]:
         try:
@@ -777,19 +786,27 @@ class VersionStore:
                 )
         native = None
         if self.native_version is not None:
-            if updates is None:
-                native = self.native_version(
-                    state_version,
-                    [self._public_record(row) for shard in rows for row in shard],
-                )
-            else:
-                previous = self.current.native
+            previous = self.current.native if updates is not None else None
+            if previous is not None:
                 retained -= previous.retained
-                native = previous.update(
-                    state_version,
-                    [self._public_record(row) for row, _ in updates.values()],
+                candidates = [
+                    row
+                    for row, _ in updates.values()
+                    if row.parent == "/"
+                    or row.summary_encoding
+                    is not self.current.node(row.path).summary_encoding
+                ]
+                build = previous.update
+            else:
+                candidates = [row for shard in rows for row in shard]
+                build = self.native_version
+            # Custom rows without a validated projection still support
+            # private checkpoints and retain the original query validation.
+            if all(row.summary_encoding is not None for row in candidates):
+                native = build(
+                    state_version, [self._public_record(row) for row in candidates]
                 )
-            retained += native.retained
+                retained += native.retained
         if retained > self.max_bytes:
             raise VersionUnavailable("version_memory_limit")
         return StateVersion(
@@ -804,7 +821,7 @@ class VersionStore:
             source_address,
             os.getcwd(),
             retained,
-            native,
+            (rows, native) if native is not None else None,
         )
 
     def rebuild(self, *, state_version: int) -> None:

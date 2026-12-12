@@ -545,6 +545,23 @@ class QueryService:
             nodes, generations, estimated = [], {}, 1200
             page_index += 1
 
+        native = getattr(version, "native", None)
+        if native is not None:
+            offset = None
+            depth = min(request.depth, 2**31 - 1) if request.depth is not None else None
+            while True:
+                payload, items, offset = native.page(
+                    scope,
+                    depth,
+                    offset,
+                    (MAX_PAGE_NODES, PAGE_TARGET_BYTES, MAX_PAGE_BYTES),
+                )
+                nodes = [payload]
+                generations = dict(items)
+                flush(offset is None)
+                if offset is None:
+                    return scope, tuple(pages), total_size
+
         source = (
             _iter_fixed_summaries(version, scope, request.depth, encoded=True)
             if version is not None

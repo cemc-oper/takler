@@ -6,6 +6,8 @@ const SHARD: usize = 256;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PublicRecord {
+    /// Opaque, validated bytes from the projection layer.
+    pub summary: Arc<[u8]>,
     pub path: Arc<str>,
     pub node_kind: String,
     pub type_id: String,
@@ -20,7 +22,8 @@ use crate::Status;
 
 impl PublicRecord {
     fn bytes(&self) -> usize {
-        320 + self.path.len()
+        320 + self.summary.len()
+            + self.path.len()
             + self.node_kind.len()
             + self.type_id.len()
             + self.attempt_id.as_ref().map_or(0, String::len)
@@ -96,6 +99,14 @@ impl ReadVersion {
             .get(path)
             .map(|i| self.shards[i / SHARD][i % SHARD].as_ref())
     }
+    pub fn position(&self, path: &str) -> Option<usize> {
+        self.index.get(path).copied()
+    }
+
+    pub fn at(&self, i: usize) -> Option<&PublicRecord> {
+        self.shards.get(i / SHARD)?.get(i % SHARD).map(Arc::as_ref)
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &PublicRecord> {
         self.shards.iter().flat_map(|s| s.iter().map(Arc::as_ref))
     }
@@ -106,6 +117,7 @@ mod tests {
     use super::*;
     fn row(path: &str) -> PublicRecord {
         PublicRecord {
+            summary: vec![].into(),
             path: path.into(),
             node_kind: "task".into(),
             type_id: "t".into(),

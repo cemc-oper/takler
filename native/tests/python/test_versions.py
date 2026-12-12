@@ -57,3 +57,36 @@ def test_failed_public_version_never_replaces_pinned_root(monkeypatch):
     with pytest.raises(VersionUnavailable, match="version_memory_limit"):
         store.pin()
     assert old.native.state(task.node_path)[1] is False
+
+
+def test_native_preorder_and_meter_reuse(monkeypatch):
+    from dataclasses import replace
+    from takler.server import query_service
+    from tests.unit.server.test_summary_capture_encoding import capture, normalized
+
+    server, task = tree(monkeypatch)
+    group = task.parent.add_container("子")
+    for i in range(9):
+        group.add_task(f"task{i}")
+    before = server.version_store.pin()
+    task.set_meter("progress", 1)
+    current = server.version_store.pin()
+    assert current.native.changed == 0
+    assert current.node(task.node_path).runtime != before.node(task.node_path).runtime
+    assert current.node(task.node_path).summary is before.node(task.node_path).summary
+    monkeypatch.setattr(query_service, "MAX_PAGE_NODES", 3)
+    service = server.query_service
+    for selection in (
+        {},
+        {"depth": 1},
+        {"scope_path": group.node_path},
+        {"scope_path": "/f", "depth": 0},
+    ):
+        actual = normalized(capture(service, current, **selection))
+        expected = normalized(
+            capture(service, replace(current, _projection=None), **selection)
+        )
+        assert actual == expected
+        if not selection:
+            assert len(actual[1]) == 5
+    service.close()

@@ -1,7 +1,9 @@
 //! Transport-independent validation for the public query protocol.
 #![forbid(unsafe_code)]
 mod assembly;
+mod projection;
 pub use assembly::{Assembly, AssemblyError};
+pub use projection::{PageBuilder, encode_summary, visible};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 use std::fmt;

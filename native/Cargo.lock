@@ -274,6 +274,7 @@ dependencies = [
  "serde_json",
  "takler-core",
  "takler-protocol",
+ "takler-query",
 ]
 
 [[package]]
