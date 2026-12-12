@@ -5,7 +5,7 @@ use takler_core::{Engine, Error, Kind, Report};
 fn step(e: &mut Engine, command: &Value) -> Result<Vec<String>, Error> {
     match command["op"].as_str().unwrap() {
         "begin" => e.begin()?,
-        "scan" => return Ok(e.scan()),
+        "scan" => return Ok(e.scan().unwrap()),
         op => {
             let path = command["path"].as_str().unwrap();
             let attempt = command["attempt"].as_u64().unwrap();

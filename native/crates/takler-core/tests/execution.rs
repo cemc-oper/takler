@@ -5,11 +5,11 @@ use takler_core::{Report, Status};
 fn parallel_lifecycle() {
     let mut engine = common::engine("parallel");
     engine.begin().unwrap();
-    engine.scan();
+    engine.scan().unwrap();
     engine
         .report("/chain/prepare", 1, Report::Complete)
         .unwrap();
-    assert_eq!(engine.scan(), ["/chain/left", "/chain/right"]);
+    assert_eq!(engine.scan().unwrap(), ["/chain/left", "/chain/right"]);
     for (i, path) in [(2, "/chain/left"), (3, "/chain/right")] {
         let exec = engine.node(path).unwrap().execution();
         assert_eq!((exec.attempt, exec.try_no), (Some(i), 1));
@@ -24,14 +24,14 @@ fn parallel_lifecycle() {
             .unwrap();
     }
     engine.report("/chain/right", 3, Report::Complete).unwrap();
-    assert!(engine.scan().is_empty());
+    assert!(engine.scan().unwrap().is_empty());
     assert_eq!(
         engine.usage("/chain", "work").unwrap(),
         (1, vec!["/chain/left"])
     );
     assert_eq!(engine.node("/chain").unwrap().status(), Status::Active);
     engine.report("/chain/left", 2, Report::Complete).unwrap();
-    assert_eq!(engine.scan(), ["/chain/join"]);
+    assert_eq!(engine.scan().unwrap(), ["/chain/join"]);
     engine.report("/chain/join", 4, Report::Complete).unwrap();
     assert_eq!(engine.node("/chain").unwrap().status(), Status::Complete);
     assert_eq!(engine.usage("/chain", "work").unwrap().0, 0);
@@ -42,11 +42,11 @@ fn rejected_reports_are_side_effect_free() {
     use takler_core::Error;
     let mut engine = common::engine("serial");
     engine.begin().unwrap();
-    engine.scan();
+    engine.scan().unwrap();
     engine
         .report("/chain/prepare", 1, Report::Complete)
         .unwrap();
-    assert_eq!(engine.scan(), ["/chain/left"]);
+    assert_eq!(engine.scan().unwrap(), ["/chain/left"]);
     let init = |rid: &str| Report::Init {
         task_id: rid.into(),
     };
@@ -65,7 +65,7 @@ fn rejected_reports_are_side_effect_free() {
     assert_eq!(engine.node(left).unwrap().execution(), &active);
     assert_eq!(engine.usage("/chain", "work").unwrap(), (1, vec![left]));
     engine.report(left, 2, Report::Complete).unwrap();
-    assert_eq!(engine.scan(), ["/chain/right"]);
+    assert_eq!(engine.scan().unwrap(), ["/chain/right"]);
     for report in [
         Report::Complete,
         Report::Abort {
@@ -89,11 +89,11 @@ fn abort_releases_resource_without_unblocking_join() {
     ] {
         let mut engine = common::engine(case);
         engine.begin().unwrap();
-        engine.scan();
+        engine.scan().unwrap();
         engine
             .report("/chain/prepare", 1, Report::Complete)
             .unwrap();
-        assert_eq!(engine.scan(), [first]);
+        assert_eq!(engine.scan().unwrap(), [first]);
         engine
             .report(
                 first,
@@ -107,9 +107,9 @@ fn abort_releases_resource_without_unblocking_join() {
             engine.node(first).unwrap().execution().reason.as_deref(),
             Some("failed")
         );
-        assert_eq!(engine.scan(), [second]);
+        assert_eq!(engine.scan().unwrap(), [second]);
         engine.report(second, 3, Report::Complete).unwrap();
-        assert!(engine.scan().is_empty());
+        assert!(engine.scan().unwrap().is_empty());
         assert_eq!(engine.node("/chain").unwrap().status(), Status::Aborted);
         assert_eq!(engine.node("/chain/join").unwrap().status(), Status::Queued);
         assert_eq!(engine.usage("/chain", "work").unwrap().0, 0);

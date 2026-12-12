@@ -17,7 +17,7 @@ fn main() {
         let attempt = engine.node(&path).unwrap().execution().attempt.unwrap_or(0);
         match op.as_str() {
             "scan" => {
-                engine.scan();
+                engine.scan().unwrap();
             }
             "complete" | "abort" | "init" => {
                 let report = match op.as_str() {

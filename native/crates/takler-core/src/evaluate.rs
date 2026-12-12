@@ -4,6 +4,8 @@ use crate::{
     expression::{Expression, Term},
     syntax::Operator as Op,
 };
+use num_bigint::BigInt;
+use num_traits::{FromPrimitive, ToPrimitive};
 use std::{borrow::Cow, cmp::Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +18,7 @@ pub enum EvaluationError {
 #[derive(Debug)]
 enum Scalar<'a> {
     Number(i128),
-    Large(&'a str),
+    Large(Cow<'a, BigInt>),
     Float(f64),
     Text(Cow<'a, str>),
     State(Status),
@@ -36,16 +38,33 @@ impl<'a> From<&'a Value> for Scalar<'a> {
     }
 }
 
+// Compare integral values without rounding them through a double. In
+// particular a Python integer just above 2^53 is not equal to its f64 cast.
+fn cmp_float(a: &BigInt, b: f64) -> Option<Ordering> {
+    if b.is_infinite() {
+        return 0.0_f64.partial_cmp(&b);
+    }
+    let integer = BigInt::from_f64(b)?;
+    Some(
+        a.cmp(&integer)
+            .then_with(|| 0.0_f64.partial_cmp(&b.fract()).unwrap()),
+    )
+}
+
 impl Scalar<'_> {
     fn compare(&self, other: &Self) -> Option<Ordering> {
         match (self, other) {
             (Self::Number(a), Self::Number(b)) => Some(a.cmp(b)),
-            (Self::Large(a), Self::Large(b)) => Some(a.len().cmp(&b.len()).then_with(|| a.cmp(b))),
-            (Self::Number(_), Self::Large(_)) => Some(Ordering::Less),
-            (Self::Large(_), Self::Number(_)) => Some(Ordering::Greater),
+            (Self::Large(a), Self::Large(b)) => Some(a.cmp(b)),
+            (Self::Number(a), Self::Large(b)) => Some(BigInt::from(*a).cmp(b)),
+            (Self::Large(a), Self::Number(b)) => Some(a.as_ref().cmp(&BigInt::from(*b))),
             (Self::Float(a), Self::Float(b)) => a.partial_cmp(b),
-            (Self::Number(a), Self::Float(b)) => (*a as f64).partial_cmp(b),
-            (Self::Float(a), Self::Number(b)) => a.partial_cmp(&(*b as f64)),
+            (Self::Number(a), Self::Float(b)) => cmp_float(&BigInt::from(*a), *b),
+            (Self::Float(a), Self::Number(b)) => {
+                cmp_float(&BigInt::from(*b), *a).map(Ordering::reverse)
+            }
+            (Self::Large(a), Self::Float(b)) => cmp_float(a, *b),
+            (Self::Float(a), Self::Large(b)) => cmp_float(b, *a).map(Ordering::reverse),
             (Self::Text(a), Self::Text(b)) => Some(a.cmp(b)),
             (Self::State(a), Self::State(b)) => Some(a.cmp(b)),
             _ => None,
@@ -54,8 +73,20 @@ impl Scalar<'_> {
 
     fn plus(self, other: Self) -> Result<Self, EvaluationError> {
         Ok(match (self, other) {
-            (Self::Number(a), Self::Number(b)) => {
-                Self::Number(a.checked_add(b).ok_or(EvaluationError::OverflowError)?)
+            (Self::Number(a), Self::Number(b)) => match a.checked_add(b) {
+                Some(sum) => Self::Number(sum),
+                None => Self::Large(Cow::Owned(BigInt::from(a) + b)),
+            },
+            (Self::Large(a), Self::Large(b)) => Self::Large(Cow::Owned(a.as_ref() + b.as_ref())),
+            (Self::Number(a), Self::Large(b)) | (Self::Large(b), Self::Number(a)) => {
+                Self::Large(Cow::Owned(b.as_ref() + a))
+            }
+            (Self::Float(a), Self::Large(b)) | (Self::Large(b), Self::Float(a)) => {
+                let b = b
+                    .to_f64()
+                    .filter(|x| x.is_finite())
+                    .ok_or(EvaluationError::OverflowError)?;
+                Self::Float(a + b)
             }
             (Self::Text(a), Self::Text(b)) => Self::Text(Cow::Owned(a.into_owned() + &b)),
             (Self::Float(a), Self::Float(b)) => Self::Float(a + b),
@@ -67,12 +98,37 @@ impl Scalar<'_> {
     }
 }
 
+impl Engine {
+    pub fn evaluate_trigger(&self, path: &str, complete: bool) -> Result<bool, crate::Error> {
+        self.test_trigger(self.id(path)?, complete)
+    }
+
+    pub(super) fn test_trigger(&self, id: crate::Id, complete: bool) -> Result<bool, crate::Error> {
+        let Some(expr) = self.resolve_trigger(id, complete)? else {
+            return Ok(!complete);
+        };
+        let n = &self.nodes[id];
+        let free = if complete {
+            n.runtime.free_complete_trigger
+        } else {
+            n.runtime.free_trigger
+        };
+        if free {
+            return Ok(true);
+        }
+        expr.test(self).map_err(|error| crate::Error::Evaluation {
+            path: n.path.clone(),
+            error,
+        })
+    }
+}
+
 impl Expression {
     fn atom<'a>(&'a self, e: &'a Engine, index: usize) -> Result<Scalar<'a>, EvaluationError> {
         Ok(match &self.terms[index] {
             Term::State(s) => Scalar::State(*s),
             Term::Integer(v) => Scalar::Number(*v),
-            Term::LargeInteger(v) => Scalar::Large(v),
+            Term::LargeInteger(v) => Scalar::Large(Cow::Borrowed(v)),
             Term::Binary(..) => return Err(EvaluationError::NotImplementedError),
             Term::Reference(id, source) => {
                 let n = &e.nodes[*id];

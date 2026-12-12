@@ -28,7 +28,7 @@ fn separate_runtime_reset_preserves_definitions_and_suspension() {
     assert_eq!(e.node(path).unwrap().runtime().time_free, [true, false]);
     e.control(path, Control::Free(Dependency::All)).unwrap();
     assert_eq!(e.node(path).unwrap().runtime().time_free, [true, true]);
-    assert_eq!(e.scan(), [path]);
+    assert_eq!(e.scan().unwrap(), [path]);
     assert_eq!(e.node("/f").unwrap().runtime().current_tokens("l"), Some(1));
     e.control(path, Control::Suspend).unwrap();
     e.requeue(path).unwrap();
@@ -55,14 +55,14 @@ fn halt_causes_are_independent_and_stopping_is_not_resumable() {
     assert_eq!(e.service().reason(), Some("checkpoint failure"));
     e.resume_service();
     assert_eq!(e.service().causes(), [CheckpointFailure]);
-    assert!(e.scan().is_empty());
+    assert!(e.scan().unwrap().is_empty());
     e.set_halt(CheckpointFailure, false);
     assert!(e.service().running());
     e.begin_shutdown();
     e.resume_service();
     assert!(e.service().stopping());
     assert!(e.service().reason().is_none());
-    assert!(e.scan().is_empty());
+    assert!(e.scan().unwrap().is_empty());
 }
 
 #[test]

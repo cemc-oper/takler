@@ -29,7 +29,7 @@ fn visible_commands_are_versioned_once_even_after_partial_failure() {
     assert_eq!(batch.changes[0].fields, Fields::SUMMARY);
     e.control("/f/t", Control::Resume).unwrap();
     e.commit();
-    assert_eq!(e.scan(), ["/f/t"]);
+    assert_eq!(e.scan().unwrap(), ["/f/t"]);
     let batch = e.commit().unwrap();
     assert_eq!(batch.revision, 5);
     assert_eq!(batch.changes.len(), 2);
@@ -52,7 +52,7 @@ fn visible_commands_are_versioned_once_even_after_partial_failure() {
 fn sparse_reports_copy_only_changed_nodes_and_rejected_or_duplicate_reports_do_nothing() {
     let mut e = tree();
     e.begin().unwrap();
-    e.scan();
+    e.scan().unwrap();
     let init = || Report::Init {
         task_id: "job".into(),
     };

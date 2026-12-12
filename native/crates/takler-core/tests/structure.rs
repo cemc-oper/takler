@@ -17,7 +17,7 @@ fn base() -> Engine {
 fn failed_append_leaves_no_index_or_holder_changes() {
     let mut e = base();
     e.begin().unwrap();
-    assert_eq!(e.scan(), ["/base/run"]);
+    assert_eq!(e.scan().unwrap(), ["/base/run"]);
     let holder = e.key("/base/run").unwrap();
     let valid = spec(json!({"name":"ok","type_id":"takler.flow"}));
     for bad in [
@@ -69,7 +69,7 @@ fn local_edits_and_export_have_the_same_shape_as_complete_definition() {
     );
     e.begin().unwrap();
     other.begin().unwrap();
-    assert_eq!(e.scan(), other.scan());
+    assert_eq!(e.scan().unwrap(), other.scan().unwrap());
     e.requeue("/base/g").unwrap();
     e.delete_child(key).unwrap();
     assert!(e.lookup(key).is_err());

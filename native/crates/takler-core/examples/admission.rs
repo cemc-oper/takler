@@ -16,7 +16,7 @@ fn main() {
     let now = Instant::now();
     engine.begin().unwrap();
     let source = "/f/source";
-    assert_eq!(engine.scan(), [source]);
+    assert_eq!(engine.scan().unwrap(), [source]);
     engine
         .report(
             source,
@@ -36,7 +36,7 @@ fn main() {
     }
     let report = now.elapsed();
     let now = Instant::now();
-    let mut launched = engine.scan();
+    let mut launched = engine.scan().unwrap();
     let elapsed = now.elapsed();
     assert_eq!(launched.len(), release);
     for (i, path) in launched.iter().enumerate() {
@@ -51,7 +51,7 @@ fn main() {
     assert_eq!(used as usize, release);
     assert_eq!(holders, launched);
     assert_eq!(engine.node(source).unwrap().status(), Status::Active);
-    assert!(engine.scan().is_empty());
+    assert!(engine.scan().unwrap().is_empty());
     println!(
         "{}",
         serde_json::json!({

@@ -99,12 +99,12 @@ fn deferred_errors_wait_for_first_use_and_bad_immediate_edits_are_atomic() {
         }
         e.set_local_trigger(x, Some("./missing == complete".into()), complete, false)
             .unwrap();
-        assert!(e.try_scan().unwrap().is_empty());
+        assert!(e.scan().unwrap().is_empty());
         e.begin().unwrap();
         assert!(
-            matches!(e.try_scan(),Err(Error::Definition{path,reason:"unresolved_reference"}) if path==OWNER)
+            matches!(e.scan(),Err(Error::Definition{path,reason:"unresolved_reference"}) if path==OWNER)
         );
         e.set_local_trigger(x, None, complete, false).unwrap();
-        assert!(e.try_scan().unwrap().iter().any(|p| p == OWNER));
+        assert!(e.scan().unwrap().iter().any(|p| p == OWNER));
     }
 }

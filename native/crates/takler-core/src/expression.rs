@@ -34,7 +34,7 @@ pub(super) enum Term {
     Reference(Id, Source),
     State(Status),
     Integer(i128),
-    LargeInteger(String),
+    LargeInteger(num_bigint::BigInt),
     Binary(usize, Operator, usize),
 }
 
@@ -133,7 +133,7 @@ impl Engine {
                 Ast::Status(status) => Term::State(status),
                 Ast::Integer(digits) => match digits.parse() {
                     Ok(v) => Term::Integer(v),
-                    Err(_) => Term::LargeInteger(digits),
+                    Err(_) => Term::LargeInteger(digits.parse().expect("validated decimal digits")),
                 },
                 Ast::Binary(a, op, b) => Term::Binary(a, op, b),
             });

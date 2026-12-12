@@ -38,12 +38,12 @@ fn scope_and_order() {
         Some(&takler_core::Value::Bool(true))
     );
     e.begin().unwrap();
-    assert_eq!(e.scan(), ["/flow/start"]);
+    assert_eq!(e.scan().unwrap(), ["/flow/start"]);
     e.report("/flow/start", 1, Report::Complete).unwrap();
-    assert_eq!(e.scan(), [path]);
+    assert_eq!(e.scan().unwrap(), [path]);
     e.report(path, 2, Report::Complete).unwrap();
     assert_eq!(e.node("/flow").unwrap().status(), Status::Complete);
-    assert_eq!(e.scan(), ["/next/task"]);
+    assert_eq!(e.scan().unwrap(), ["/next/task"]);
 }
 
 #[test]
@@ -56,13 +56,13 @@ fn event_meter_and_completion() {
             {"name":"skip","type_id":"takler.task","trigger":"./source == complete","complete_trigger":"./source:step >= 50 or ./source == aborted"}
         ]}]));
         e.begin().unwrap();
-        assert_eq!(e.scan(), ["/f/source"]);
+        assert_eq!(e.scan().unwrap(), ["/f/source"]);
         let update = |e: &mut Engine, v| e.update("/f/source", 1, "/f/source", v).unwrap();
         update(&mut e, Update::Meter("step", 49));
         if event_first {
             update(&mut e, Update::Event("ready", true));
         }
-        assert!(e.scan().is_empty());
+        assert!(e.scan().unwrap().is_empty());
         assert!(
             e.update("/f/source", 2, "/f/source", Update::Meter("step", 50))
                 .is_err()
@@ -73,10 +73,10 @@ fn event_meter_and_completion() {
         );
         update(&mut e, Update::Meter("step", 50));
         if !event_first {
-            assert!(e.scan().is_empty());
+            assert!(e.scan().unwrap().is_empty());
             update(&mut e, Update::Event("ready", true));
         }
-        assert_eq!(e.scan(), ["/f/next"]);
+        assert_eq!(e.scan().unwrap(), ["/f/next"]);
         assert_eq!(e.node("/f/skip").unwrap().status(), Status::Complete);
         assert_eq!(e.node("/f/skip").unwrap().execution().try_no, 0);
     }
@@ -94,7 +94,7 @@ fn deduplicate_reservations_across_flows_and_requeue_only_one_holder() {
              {"name":"two","type_id":"takler.task"}]}]}
     ]));
     e.begin().unwrap();
-    assert_eq!(e.scan(), ["/shared/local", "/use/group/one"]);
+    assert_eq!(e.scan().unwrap(), ["/shared/local", "/use/group/one"]);
     assert_eq!(e.usage("/shared", "slots").unwrap().0, 2);
     e.requeue("/use/group").unwrap();
     e.requeue("/use/group").unwrap();
@@ -102,12 +102,12 @@ fn deduplicate_reservations_across_flows_and_requeue_only_one_holder() {
         e.usage("/shared", "slots").unwrap(),
         (1, vec!["/shared/local"])
     );
-    assert_eq!(e.scan(), ["/use/group/one"]);
+    assert_eq!(e.scan().unwrap(), ["/use/group/one"]);
     assert!(e.report("/use/group/one", 2, Report::Complete).is_err());
     e.report("/use/group/one", 3, Report::Complete).unwrap();
-    assert!(e.scan().is_empty());
+    assert!(e.scan().unwrap().is_empty());
     e.report("/shared/local", 1, Report::Complete).unwrap();
-    assert_eq!(e.scan(), ["/use/group/two"]);
+    assert_eq!(e.scan().unwrap(), ["/use/group/two"]);
     assert_eq!(
         e.usage("/shared", "slots").unwrap(),
         (2, vec!["/use/group/two"])
@@ -124,14 +124,14 @@ fn control_batch_is_ordered_and_force_checks_the_entire_subtree() {
     e.control("/f", Suspend).unwrap();
     assert!(e.control("/f/a", Requeue).is_err());
     e.begin().unwrap();
-    assert!(e.scan().is_empty());
+    assert!(e.scan().unwrap().is_empty());
     let results = e.batch(&["/f", "/bad", "/f/a"], Resume);
     assert!(results[0].is_ok() && results[1].is_err() && results[2].is_ok());
     e.halt(true);
-    assert!(e.scan().is_empty());
+    assert!(e.scan().unwrap().is_empty());
     assert!(e.control("/f/b", Run { force: true }).is_err());
     e.halt(false);
-    assert_eq!(e.scan(), ["/f/a"]);
+    assert_eq!(e.scan().unwrap(), ["/f/a"]);
     assert!(
         e.control(
             "/f",
@@ -144,11 +144,11 @@ fn control_batch_is_ordered_and_force_checks_the_entire_subtree() {
     );
     assert_eq!(e.node("/f/a").unwrap().status(), Status::Submitted);
     e.control("/f/b", Free(Dependency::Trigger)).unwrap();
-    assert_eq!(e.scan(), ["/f/b"]);
+    assert_eq!(e.scan().unwrap(), ["/f/b"]);
     e.control("/f/b", Requeue).unwrap();
-    assert!(e.scan().is_empty());
+    assert!(e.scan().unwrap().is_empty());
     e.control("/f/a:ready", ForceEvent(true)).unwrap();
-    assert_eq!(e.scan(), ["/f/b"]);
+    assert_eq!(e.scan().unwrap(), ["/f/b"]);
     e.control(
         "/f",
         Force {
@@ -177,7 +177,7 @@ fn minute_latch_and_leap_day_rollover() {
     e.update_calendar("/f", 9, 10).unwrap();
     e.begin().unwrap();
     e.update_calendar("/f", 9, 11).unwrap();
-    assert!(e.scan().is_empty());
+    assert!(e.scan().unwrap().is_empty());
     e.control("/f", Control::Suspend).unwrap();
     e.update_calendar("/f", 9, 10).unwrap();
     e.update_calendar("/f", 9, 11).unwrap();
@@ -185,10 +185,10 @@ fn minute_latch_and_leap_day_rollover() {
     for (i, date) in [20280228, 20280229, 20280301].into_iter().enumerate() {
         assert_eq!(e.parameter(task, "YMD").unwrap(), Some(&Integer(date)));
         if i > 0 {
-            assert!(e.scan().is_empty());
+            assert!(e.scan().unwrap().is_empty());
             e.control(task, Control::Free(Dependency::Time)).unwrap();
         }
-        assert_eq!(e.scan(), [task]);
+        assert_eq!(e.scan().unwrap(), [task]);
         assert_eq!(e.node(task).unwrap().execution().try_no, 1);
         e.report(task, i as u64 + 1, Report::Complete).unwrap();
         assert_eq!(e.usage("/f", "slot").unwrap().0, 0);
@@ -209,22 +209,22 @@ fn replacement_rebinds_external_references_atomically() {
         serde_json::from_value(json!({"type_id":"takler.flow","name":"a","children":[{"name":name,"type_id":"takler.task"}]})).unwrap()
     };
     e.load(serde_json::from_value(json!({"type_id":"takler.flow","name":"b","children":[{"name":"last","type_id":"takler.task","trigger":"/a/first == complete"}]})).unwrap()).unwrap();
-    assert_eq!(e.scan(), ["/a/first"]);
+    assert_eq!(e.scan().unwrap(), ["/a/first"]);
     assert!(e.replace("/a", spec("first")).is_err());
     e.report("/a/first", 1, Report::Complete).unwrap();
-    assert!(e.scan().is_empty());
+    assert!(e.scan().unwrap().is_empty());
     e.begin_flow("/b").unwrap();
     assert!(e.replace("/a", spec("missing")).is_err());
     assert_eq!(e.node("/a/first").unwrap().status(), Status::Complete);
-    assert_eq!(e.scan(), ["/b/last"]);
+    assert_eq!(e.scan().unwrap(), ["/b/last"]);
     e.control("/a", Control::Suspend).unwrap();
     e.replace("/a", spec("first")).unwrap();
     assert!(e.node("/a").unwrap().suspended());
-    assert!(e.scan().is_empty());
+    assert!(e.scan().unwrap().is_empty());
     assert_ne!(e.node("/a/first").unwrap().generation(), 1);
     assert!(e.report("/a/first", 1, Report::Complete).is_err());
     e.report("/b/last", 2, Report::Complete).unwrap();
     e.control("/a", Control::Resume).unwrap();
-    assert_eq!(e.scan(), ["/a/first"]);
+    assert_eq!(e.scan().unwrap(), ["/a/first"]);
     assert_eq!(e.node("/a/first").unwrap().execution().attempt, Some(3));
 }

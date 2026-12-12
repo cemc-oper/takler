@@ -152,7 +152,7 @@ fn execute(e: &mut Engine, command: Command) -> Result<Value, Error> {
     match command {
         Begin { flow: Some(path) } => e.begin_flow(&path)?,
         Begin { flow: None } => e.begin()?,
-        Scan => return Ok(json!(e.scan())),
+        Scan => return Ok(json!(e.scan()?)),
         Start { flow } => e.start_round(flow.as_deref())?,
         Next { budget } => {
             return Ok(match e.next_action(budget)? {

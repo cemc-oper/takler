@@ -235,6 +235,9 @@ impl<'a> Parser<'a> {
                 self.pos = e
             }
         }
+        // Match the default CPython integer conversion limit, including
+        // leading zeros. Keep the same unlocated transform error as a decimal.
+        self.invalid_number |= self.pos - start > 4300;
         let digits = self.source[start..self.pos].trim_start_matches('0');
         Ast::Integer(if digits.is_empty() {
             "0".to_owned()

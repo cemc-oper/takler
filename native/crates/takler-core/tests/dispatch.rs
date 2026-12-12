@@ -41,7 +41,7 @@ fn hooks_block_launch_without_leaking_an_attempt() {
 fn unknown_submission_is_quarantined_until_verified() {
     let mut e = common::engine("serial");
     e.begin().unwrap();
-    e.scan();
+    e.scan().unwrap();
     e.report("/chain/prepare", 1, Report::Complete).unwrap();
     e.start_round(None).unwrap();
     let ticket = action(&mut e);
@@ -76,5 +76,5 @@ fn unknown_submission_is_quarantined_until_verified() {
     )
     .unwrap();
     assert_eq!(e.usage("/chain", "work").unwrap().0, 0);
-    assert_eq!(e.scan(), ["/chain/right"]);
+    assert_eq!(e.scan().unwrap(), ["/chain/right"]);
 }

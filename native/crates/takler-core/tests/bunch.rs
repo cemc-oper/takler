@@ -13,7 +13,7 @@ fn empty_bunch_and_ordered_forest() {
     assert_eq!(e.bunch().name, "demo");
     assert_eq!(e.bunch_status(), Status::Unknown);
     assert_eq!(e.flows().count(), 0);
-    assert!(e.scan().is_empty());
+    assert!(e.scan().unwrap().is_empty());
     for flow in document(json!([
         {"type_id":"takler.flow","name":"z","children":[
             {"name":"g","type_id":"takler.container","children":[
@@ -40,7 +40,7 @@ fn empty_bunch_and_ordered_forest() {
     assert_eq!(e.bunch_status(), Status::Unknown);
     e.begin_flow("/z").unwrap();
     assert_eq!(e.bunch_status(), Status::Queued);
-    assert_eq!(e.scan(), ["/z/g/c", "/z/b"]);
+    assert_eq!(e.scan().unwrap(), ["/z/g/c", "/z/b"]);
     assert_eq!(e.bunch_status(), Status::Submitted);
 }
 
@@ -69,7 +69,7 @@ fn shell_and_registered_leaf_keep_their_identity() {
     assert_eq!(ext.type_id, "example.marker");
     assert_eq!(ext.data, b"checked");
     e.begin().unwrap();
-    assert_eq!(e.scan(), ["/f/s", "/f/x"]);
+    assert_eq!(e.scan().unwrap(), ["/f/s", "/f/x"]);
     e.report("/f/s", 1, Report::Complete).unwrap();
     e.report("/f/x", 2, Report::Complete).unwrap();
     assert_eq!(e.bunch_status(), Status::Complete);

@@ -38,31 +38,11 @@ impl Engine {
         use crate::Decision;
         let node = &self.nodes[id];
         let failure = std::cell::Cell::new(None);
-        let evaluate = |complete| {
-            let expr = match self.resolve_trigger(id, complete) {
-                Ok(Some(expr)) => expr,
-                Ok(None) => return Some(!complete),
-                Err(error) => {
-                    failure.set(Some(error));
-                    return None;
-                }
-            };
-            if if complete {
-                node.runtime.free_complete_trigger
-            } else {
-                node.runtime.free_trigger
-            } {
-                return Some(true);
-            }
-            match expr.test(self) {
-                Ok(v) => Some(v),
-                Err(error) => {
-                    failure.set(Some(Error::Evaluation {
-                        path: node.path.clone(),
-                        error,
-                    }));
-                    None
-                }
+        let evaluate = |complete| match self.test_trigger(id, complete) {
+            Ok(v) => Some(v),
+            Err(error) => {
+                failure.set(Some(error));
+                None
             }
         };
         let action = crate::decide(
@@ -89,11 +69,7 @@ impl Engine {
 
     /// Visit in definition order. The offline executor accepts each submission
     /// before the next task can compete for any of its resources.
-    pub fn scan(&mut self) -> Vec<String> {
-        self.try_scan().unwrap_or_default()
-    }
-
-    pub fn try_scan(&mut self) -> Result<Vec<String>, Error> {
+    pub fn scan(&mut self) -> Result<Vec<String>, Error> {
         let mut submitted = Vec::new();
         self.start_round(None)?;
         loop {
@@ -250,16 +226,16 @@ mod tests {
                 serde_json::from_value(fixtures["cases"][case]["definition"].clone()).unwrap(),
             )
             .unwrap();
-            assert!(e.scan().is_empty());
+            assert!(e.scan().unwrap().is_empty());
             e.begin().unwrap();
-            assert_eq!(e.scan(), ["/chain/prepare"]);
+            assert_eq!(e.scan().unwrap(), ["/chain/prepare"]);
             e.transition(e.id("/chain/prepare").unwrap(), Status::Complete);
-            assert_eq!(e.scan(), expected);
+            assert_eq!(e.scan().unwrap(), expected);
             assert_eq!(
                 e.usage("/chain", "work").unwrap(),
                 (expected.len() as u32, expected.clone())
             );
-            assert!(e.scan().is_empty());
+            assert!(e.scan().unwrap().is_empty());
             e.transition(e.id(expected[0]).unwrap(), Status::Complete);
             assert_eq!(
                 e.usage("/chain", "work").unwrap().0,
