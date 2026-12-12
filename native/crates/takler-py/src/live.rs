@@ -144,6 +144,66 @@ impl LiveCore {
             .collect()
     }
 
+    /// One synchronous operation. The Python call returns before hooks or
+    /// journal observers can run, so no mutable borrow crosses reentry.
+    #[pyo3(signature = (index, operation, flag=false, status=0, at="", real=""))]
+    #[allow(clippy::too_many_arguments)]
+    fn command(
+        &mut self,
+        py: Python<'_>,
+        index: usize,
+        operation: &str,
+        flag: bool,
+        status: u8,
+        at: &str,
+        real: &str,
+    ) -> PyResult<Option<bool>> {
+        use takler_core::{Control, Dependency};
+        self.calls += 1;
+        let key = self.key(index)?;
+        let path = self
+            .engine
+            .lookup(key)
+            .map_err(exception)?
+            .path()
+            .to_owned();
+        let e = &mut self.engine;
+        let status = (status != 0)
+            .then(|| crate::service::status(status))
+            .transpose()?;
+        py.detach(|| {
+            match operation {
+                "begin" => e.begin_at(Some(&path), flag, at, real)?,
+                "tick" => e.tick(&path, at)?,
+                "reset" => e.reset_node(key, flag)?,
+                "suspend" => e.control(&path, Control::Suspend)?,
+                "resume" => e.control(&path, Control::Resume)?,
+                "status" => {
+                    e.set_status(key, status.ok_or(Error::State("missing status"))?, flag)?
+                }
+                "force" => e.control(
+                    &path,
+                    Control::Force {
+                        status: status.ok_or(Error::State("missing status"))?,
+                        recursive: flag,
+                    },
+                )?,
+                "dependencies" => return e.check_dependencies(key).map(Some),
+                "time" | "trigger" | "all" => e.control(
+                    &path,
+                    Control::Free(match operation {
+                        "time" => Dependency::Time,
+                        "trigger" => Dependency::Trigger,
+                        _ => Dependency::All,
+                    }),
+                )?,
+                _ => return Err(Error::State("unknown local command")),
+            }
+            Ok(None)
+        })
+        .map_err(exception)
+    }
+
     fn paths(&mut self) -> Vec<String> {
         self.calls += 1;
         let paths: Vec<_> = self

@@ -242,6 +242,8 @@ class Task(Node):
 
     # Trigger -----------------------------------------------------
     def check_dependencies(self) -> bool:
+        if (ref := self._native()) is not None:
+            return ref.command("dependencies")
         # check node status
         node_status = self.state.node_status
         if node_status in (
@@ -407,6 +409,8 @@ class Task(Node):
             raise
 
     def requeue(self, reset_repeat: bool = True):
+        if (ref := self._native()) is not None:
+            return ref.command("reset", flag=reset_repeat)
         if self.submission_unknown_reason is not None:
             raise FlowStateError(
                 "unknown external submission requires operator verification"

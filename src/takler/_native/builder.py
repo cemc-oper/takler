@@ -6,6 +6,7 @@ import json
 from pathlib import PurePath
 
 from takler.core import Bunch, Flow, NodeContainer, NodeStatus, Task, RepeatDate
+from takler.core.node import Node
 from takler.core.task_node import ensure_synchronous_task
 from takler.tasks.shell import ShellScriptTask
 
@@ -34,6 +35,7 @@ class Layout:
         self.deferred = []
         self.paths = []
         self._seen = set()
+        self.calendar_hooks = set()
         root = {
             "name": bunch.name,
             "type_id": "takler.bunch",
@@ -55,6 +57,11 @@ class Layout:
         path = parent + "/" + n.name
         self.paths.append(path)
         self.nodes.append(n)
+        if type(n).calendar_changed not in (
+            Node.calendar_changed,
+            NodeContainer.calendar_changed,
+        ):
+            self.calendar_hooks.add(path.split("/", 2)[1])
         row = {"name": n.name}
         if isinstance(n, Task):
             ensure_synchronous_task(n)

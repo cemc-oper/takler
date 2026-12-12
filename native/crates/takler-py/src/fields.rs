@@ -97,6 +97,10 @@ impl LiveCore {
             "trigger" if pos == 0 => json!(r.free_trigger),
             "trigger" => json!(r.free_complete_trigger),
             "repeat" => json!(r.repeat_value().ok_or_else(invalid)?),
+            "TASK" | "TAKLER_NAME" | "TAKLER_RID" | "TAKLER_ATTEMPT_ID" | "TAKLER_TRY_NO"
+            | "DATE" | "TIME" | "TAKLER_SCRIPT" | "TAKLER_JOB" | "TAKLER_JOBOUT" => {
+                json!(r.generated(name))
+            }
             "parameter" => json!(
                 n.attributes()
                     .user_parameters

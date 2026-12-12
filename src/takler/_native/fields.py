@@ -1,132 +1,35 @@
-"""Scalar descriptors keep the public classes and existing references intact.
+"""Transfer runtime to and from the trusted host's scalar slots."""
 
-Unbound builders use their normal dictionaries. Binding removes every local
-slot before exposing the handle. The native wheel is never imported here.
-"""
+from pathlib import PurePath
 
-from datetime import date, datetime, timedelta
-from pathlib import Path, PurePath
-
-from takler.core.calendar import Calendar
-from takler.core.event import Event
-from takler.core.expression import Expression
-from takler.core.flow import Flow
-from takler.core.limit import Limit
-from takler.core.meter import Meter
-from takler.core.node import Node
-from takler.core.parameter import Parameter
-from takler.core.repeat import RepeatDate
-from takler.core.state import NodeStatus, State
-from takler.core.task_node import Task
-from takler.core.time_attr import TimeAttribute
-
-_TIMES = {"flow_time", "initial_time", "initial_real_time", "last_real_time"}
-_DURATIONS = {"duration", "increment"}
-_STATUSES = {"node_status", "default_node_status"}
-
-
-def encode(value):
-    if isinstance(value, NodeStatus):
-        return value.value
-    if isinstance(value, PurePath):
-        return str(value)
-    if isinstance(value, datetime):
-        return value.isoformat()
-    if isinstance(value, timedelta):
-        return value.total_seconds()
-    if isinstance(value, date):
-        return value.year * 10000 + value.month * 100 + value.day
-    return value
-
-
-def decode(name, value, as_path):
-    if value is None:
-        return None
-    if name in _STATUSES:
-        return NodeStatus(value)
-    if name in _TIMES:
-        return datetime.fromisoformat(value)
-    if name in _DURATIONS:
-        return timedelta(seconds=value)
-    if name == "node_paths":
-        return set(value)
-    if name == "repeat":
-        return date(value // 10000, value // 100 % 100, value % 100)
-    if as_path:
-        return Path(value)
-    return value
-
-
-class Field:
-    __slots__ = ("attr", "name")
-
-    def __init__(self, attr, name):
-        self.attr = attr
-        self.name = name
-
-    def __get__(self, obj, owner=None):
-        if obj is None:
-            return self
-        values = obj.__dict__
-        ref = values.get("_native_ref")
-        if ref is None:
-            try:
-                return values[self.attr]
-            except KeyError:
-                raise AttributeError(self.attr) from None
-        value = ref.tree.core.read(ref.index, self.name, ref.pos)
-        return decode(self.name, value, self.attr in values.get("_native_paths", ()))
-
-    def __set__(self, obj, value):
-        values = obj.__dict__
-        ref = values.get("_native_ref")
-        if ref is None:
-            values[self.attr] = value
-            return
-        ref.tree.core.write(ref.index, self.name, ref.pos, encode(value))
-        if isinstance(value, PurePath):
-            values.setdefault("_native_paths", set()).add(self.attr)
-        elif "_native_paths" in values:
-            values["_native_paths"].discard(self.attr)
-        ref.tree.publish()
-
-
-def _fields(cls, *names, **aliases):
-    fields = {name: name for name in names}
-    fields.update(aliases)
-    for attr, name in fields.items():
-        setattr(cls, attr, Field(attr, name))
-    return tuple(fields.items())
-
-
-# Installed once before run-effect fingerprints are captured.
-NODE = _fields(Node, "default_node_status", "is_complete_triggered")
-STATE = _fields(State, "node_status", "suspended")
-FLOW = NODE + _fields(Flow, "begun", "definition_generation")
-TASK = NODE + _fields(
-    Task,
-    "definition_generation",
-    "try_no",
-    "task_id",
-    "aborted_reason",
-    "submission_unknown_reason",
-    "attempt_id",
-    "job_password",
-    "submitted_at",
-    "started_at",
-    "ended_at",
-    "job_path",
-    "jobout_path",
-    "orvix_info_path",
+from takler.core import Flow, Task, NodeStatus, Parameter
+from takler.core._fields import (
+    NODE,
+    FLOW,
+    TASK,
+    CALENDAR,
+    STATE,
+    EVENT,
+    METER,
+    TIME,
+    PARAMETER,
+    LIMIT,
+    EXPRESSION,
+    REPEAT,
+    encode,
 )
-CALENDAR = _fields(Calendar, *sorted(_TIMES | _DURATIONS))
-EVENT = _fields(Event, _value="event")
-METER = _fields(Meter, _value="meter")
-PARAMETER = _fields(Parameter, _value="parameter")
-TIME = _fields(TimeAttribute, free="time")
-EXPRESSION = _fields(Expression, free="trigger")
-REPEAT = _fields(RepeatDate, _value="repeat")
-LIMIT = _fields(Limit, "limit", "value", "node_paths")
+
+
+def generated(node):
+    for key in ("generated_parameters", "shell_generated_parameters"):
+        group = vars(node).get(key)
+        if group is not None:
+            for param in vars(group).values():
+                if isinstance(param, Parameter):
+                    yield (
+                        param,
+                        "job_password" if param.name == "TAKLER_PASS" else param.name,
+                    )
 
 
 def components(node):
@@ -162,6 +65,10 @@ def capture(layout, node, index, obj, spec, pos):
         return
     if "_native_ref" in values and (obj is node or spec is STATE or spec is CALENDAR):
         return
+    if obj is node and (spec is FLOW or spec is TASK):
+        for param, name in generated(node):
+            if name != "job_password" and param.value is not None:
+                layout.fields.append((index, name, 0, encode(param.value)))
     for attr, name in spec:
         if name == "default_node_status":
             continue
@@ -186,6 +93,10 @@ def bind(obj, fields, ref):
         if isinstance(value, PurePath):
             values.setdefault("_native_paths", set()).add(attr)
     values["_native_ref"] = ref
+    if fields is FLOW or fields is TASK:
+        for param, name in generated(obj):
+            bind(param, PARAMETER, ref)
+            vars(param)["_native_generated"] = name
 
 
 def detach(obj, fields):
@@ -194,3 +105,7 @@ def detach(obj, fields):
         values[attr] = getattr(obj, attr)
     values.pop("_native_ref", None)
     values.pop("_native_paths", None)
+    values.pop("_native_generated", None)
+    if fields is FLOW or fields is TASK:
+        for param, _ in generated(obj):
+            detach(param, PARAMETER)

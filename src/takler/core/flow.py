@@ -138,6 +138,11 @@ class Flow(NodeContainer):
         ----------
         time
         """
+        if (ref := self._native()) is not None:
+            ref.command("tick", at=time.isoformat())
+            if self.name in ref.tree.calendar_hooks:
+                self.calendar_changed(self.calendar)
+            return
         previous = self.calendar.to_dict()
         self.calendar.update(time)
         if self.calendar.to_dict() != previous:
@@ -207,6 +212,14 @@ class Flow(NodeContainer):
         if self.begun and not force:
             raise FlowStateError(
                 f"flow is already begun: {self.name}", flow_name=self.name
+            )
+
+        if (ref := self._native()) is not None:
+            return ref.command(
+                "begin",
+                flag=force,
+                at=datetime.datetime.now().isoformat(),
+                real=datetime.datetime.now().isoformat(),
             )
 
         from takler.serialization.builder import walk

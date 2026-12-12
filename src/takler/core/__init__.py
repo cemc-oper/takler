@@ -35,7 +35,7 @@ __all__ = [
     "SerializationType",
 ]
 
-from takler._native import fields as _fields  # noqa: F401 -- install scalar descriptors
+from . import _fields as _fields
 
 # Freeze shipped hooks before callers can customize exported core classes.
 from . import _run_effect as _run_effect

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from takler.exceptions import FlowStateError
+
 from .builder import Layout
 from .fields import bind, capture, components, detach
 
@@ -13,6 +15,19 @@ class Reference:
     tree: LiveTree
     index: int
     pos: int = 0
+
+    def command(self, operation, **args):
+        self.resolve()
+        try:
+            return self.tree.core.command(self.index, operation, **args)
+        except RuntimeError as exc:
+            if str(exc) == "unresolved submission":
+                raise FlowStateError(
+                    "unknown external submission requires operator verification"
+                ) from None
+            raise FlowStateError(str(exc)) from None
+        finally:
+            self.tree.publish()
 
     def resolve(self):
         tree = self.tree
@@ -72,6 +87,7 @@ class LiveTree:
             bind(obj, fields, ref)
         self.components = staged
         self.nodes = layout.nodes
+        self.calendar_hooks = layout.calendar_hooks
         self.core = candidate
         self.dirty = False
 

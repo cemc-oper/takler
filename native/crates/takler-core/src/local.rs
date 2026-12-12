@@ -173,6 +173,29 @@ impl Engine {
             "trigger" if pos == 0 => r.free_trigger = boolean(value)?,
             "trigger" => r.free_complete_trigger = boolean(value)?,
             "repeat" => return self.set_repeat(key, integer(value)?),
+            "TASK" | "TAKLER_NAME" | "TAKLER_RID" | "TAKLER_ATTEMPT_ID" | "TAKLER_TRY_NO"
+            | "DATE" | "TIME" | "TAKLER_SCRIPT" | "TAKLER_JOB" | "TAKLER_JOBOUT" => {
+                let key = [
+                    "TASK",
+                    "TAKLER_NAME",
+                    "TAKLER_RID",
+                    "TAKLER_ATTEMPT_ID",
+                    "TAKLER_TRY_NO",
+                    "DATE",
+                    "TIME",
+                    "TAKLER_SCRIPT",
+                    "TAKLER_JOB",
+                    "TAKLER_JOBOUT",
+                ]
+                .into_iter()
+                .find(|k| *k == name)
+                .ok_or_else(invalid)?;
+                if r.generated.get(key) == Some(&value) {
+                    return Ok(());
+                }
+                r.generated.insert(key, value);
+                fields = Fields::PARAMETERS;
+            }
             "parameter" => {
                 n.spec
                     .user_parameters

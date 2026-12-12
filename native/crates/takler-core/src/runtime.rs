@@ -149,6 +149,9 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    pub fn generated(&self, name: &str) -> Option<&crate::Value> {
+        self.generated.get(name)
+    }
     pub fn repeat_value(&self) -> Option<i64> {
         self.repeat.as_ref().map(Repeat::number)
     }

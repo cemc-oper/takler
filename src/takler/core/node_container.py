@@ -163,6 +163,8 @@ class NodeContainer(Node):
         -------
 
         """
+        if (ref := self._native()) is not None:
+            return ref.command("reset", flag=reset_repeat)
         pending = list(self.children)
         while pending:
             node = pending.pop()

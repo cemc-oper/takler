@@ -7,8 +7,10 @@ revision or a Task type check cannot certify this operation.
 
 from types import MethodType
 import sys
+import inspect
 
 from takler.core import Bunch, Flow, NodeContainer, Task
+from takler.core._fields import Field
 from takler.core._run_effect import CORE_CLASSES, CORE_HELPERS
 from takler._run_effect import class_members as _methods, stamp as _stamp
 from takler.core.bunch import ServerState, ServerConfig
@@ -47,7 +49,16 @@ _RUNTIME = (
 )
 _NODE_TYPES = (Bunch, Flow, NodeContainer, Task)
 _CLASSES = {**CORE_CLASSES, **registry_module._RUN_EFFECT_CLASSES}
-_OVERRIDES = {cls: frozenset(members) for cls, members in _CLASSES.items()}
+# Builder data slots live in instance dictionaries until registration.
+# They are data descriptors and cannot be overridden by an instance value.
+_OVERRIDES = {
+    cls: frozenset(
+        name
+        for name in members
+        if type(inspect.getattr_static(cls, name, None)) is not Field
+    )
+    for cls, members in _CLASSES.items()
+}
 _SCHEDULER = None
 _HELPERS = ()
 
@@ -167,7 +178,7 @@ class RunEffect:
         # Immutable values of the ENTIRE serialized write set. No query hints,
         # serializers, mutable aliases or revision counters are used as evidence.
         return (
-            tuple(vars(self.target)[name] for name in _RUNTIME),
+            tuple(getattr(self.target, name) for name in _RUNTIME),
             tuple(node.state.node_status for node in (self.target, *self.ancestors)),
             # Generated parameters can also be aliased from public parameters
             # on unrelated nodes. Track their values even across those aliases.
@@ -320,7 +331,9 @@ def controlled_run(scheduler, target):
         node = node.parent
     if not ancestors or type(ancestors[-1]) is not Flow:
         return None
-    if any(type(vars(found)[name]) not in (str, int, type(None)) for name in _RUNTIME):
+    if any(
+        type(getattr(found, name)) not in (str, int, type(None)) for name in _RUNTIME
+    ):
         return None
     generated = found.generated_parameters
     if (

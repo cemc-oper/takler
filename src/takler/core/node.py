@@ -479,6 +479,20 @@ class Node(ABC):
         else:
             return None
 
+    def _native(self):
+        """Resolve the current registration after a chain of builder edits."""
+        ref = vars(self).get("_native_ref")
+        if ref is None:
+            tree = getattr(self.get_root().get_bunch(), "_native_tree", None)
+            if tree is None:
+                return None
+        else:
+            tree = ref.tree
+        if tree.dirty:
+            tree.flush()
+            ref = vars(self).get("_native_ref")
+        return ref
+
     def notify_query_change(self, *groups: str, invalidate: bool = False) -> None:
         """Report an extension's visible mutation to the ephemeral query index."""
         root = self.get_root()
@@ -609,6 +623,8 @@ class Node(ABC):
         node_status
             Node status, just an enum without any additional data.
         """
+        if (ref := self._native()) is not None:
+            return ref.command("status", status=node_status.value)
         old_state = self.state.node_status
         if old_state == node_status:
             return
@@ -627,6 +643,8 @@ class Node(ABC):
         node_status
             Node status, just an enum without any additional data.
         """
+        if (ref := self._native()) is not None:
+            return ref.command("status", flag=True, status=node_status.value)
         if self.state.node_status == node_status:
             return
 
@@ -834,6 +852,8 @@ class Node(ABC):
 
     # Resolve -----------------------------------------------------------
     def check_dependencies(self) -> bool:
+        if (ref := self._native()) is not None:
+            return ref.command("dependencies")
         # check suspend
         if self.is_suspended():
             return False
@@ -1557,6 +1577,8 @@ class Node(ABC):
 
         Suspended nodes does not run automatically, see ``Node.resolve_dependencies`` method.
         """
+        if (ref := self._native()) is not None:
+            return ref.command("suspend")
         if not self.state.suspended:
             self.state.suspended = True
             self.notify_query_change("summary")
@@ -1565,6 +1587,8 @@ class Node(ABC):
         """
         Resume the node.
         """
+        if (ref := self._native()) is not None:
+            return ref.command("resume")
         if self.state.suspended:
             self.state.suspended = False
             self.notify_query_change("summary")
@@ -1596,6 +1620,8 @@ class Node(ABC):
                 value=str(dep_type),
             )
 
+        if (ref := self._native()) is not None and self.get_flow().begun:
+            return ref.command(dep_type)
         free_time = False
         free_trigger = False
 
