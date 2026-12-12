@@ -22,7 +22,7 @@ impl Engine {
         Ok((limit.used, paths))
     }
 
-    fn capacity_available(&self, id: Id) -> bool {
+    pub(super) fn capacity_available(&self, id: Id) -> bool {
         self.nodes[id]
             .resources
             .iter()
@@ -36,6 +36,8 @@ impl Engine {
     fn allows(&mut self, id: Id) -> bool {
         let node = &self.nodes[id];
         if !self.begun
+            || self.halted
+            || node.suspended
             || (node.kind() == Kind::Task
                 && !matches!(node.status, Status::Queued | Status::Aborted))
         {
@@ -50,7 +52,7 @@ impl Engine {
             self.transition(id, Status::Complete);
             return false;
         }
-        node.trigger.as_ref().is_none_or(|expr| expr.evaluate(self))
+        node.free_trigger || node.trigger.as_ref().is_none_or(|expr| expr.evaluate(self))
     }
 
     /// Visit in definition order. The offline executor accepts each submission
@@ -76,7 +78,7 @@ impl Engine {
     }
 
     /// Only a transition across the in-flight boundary changes reservations.
-    fn set_only(&mut self, id: Id, next: Status) {
+    pub(super) fn set_only(&mut self, id: Id, next: Status) {
         let old = self.nodes[id].status;
         if old == next {
             return;
@@ -128,6 +130,8 @@ impl Engine {
             let node = &mut self.nodes[id];
             node.execution = Default::default();
             node.complete_triggered = false;
+            node.free_trigger = false;
+            node.free_time = false;
             for (dst, spec) in node.events.iter_mut().zip(&node.spec.events) {
                 *dst = spec.initial_value
             }

@@ -1,7 +1,9 @@
 //! Deterministic scheduling operations with explicit inputs and no external I/O.
 #![forbid(unsafe_code)]
 
+mod control;
 mod execution;
+pub use control::{Control, Dependency};
 mod expression;
 use expression::Expression;
 pub use expression::Update;
@@ -77,6 +79,9 @@ pub struct Node {
     trigger: Option<Expression>,
     complete: Option<Expression>,
     complete_triggered: bool,
+    suspended: bool,
+    free_trigger: bool,
+    free_time: bool,
     events: Vec<bool>,
     meters: Vec<i64>,
     resources: Vec<(Id, String, u32)>,
@@ -85,6 +90,9 @@ pub struct Node {
 }
 
 impl Node {
+    pub fn suspended(&self) -> bool {
+        self.suspended
+    }
     pub fn capacity(&self, name: &str) -> Option<u32> {
         self.limits.get(name).map(|limit| limit.capacity)
     }
@@ -107,6 +115,7 @@ pub struct Engine {
     nodes: Vec<Node>,
     index: HashMap<String, Id>,
     begun: bool,
+    halted: bool,
     parameters: Vec<Parameter>,
     last_attempt: u64,
 }
@@ -130,6 +139,7 @@ impl Engine {
             nodes: Vec::new(),
             index: HashMap::new(),
             begun: false,
+            halted: false,
             last_attempt: 0,
         };
         for (number, flow) in flows.into_iter().enumerate() {
@@ -206,6 +216,9 @@ impl Engine {
             trigger: None,
             complete: None,
             complete_triggered: false,
+            suspended: false,
+            free_trigger: false,
+            free_time: false,
             resources: Vec::new(),
             limits,
             child_counts: [0; 6],

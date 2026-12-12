@@ -113,3 +113,54 @@ fn deduplicate_reservations_across_flows_and_requeue_only_one_holder() {
         (2, vec!["/use/group/two"])
     );
 }
+
+#[test]
+fn control_batch_is_ordered_and_force_checks_the_entire_subtree() {
+    use takler_core::{Control::*, Dependency};
+    let mut e = build(json!([{"type_id":"takler.flow","name":"f","children":[
+        {"name":"a","type_id":"takler.task","events":[{"name":"ready"}]},
+        {"name":"b","type_id":"takler.task","trigger":"./a:ready == set"}
+    ]}]));
+    e.control("/f", Suspend).unwrap();
+    assert!(e.control("/f/a", Requeue).is_err());
+    e.begin().unwrap();
+    assert!(e.scan().is_empty());
+    let results = e.batch(&["/f", "/bad", "/f/a"], Resume);
+    assert!(results[0].is_ok() && results[1].is_err() && results[2].is_ok());
+    e.halt(true);
+    assert!(e.scan().is_empty());
+    assert!(e.control("/f/b", Run { force: true }).is_err());
+    e.halt(false);
+    assert_eq!(e.scan(), ["/f/a"]);
+    assert!(
+        e.control(
+            "/f",
+            Force {
+                status: Status::Active,
+                recursive: true
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(e.node("/f/a").unwrap().status(), Status::Submitted);
+    e.control("/f/b", Free(Dependency::Trigger)).unwrap();
+    assert_eq!(e.scan(), ["/f/b"]);
+    e.control("/f/b", Requeue).unwrap();
+    assert!(e.scan().is_empty());
+    e.control("/f/a:ready", ForceEvent(true)).unwrap();
+    assert_eq!(e.scan(), ["/f/b"]);
+    e.control(
+        "/f",
+        Force {
+            status: Status::Queued,
+            recursive: true,
+        },
+    )
+    .unwrap();
+    assert!(
+        e.nodes()
+            .all(|n| n.status() == Status::Queued && n.execution().attempt.is_none())
+    );
+    e.control("/f/b", Run { force: false }).unwrap();
+    assert_eq!(e.node("/f/b").unwrap().execution().try_no, 2);
+}
