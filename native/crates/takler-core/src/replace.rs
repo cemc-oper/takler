@@ -1,5 +1,10 @@
 use crate::{Engine, Error, Id, Kind, NodeKey, Spec, invalid};
 
+enum Installation<'a> {
+    Local,
+    Replacement(Option<(&'a str, &'a str)>),
+}
+
 impl Engine {
     fn definition_at(&self, id: Id, export: bool) -> Spec {
         let node = &self.nodes[id];
@@ -76,13 +81,45 @@ impl Engine {
     }
 
     pub fn replace(&mut self, path: &str, flow: Spec) -> Result<(), Error> {
-        let root = self.id(path)?;
+        self.replace_checked(self.key(path)?, flow, None)
+    }
+
+    /// A prepared host candidate must still identify the same live flow at
+    /// publication. No mutable borrow survives construction callbacks.
+    pub fn replace_checked(
+        &mut self,
+        expected: NodeKey,
+        flow: Spec,
+        clock: Option<(&str, &str)>,
+    ) -> Result<(), Error> {
+        let root = self.slot(expected)?;
         let old = &self.nodes[root];
         if old.kind() != Kind::Flow || flow.name != old.spec.name {
-            return Err(invalid(path, "name_mismatch"));
+            return Err(invalid(old.path(), "name_mismatch"));
         }
-        self.require_idle(root)?;
-        self.install(Some(flow), Some(root))
+        self.install(Some(flow), root, Installation::Replacement(clock))
+    }
+
+    /// Local Bunch.add_flow permits same-name registration and does not
+    /// automatically Begin a fresh flow or inherit the old suspension.
+    pub fn attach(&mut self, flow: Spec) -> Result<NodeKey, Error> {
+        let path = format!("/{}", flow.name);
+        if let Some(root) = self.index.get(&path).copied() {
+            self.install(Some(flow), root, Installation::Local)?;
+        } else {
+            self.load(flow)?;
+        }
+        self.key(&path)
+    }
+
+    /// Local detachment revokes handles including an outstanding shell start.
+    /// Retained flows still have to bind against the remaining forest.
+    pub fn detach(&mut self, flow: NodeKey) -> Result<(), Error> {
+        let root = self.slot(flow)?;
+        if self.nodes[root].kind() != Kind::Flow {
+            return Err(Error::State("expected flow"));
+        }
+        self.install(None, root, Installation::Local)
     }
 
     pub fn delete_flow(&mut self, path: &str) -> Result<(), Error> {
@@ -91,7 +128,7 @@ impl Engine {
             return Err(invalid(path, "expected_flow"));
         }
         self.require_idle(root)?;
-        self.install(None, Some(root))
+        self.install(None, root, Installation::Local)
     }
 
     /// Edit a local subtree without replacing unrelated handles. New children
@@ -170,12 +207,18 @@ impl Engine {
     }
 
     fn require_idle(&self, root: Id) -> Result<(), Error> {
-        if self.nodes[root..self.nodes[root].end].iter().any(|n| {
+        let range = root..self.nodes[root].end;
+        if self.nodes[range.clone()].iter().any(|n| {
             n.runtime.status.holds_resources()
                 || n.runtime
                     .limits
                     .values()
                     .any(|l| l.used > 0 || !l.holders.is_empty())
+        }) || self.nodes.iter().any(|n| {
+            n.runtime
+                .limits
+                .values()
+                .any(|l| l.holders.keys().any(|id| range.contains(id)))
         }) {
             return Err(Error::State("flow is busy"));
         }
@@ -183,7 +226,12 @@ impl Engine {
     }
 
     /// Build an isolated candidate. Never edit live references while binding.
-    fn install(&mut self, mut incoming: Option<Spec>, replace: Option<Id>) -> Result<(), Error> {
+    fn install(
+        &mut self,
+        mut incoming: Option<Spec>,
+        replace: Id,
+        mode: Installation<'_>,
+    ) -> Result<(), Error> {
         if self.pending.is_some() {
             return Err(Error::State("pending submission"));
         }
@@ -195,7 +243,7 @@ impl Engine {
             .enumerate()
             .filter(|(_, n)| n.kind() == Kind::Flow)
         {
-            if replace == Some(id) {
+            if replace == id {
                 definitions.extend(incoming.take());
             } else {
                 definitions.push(self.definition_at(id, false));
@@ -204,17 +252,21 @@ impl Engine {
         }
         definitions.extend(incoming);
         let mut candidate = self.build_candidate(definitions, path.as_deref())?;
-        if let (Some(old), Some(path)) = (replace, path) {
-            candidate.begin_flow(&path)?;
-            let new_root = candidate.id(&path)?;
-            candidate.nodes[new_root].runtime.suspended = self.nodes[old].runtime.suspended;
+        if let Installation::Replacement(clock) = mode {
+            let path = path.as_deref().expect("replacement has a candidate");
+            candidate.bind_inbound(path)?;
+            match clock {
+                Some((initial, real)) => candidate.begin_at(Some(path), false, initial, real)?,
+                None => candidate.begin_flow(path)?,
+            }
+            let new_root = candidate.id(path)?;
+            self.require_idle(replace)?;
+            candidate.nodes[new_root].runtime.suspended = self.nodes[replace].runtime.suspended;
         }
         candidate.journal = std::mem::take(&mut self.journal);
-        if let Some(root) = replace {
-            candidate
-                .journal
-                .mark(self.nodes[root].path(), crate::Fields::STRUCTURE);
-        }
+        candidate
+            .journal
+            .mark(self.nodes[replace].path(), crate::Fields::STRUCTURE);
         *self = candidate;
         Ok(())
     }

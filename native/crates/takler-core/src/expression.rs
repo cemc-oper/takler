@@ -168,6 +168,41 @@ impl Engine {
         Ok(Expression { terms })
     }
 
+    /// Replace also inspects as-yet unparsed inbound expressions. A syntax
+    /// error on an unrelated existing branch is still deferred.
+    pub(super) fn bind_inbound(&self, flow: &str) -> Result<(), Error> {
+        let root = self.id(flow)?;
+        for (id, n) in self.nodes.iter().enumerate() {
+            if n.flow == root {
+                continue;
+            }
+            for (text, cache) in [
+                (&n.spec.trigger, &n.trigger),
+                (&n.spec.complete_trigger, &n.complete),
+            ] {
+                let Some(text) = text.as_deref().filter(|_| cache.get().is_none()) else {
+                    continue;
+                };
+                let Ok(parsed) = parse_trigger(text) else {
+                    continue;
+                };
+                let references = parsed.nodes.iter().any(|part| match part {
+                    Ast::Node(p) | Ast::Variable(p, _) => {
+                        p == flow
+                            || p.strip_prefix(flow)
+                                .is_some_and(|tail| tail.starts_with('/'))
+                    }
+                    _ => false,
+                });
+                if references {
+                    let compiled = self.bind_parsed(id, parsed, false)?;
+                    cache.get_or_init(|| compiled);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Local Python parse=True resolves within the owner's own flow. The
     /// definition builder additionally accepts absolute cross-flow references.
     pub fn validate_trigger(
