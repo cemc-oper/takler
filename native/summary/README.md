@@ -5,6 +5,7 @@ path. It does not replace scheduling, since/detail processing, or the public
 `QueryNode` / `QuerySnapshot` interfaces. The main `takler` wheel remains pure
 Python and does not require Rust or this package.
 
+Use a complete Takler checkout including the parent Cargo workspace and lock.
 Build a wheel for the target CPython (3.11 or newer) and platform, then install
 it alongside the corresponding takler checkout/release:
 
