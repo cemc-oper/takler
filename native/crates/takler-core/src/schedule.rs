@@ -38,6 +38,7 @@ impl Engine {
         if !self.begun
             || self.halted
             || node.suspended
+            || (!node.free_time && !node.minutes.is_empty())
             || (node.kind() == Kind::Task
                 && !matches!(node.status, Status::Queued | Status::Aborted))
         {
@@ -111,11 +112,11 @@ impl Engine {
         if !self.begun {
             return Err(Error::State("not begun"));
         }
-        self.reset_subtree(start);
+        self.reset_subtree(start, true);
         Ok(())
     }
 
-    fn reset_subtree(&mut self, start: Id) {
+    fn reset_subtree(&mut self, start: Id, reset_repeat: bool) {
         for id in start..self.nodes[start].end {
             let status = if id != start
                 && self.nodes[id]
@@ -132,6 +133,11 @@ impl Engine {
             node.complete_triggered = false;
             node.free_trigger = false;
             node.free_time = false;
+            if (reset_repeat || id != start)
+                && let Some(repeat) = node.repeat.as_mut()
+            {
+                repeat.reset()
+            }
             for (dst, spec) in node.events.iter_mut().zip(&node.spec.events) {
                 *dst = spec.initial_value
             }
@@ -157,6 +163,11 @@ impl Engine {
                 break;
             }
             self.set_only(id, next);
+            if next == Status::Complete
+                && self.nodes[id].repeat.as_mut().is_some_and(|r| r.advance())
+            {
+                self.reset_subtree(id, false);
+            }
             let Some(parent) = self.nodes[id].parent else {
                 break;
             };

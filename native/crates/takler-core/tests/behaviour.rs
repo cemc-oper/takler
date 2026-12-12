@@ -164,3 +164,36 @@ fn control_batch_is_ordered_and_force_checks_the_entire_subtree() {
     e.control("/f/b", Run { force: false }).unwrap();
     assert_eq!(e.node("/f/b").unwrap().execution().try_no, 2);
 }
+
+#[test]
+fn minute_latch_and_leap_day_rollover() {
+    use takler_core::{Control, Dependency, Value::Integer};
+    let mut e = build(json!([{"type_id":"takler.flow","name":"f",
+        "limits":[{"name":"slot","limit":1}],
+        "repeat":{"type_id":"takler.repeat.date","name":"YMD","start_date":"20280228","end_date":"20280301"},
+        "children":[{"name":"work","type_id":"takler.task","times":[{"time":"09:10"}],"in_limits":[{"limit_name":"slot"}]}]
+    }]));
+    let task = "/f/work";
+    e.update_calendar("/f", 9, 10).unwrap();
+    e.begin().unwrap();
+    e.update_calendar("/f", 9, 11).unwrap();
+    assert!(e.scan().is_empty());
+    e.control("/f", Control::Suspend).unwrap();
+    e.update_calendar("/f", 9, 10).unwrap();
+    e.update_calendar("/f", 9, 11).unwrap();
+    e.control("/f", Control::Resume).unwrap();
+    for (i, date) in [20280228, 20280229, 20280301].into_iter().enumerate() {
+        assert_eq!(e.parameter(task, "YMD").unwrap(), Some(&Integer(date)));
+        if i > 0 {
+            assert!(e.scan().is_empty());
+            e.control(task, Control::Free(Dependency::Time)).unwrap();
+        }
+        assert_eq!(e.scan(), [task]);
+        assert_eq!(e.node(task).unwrap().execution().try_no, 1);
+        e.report(task, i as u64 + 1, Report::Complete).unwrap();
+        assert_eq!(e.usage("/f", "slot").unwrap().0, 0);
+    }
+    assert_eq!(e.node("/f").unwrap().status(), Status::Complete);
+    e.requeue("/f").unwrap();
+    assert_eq!(e.parameter(task, "YMD").unwrap(), Some(&Integer(20280228)));
+}

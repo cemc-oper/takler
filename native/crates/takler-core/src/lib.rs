@@ -1,6 +1,7 @@
 //! Deterministic scheduling operations with explicit inputs and no external I/O.
 #![forbid(unsafe_code)]
 
+mod calendar;
 mod control;
 mod execution;
 pub use control::{Control, Dependency};
@@ -82,6 +83,8 @@ pub struct Node {
     suspended: bool,
     free_trigger: bool,
     free_time: bool,
+    minutes: Vec<u16>,
+    repeat: Option<calendar::Repeat>,
     events: Vec<bool>,
     meters: Vec<i64>,
     resources: Vec<(Id, String, u32)>,
@@ -203,6 +206,8 @@ impl Engine {
             return Err(invalid(&path, "invalid_meter"));
         }
         self.nodes.push(Node {
+            minutes: calendar::minutes(&path, &spec.times)?,
+            repeat: calendar::repeat(&path, spec.repeat.as_ref())?,
             events: spec.events.iter().map(|v| v.initial_value).collect(),
             meters: spec.meters.iter().map(|v| v.min_value).collect(),
             path,
@@ -302,6 +307,9 @@ impl Engine {
             let node = &self.nodes[id];
             if let Some(p) = node.spec.user_parameters.iter().find(|p| p.name == name) {
                 return Ok(Some(&p.value));
+            }
+            if let Some(r) = node.repeat.as_ref().filter(|r| r.name == name) {
+                return Ok(Some(&r.value));
             }
             cursor = node.parent;
         }

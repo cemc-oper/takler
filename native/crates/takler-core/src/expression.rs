@@ -37,6 +37,7 @@ enum Term {
     State(Id),
     Event(Id, usize),
     Meter(Id, usize),
+    Repeat(Id),
     Literal(Scalar),
     Binary(Box<Term>, Op, Box<Term>),
 }
@@ -80,6 +81,9 @@ impl Term {
             Self::State(i) => Scalar::State(e.nodes[*i].status),
             Self::Event(i, v) => Scalar::Number(e.nodes[*i].events[*v].into()),
             Self::Meter(i, v) => Scalar::Number(e.nodes[*i].meters[*v]),
+            Self::Repeat(i) => {
+                Scalar::Number(e.nodes[*i].repeat.as_ref().expect("bound repeat").number())
+            }
             Self::Literal(v) => v.clone(),
             Self::Binary(a, Op::Add, b) => match (a.read(e), b.read(e)) {
                 (Scalar::Number(x), Scalar::Number(y)) => {
@@ -159,6 +163,13 @@ impl Engine {
                 Value::Integer(n) => Scalar::Number(*n),
                 v => Scalar::Other(v.clone()),
             }));
+        }
+        if self.nodes[id]
+            .repeat
+            .as_ref()
+            .is_some_and(|r| r.name == name)
+        {
+            return Ok(Term::Repeat(id));
         }
         Err(invalid(&self.nodes[owner].path, "unresolved_reference"))
     }

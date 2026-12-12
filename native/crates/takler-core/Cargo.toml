@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono = { version = "0.4.42", default-features = false, features = ["alloc"] }
 serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
