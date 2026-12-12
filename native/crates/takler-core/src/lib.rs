@@ -1,7 +1,9 @@
 //! Deterministic scheduling operations with explicit inputs and no external I/O.
 #![forbid(unsafe_code)]
 
+mod admission;
 mod calendar;
+pub use admission::{Decision, decide};
 mod dispatch;
 pub use dispatch::{Outcome, Slice, Ticket};
 mod control;

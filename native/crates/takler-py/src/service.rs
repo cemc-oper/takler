@@ -1,0 +1,63 @@
+//! Command decisions over immutable observations of the service's live nodes.
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use takler_core::{Decision, Status, decide};
+
+type Candidate = (
+    bool,
+    u8,
+    bool,
+    Option<bool>,
+    Option<bool>,
+    Option<bool>,
+    Option<bool>,
+);
+pub fn status(value: u8) -> PyResult<Status> {
+    match value {
+        1 => Ok(Status::Unknown),
+        2 => Ok(Status::Complete),
+        3 => Ok(Status::Queued),
+        4 => Ok(Status::Submitted),
+        5 => Ok(Status::Active),
+        6 => Ok(Status::Aborted),
+        _ => Err(PyValueError::new_err("invalid node status")),
+    }
+}
+
+#[pyfunction]
+fn select(candidates: Vec<Candidate>) -> PyResult<(usize, &'static str)> {
+    let count = candidates.len();
+    if count == 0 {
+        return Err(PyValueError::new_err("empty scheduling slice"));
+    }
+    for (index, (task, state, paused, time, complete, trigger, capacity)) in
+        candidates.into_iter().enumerate()
+    {
+        let action = match decide(
+            task,
+            status(state)?,
+            paused,
+            time,
+            || complete,
+            || trigger,
+            || capacity,
+        ) {
+            Decision::Skip => continue,
+            Decision::Submit => "submit",
+            Decision::Complete => "complete",
+            Decision::Descend => "descend",
+            Decision::Capacity => "capacity",
+            Decision::Trigger => "trigger",
+            Decision::Completion => "completion",
+            Decision::Time => "time",
+        };
+        return Ok((index + 1, action));
+    }
+    Ok((count, "skip"))
+}
+
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("SERVICE_API", 1)?;
+    m.add_function(wrap_pyfunction!(select, m)?)?;
+    Ok(())
+}

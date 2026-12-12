@@ -76,15 +76,13 @@ impl Engine {
                 self.round = None;
                 return Ok(Slice::Done);
             };
-            if !self.allows(id) {
+            let action = self.admission(id);
+            if matches!(action, crate::Decision::Skip | crate::Decision::Complete) {
                 self.round.as_mut().unwrap().start = self.nodes[id].end;
                 continue;
             }
-            let node = &self.nodes[id];
-            if node.kind() == Kind::Task
-                && node.status == Status::Queued
-                && self.capacity_available(id)
-            {
+            if action == crate::Decision::Submit {
+                let node = &self.nodes[id];
                 self.last_attempt += 1;
                 let ticket = Ticket {
                     path: node.path.clone(),

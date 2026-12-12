@@ -46,6 +46,7 @@ from takler.server.batch import batch_targets
 from takler.server.run_effect import initialize as _initialize_run_effect
 from takler.server.zombie import ChildAction, ZombieDetector
 from takler.server.query_changes import QueryChanges
+from takler.server.core_backend import select_backend
 
 
 logger = get_logger("server.scheduler")
@@ -81,6 +82,7 @@ class Scheduler:
         zombie_detector: Optional[ZombieDetector] = None,
         query_redacted_parameters: tuple[str, ...] = (),
     ):
+        self.core_backend = select_backend()
         self.query_redacted_parameters = query_redacted_parameters
         self.query_state_lock = asyncio.Lock()
         self.query_revision = 0
@@ -180,9 +182,11 @@ class Scheduler:
                         try:
                             slice_started = time.monotonic()
                             complete = False
-                            for _ in range(FLOW_SCAN_SLICE_NODES):
+                            remaining = FLOW_SCAN_SLICE_NODES
+                            while remaining > 0:
+                                self.core_backend.budget = remaining
                                 try:
-                                    next(steps)
+                                    remaining -= next(steps) or 1
                                 except StopIteration:
                                     complete = True
                                     break
@@ -284,6 +288,13 @@ class Scheduler:
             self.fatal_shutdown()
 
     def _process_flow(self, name: str, flow: Flow, time_now: datetime.datetime):
+        if self.core_backend.native is not None:
+            for _ in self._flow_work(name, flow, time_now):
+                pass
+            return
+        self._process_python_flow(name, flow, time_now)
+
+    def _process_python_flow(self, name: str, flow: Flow, time_now: datetime.datetime):
         """Process a single flow: update its calendar and resolve dependencies.
 
         This encapsulates the per-flow work that was previously spread across
@@ -327,6 +338,9 @@ class Scheduler:
         flow.resolve_dependencies()
 
     def _flow_work(self, name: str, flow: Flow, time_now: datetime.datetime):
+        return self.core_backend.flow_work(self, name, flow, time_now)
+
+    def _python_flow_work(self, name: str, flow: Flow, time_now: datetime.datetime):
         """Visit built-in flow nodes incrementally on the single writer.
 
         Extension overrides keep their existing synchronous contract. A hook

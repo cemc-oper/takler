@@ -33,27 +33,34 @@ impl Engine {
             })
     }
 
-    pub(super) fn allows(&mut self, id: Id) -> bool {
+    pub(super) fn admission(&mut self, id: Id) -> crate::Decision {
+        use crate::Decision;
         let node = &self.nodes[id];
-        if !self.started(id)
-            || self.halted
-            || node.suspended
-            || (!node.free_time && !node.minutes.is_empty())
-            || (node.kind() == Kind::Task
-                && !matches!(node.status, Status::Queued | Status::Aborted))
-        {
-            return false;
-        }
-        if node
-            .complete
-            .as_ref()
-            .is_some_and(|expr| expr.evaluate(self))
-        {
+        let action = crate::decide(
+            node.kind() == Kind::Task,
+            node.status,
+            !self.started(id) || self.halted || node.suspended,
+            Some(node.free_time || node.minutes.is_empty()),
+            || {
+                Some(
+                    node.complete
+                        .as_ref()
+                        .is_some_and(|expr| expr.evaluate(self)),
+                )
+            },
+            || {
+                Some(
+                    node.free_trigger
+                        || node.trigger.as_ref().is_none_or(|expr| expr.evaluate(self)),
+                )
+            },
+            || Some(self.capacity_available(id)),
+        );
+        if action == Decision::Complete {
             self.nodes[id].complete_triggered = true;
             self.transition(id, Status::Complete);
-            return false;
         }
-        node.free_trigger || node.trigger.as_ref().is_none_or(|expr| expr.evaluate(self))
+        action
     }
 
     /// Visit in definition order. The offline executor accepts each submission
