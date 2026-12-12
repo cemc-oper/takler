@@ -28,3 +28,11 @@ The reference run used `TAKLER_TEST_REFERENCE=1` and `PYTHONPATH` pointing to th
 | Init and complete next | complete | complete | none |
 
 Each task started exactly once. Snapshot attempt IDs matched the live objects. The service kept the same registry when loading into an empty tree. Startup did not require a separately managed process.
+
+## Cross-flow writes and authorization
+
+A preloaded flow and a client-loaded flow share one token. The test suspends the consumer locally, observes it over the socket, resumes remotely and completes the original task locally. The remote task starts once after the token is returned. A stale completion returns 32 and a cross-flow meter update returns 15. Neither changes the target or its reservation. Both transports passed against the pinned reference and the candidate.
+
+An initial run exposed three concurrent-observer errors during TLS and authentication checks. The candidate now serializes access to each Rust engine. A detached scan releases its guard before reacquiring the GIL. The host converts Python input and runs callbacks outside that guard. A regression reads live fields 3,000 times on another thread during 80 passes. This guarantees individual reads and ordered native mutations. Use the fixed query API for a consistent multi-field view, and perform application mutations on the server loop.
+
+After the fix, 598 checks passed across the service binding, authentication, audit, handlers, zombie, TLS, real HTTP and gRPC groups. The subsequent paired run also passed the new cross-flow and observer tests. These are compatibility checks against existing policy, without an independent security assessment.

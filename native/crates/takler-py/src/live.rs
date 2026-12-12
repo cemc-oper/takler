@@ -4,6 +4,8 @@ use crate::exception;
 use pyo3::prelude::*;
 use serde::Deserialize;
 use std::collections::HashSet;
+type Changes = Vec<(String, Vec<&'static str>, bool)>;
+use std::sync::{Mutex, MutexGuard};
 use takler_core::{
     ChildCredential, ChildIdentity, ChildMessage, Cursor, Definition, Engine, Error, NodeKey,
     Outcome, Report, Slice, Ticket,
@@ -39,8 +41,22 @@ struct Layout {
     deferred: Vec<(usize, bool, String)>,
 }
 
-#[pyclass(module = "takler_core_native")]
-pub struct LiveCore {
+// PyO3's exclusive borrow fails immediately when a Python observer reads a
+// field while the scheduler runs without the GIL. Serialize access per Bunch.
+// The detached operations take and drop their guard entirely inside detach.
+// Convert Python values outside the guard so an extension can reenter safely.
+#[pyclass(frozen, module = "takler_core_native")]
+pub struct LiveCore(Mutex<LiveState>);
+
+impl LiveCore {
+    pub(super) fn state(&self) -> PyResult<MutexGuard<'_, LiveState>> {
+        self.0
+            .lock()
+            .map_err(|_| exception(Error::State("core lock poisoned")))
+    }
+}
+
+pub(super) struct LiveState {
     pub(super) engine: Engine,
     hooks: HashSet<NodeKey>,
     pools: Vec<String>,
@@ -50,7 +66,7 @@ pub struct LiveCore {
     pub(super) output_bytes: u64,
 }
 
-impl LiveCore {
+impl LiveState {
     fn from_layout(layout: Layout, bytes: usize, old: Option<&Self>) -> Result<Self, Error> {
         let mut engine = Engine::from_builder(layout.definition)?;
         if !layout.flat.is_empty() {
@@ -152,95 +168,101 @@ impl LiveCore {
         py.detach(|| {
             let layout = serde_json::from_slice(raw)
                 .map_err(|_| pyo3::exceptions::PyValueError::new_err("invalid private layout"))?;
-            Self::from_layout(layout, raw.len(), old).map_err(exception)
+            let prior = old.map(Self::state).transpose()?;
+            let state =
+                LiveState::from_layout(layout, raw.len(), prior.as_deref()).map_err(exception)?;
+            Ok(Self(Mutex::new(state)))
         })
     }
 
-    fn read(
-        &mut self,
-        py: Python<'_>,
-        index: usize,
-        name: &str,
-        pos: usize,
-    ) -> PyResult<Py<PyAny>> {
-        self.calls += 1;
-        let v = if index == self.keys.len() {
-            let (_, pool) = self.limit(index, pos)?;
+    fn read(&self, py: Python<'_>, index: usize, name: &str, pos: usize) -> PyResult<Py<PyAny>> {
+        let mut guard = self.state()?;
+        let s = &mut *guard;
+        s.calls += 1;
+        let v = if index == s.keys.len() {
+            let (_, pool) = s.limit(index, pos)?;
             match name {
-                "limit" => serde_json::json!(self.engine.bunch_capacity(&pool).map_err(exception)?),
-                "value" => serde_json::json!(self.engine.usage("/", &pool).map_err(exception)?.0),
+                "limit" => serde_json::json!(s.engine.bunch_capacity(&pool).map_err(exception)?),
+                "value" => serde_json::json!(s.engine.usage("/", &pool).map_err(exception)?.0),
                 "node_paths" => {
-                    serde_json::json!(self.engine.usage("/", &pool).map_err(exception)?.1)
+                    serde_json::json!(s.engine.usage("/", &pool).map_err(exception)?.1)
                 }
                 _ => return Err(exception(Error::State("invalid root field"))),
             }
         } else {
-            self.local_field(self.key(index)?, name, pos)
-                .map_err(exception)?
+            s.local_field(s.key(index)?, name, pos).map_err(exception)?
         };
-        self.output_bytes += v.as_str().map_or(8, str::len) as u64;
+        s.output_bytes += v.as_str().map_or(8, str::len) as u64;
+        drop(guard);
         crate::fields::python(py, v)
     }
     fn write(
-        &mut self,
+        &self,
         index: usize,
         name: &str,
         pos: usize,
         value: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        self.calls += 1;
-        if name == "value" || name == "limit" && index == self.keys.len() {
-            let (owner, pool) = self.limit(index, pos)?;
+        let v = crate::fields::scalar(value)?;
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        if name == "value" || name == "limit" && index == s.keys.len() {
+            let (owner, pool) = s.limit(index, pos)?;
+            let tokens = match v {
+                takler_core::Value::Integer(n) => u32::try_from(n).ok(),
+                takler_core::Value::Unsigned(n) => u32::try_from(n).ok(),
+                _ => None,
+            }
+            .ok_or_else(|| exception(Error::State("invalid limit value")))?;
             return if name == "value" {
-                self.engine
-                    .edit_usage(owner, &pool, "value", "", value.extract()?)
+                s.engine
+                    .edit_usage(owner, &pool, "value", "", tokens)
                     .map_err(exception)
             } else {
-                self.engine
-                    .set_capacity("/", &pool, value.extract()?)
-                    .map_err(exception)
+                s.engine.set_capacity("/", &pool, tokens).map_err(exception)
             };
         }
-        let v = crate::fields::scalar(value)?;
-        self.input_bytes += match &v {
+        s.input_bytes += match &v {
             takler_core::Value::Text(s) => s.len() as u64,
             _ => 8,
         };
-        self.engine
-            .set_local_field(self.key(index)?, name, pos, v)
+        s.engine
+            .set_local_field(s.key(index)?, name, pos, v)
             .map_err(exception)
     }
 
     fn edit_limit(
-        &mut self,
+        &self,
         index: usize,
         pos: usize,
         op: &str,
         path: &str,
         tokens: u32,
     ) -> PyResult<()> {
-        self.calls += 1;
-        let (owner, pool) = self.limit(index, pos)?;
-        self.engine
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        let (owner, pool) = s.limit(index, pos)?;
+        s.engine
             .edit_usage(owner, &pool, op, path, tokens)
             .map_err(exception)
     }
 
-    fn commit(&mut self) -> Vec<(String, Vec<&'static str>, bool)> {
-        self.calls += 1;
-        self.engine
+    fn commit(&self) -> PyResult<Changes> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        Ok(s.engine
             .commit()
             .into_iter()
             .flat_map(|b| b.changes)
             .map(|c| {
-                self.output_bytes += c.path.len() as u64;
+                s.output_bytes += c.path.len() as u64;
                 (
                     c.path,
                     c.fields.groups().collect(),
                     c.fields.contains(takler_core::Fields::STRUCTURE),
                 )
             })
-            .collect()
+            .collect())
     }
 
     /// One synchronous operation. The Python call returns before hooks or
@@ -248,7 +270,7 @@ impl LiveCore {
     #[pyo3(signature = (index, operation, flag=false, status=0, at="", real=""))]
     #[allow(clippy::too_many_arguments)]
     fn command(
-        &mut self,
+        &self,
         py: Python<'_>,
         index: usize,
         operation: &str,
@@ -257,60 +279,60 @@ impl LiveCore {
         at: &str,
         real: &str,
     ) -> PyResult<Option<bool>> {
-        use takler_core::{Control, Dependency};
-        self.calls += 1;
-        let key = self.key(index)?;
-        let path = self
-            .engine
-            .lookup(key)
-            .map_err(exception)?
-            .path()
-            .to_owned();
-        let e = &mut self.engine;
-        let status = (status != 0)
-            .then(|| crate::service::status(status))
-            .transpose()?;
         py.detach(|| {
-            match operation {
-                "begin" => e.begin_at(Some(&path), flag, at, real)?,
-                "tick" => e.tick(&path, at)?,
-                "reset" => e.reset_node(key, flag)?,
-                "suspend" => e.control(&path, Control::Suspend)?,
-                "resume" => e.control(&path, Control::Resume)?,
-                "status_only" => {
-                    e.set_raw_status(key, status.ok_or(Error::State("missing status"))?)?
+            let s = &mut *self.state()?;
+            use takler_core::{Control, Dependency};
+            s.calls += 1;
+            let key = s.key(index)?;
+            let path = s.engine.lookup(key).map_err(exception)?.path().to_owned();
+            let e = &mut s.engine;
+            let status = (status != 0)
+                .then(|| crate::service::status(status))
+                .transpose()?;
+            (|| {
+                match operation {
+                    "begin" => e.begin_at(Some(&path), flag, at, real)?,
+                    "tick" => e.tick(&path, at)?,
+                    "reset" => e.reset_node(key, flag)?,
+                    "suspend" => e.control(&path, Control::Suspend)?,
+                    "resume" => e.control(&path, Control::Resume)?,
+                    "status_only" => {
+                        e.set_raw_status(key, status.ok_or(Error::State("missing status"))?)?
+                    }
+                    "status" => {
+                        e.set_status(key, status.ok_or(Error::State("missing status"))?, flag)?
+                    }
+                    "force" => e.control(
+                        &path,
+                        Control::Force {
+                            status: status.ok_or(Error::State("missing status"))?,
+                            recursive: flag,
+                        },
+                    )?,
+                    "dependencies" => return e.check_dependencies(key).map(Some),
+                    "time" | "trigger" | "all" => e.control(
+                        &path,
+                        Control::Free(match operation {
+                            "time" => Dependency::Time,
+                            "trigger" => Dependency::Trigger,
+                            _ => Dependency::All,
+                        }),
+                    )?,
+                    _ => return Err(Error::State("unknown local command")),
                 }
-                "status" => {
-                    e.set_status(key, status.ok_or(Error::State("missing status"))?, flag)?
-                }
-                "force" => e.control(
-                    &path,
-                    Control::Force {
-                        status: status.ok_or(Error::State("missing status"))?,
-                        recursive: flag,
-                    },
-                )?,
-                "dependencies" => return e.check_dependencies(key).map(Some),
-                "time" | "trigger" | "all" => e.control(
-                    &path,
-                    Control::Free(match operation {
-                        "time" => Dependency::Time,
-                        "trigger" => Dependency::Trigger,
-                        _ => Dependency::All,
-                    }),
-                )?,
-                _ => return Err(Error::State("unknown local command")),
-            }
-            Ok(None)
+                Ok(None)
+            })()
+            .map_err(exception)
         })
-        .map_err(exception)
     }
 
-    fn service(&self) -> (Vec<&'static str>, bool, bool) {
+    fn service(&self) -> PyResult<(Vec<&'static str>, bool, bool)> {
+        let s = &mut *self.state()?;
         use takler_core::HaltCause::*;
-        let s = self.engine.service();
-        (
-            s.causes()
+        let state = s.engine.service();
+        Ok((
+            state
+                .causes()
                 .iter()
                 .map(|cause| match cause {
                     Manual => "manual",
@@ -318,12 +340,13 @@ impl LiveCore {
                     CheckpointFailure => "checkpoint_failure",
                 })
                 .collect(),
-            s.halted(),
-            s.stopping(),
-        )
+            state.halted(),
+            state.stopping(),
+        ))
     }
 
-    fn set_service(&mut self, causes: Vec<String>, halted: bool, stopping: bool) -> PyResult<()> {
+    fn set_service(&self, causes: Vec<String>, halted: bool, stopping: bool) -> PyResult<()> {
+        let s = &mut *self.state()?;
         use takler_core::HaltCause::*;
         let causes = causes
             .iter()
@@ -334,110 +357,132 @@ impl LiveCore {
                 _ => Err(exception(Error::State("unknown halt cause"))),
             })
             .collect::<PyResult<_>>()?;
-        self.engine
+        s.engine
             .configure_service(causes, halted, stopping)
             .map_err(exception)
     }
 
-    fn walk(&mut self, index: usize) -> PyResult<Walk> {
-        self.calls += 1;
-        let flow = self.engine.lookup(self.key(index)?).map_err(exception)?;
+    fn walk(&self, index: usize) -> PyResult<Walk> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        let flow = s.engine.lookup(s.key(index)?).map_err(exception)?;
         Ok(Walk {
-            cursor: self.engine.flow_cursor(flow.path()).map_err(exception)?,
+            cursor: s.engine.flow_cursor(flow.path()).map_err(exception)?,
         })
     }
 
     fn visit(
-        &mut self,
+        &self,
         py: Python<'_>,
         walk: &mut Walk,
         budget: usize,
     ) -> PyResult<(usize, &'static str, String)> {
-        self.calls += 1;
-        let (progress, host) = py
-            .detach(|| {
-                self.engine
-                    .visit_hosted(&mut walk.cursor, budget, |key| self.hooks.contains(&key))
-            })
-            .map_err(exception)?;
-        let (op, path) = if let Some(key) = host {
-            (
-                "host",
-                self.engine
-                    .lookup(key)
-                    .map_err(exception)?
-                    .path()
-                    .to_owned(),
-            )
-        } else {
-            match progress.action {
-                Slice::Yield => ("yield", String::new()),
-                Slice::Done => ("done", String::new()),
-                Slice::Submit(t) => ("submit", t.path),
-            }
-        };
-        self.output_bytes += (8 + op.len() + path.len()) as u64;
-        Ok((progress.visited, op, path))
+        py.detach(|| {
+            let s = &mut *self.state()?;
+            s.calls += 1;
+            let (progress, host) = s
+                .engine
+                .visit_hosted(&mut walk.cursor, budget, |key| s.hooks.contains(&key))
+                .map_err(exception)?;
+            let (op, path) = if let Some(key) = host {
+                (
+                    "host",
+                    s.engine.lookup(key).map_err(exception)?.path().to_owned(),
+                )
+            } else {
+                match progress.action {
+                    Slice::Yield => ("yield", String::new()),
+                    Slice::Done => ("done", String::new()),
+                    Slice::Submit(t) => ("submit", t.path),
+                }
+            };
+            s.output_bytes += (8 + op.len() + path.len()) as u64;
+            Ok((progress.visited, op, path))
+        })
     }
 
     fn prepare(
-        &mut self,
+        &self,
         index: usize,
         generation: &str,
         attempt: String,
         password: String,
     ) -> PyResult<u64> {
-        self.calls += 1;
-        self.input_bytes += (generation.len() + attempt.len() + password.len()) as u64;
-        let key = self.key(index)?;
-        let ticket = self.engine.prepare_host_action(key).map_err(exception)?;
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        s.input_bytes += (generation.len() + attempt.len() + password.len()) as u64;
+        let key = s.key(index)?;
+        let ticket = s.engine.prepare_host_action(key).map_err(exception)?;
         let details = takler_core::AttemptDetails {
             attempt_id: Some(attempt),
             password: Some(takler_core::JobPassword::new(password)),
             ..Default::default()
         };
-        if let Err(error) = self.engine.prepare_identity(&ticket, generation, details) {
-            self.engine.cancel_preparation(&ticket).map_err(exception)?;
+        if let Err(error) = s.engine.prepare_identity(&ticket, generation, details) {
+            s.engine.cancel_preparation(&ticket).map_err(exception)?;
             return Err(exception(error));
         }
         Ok(ticket.attempt)
     }
-    fn authorize(&mut self, index: usize, serial: u64) -> PyResult<()> {
-        self.calls += 1;
-        self.engine
-            .authorize(&self.ticket(index, serial)?)
+    fn authorize(&self, index: usize, serial: u64) -> PyResult<()> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        s.engine
+            .authorize(&s.ticket(index, serial)?)
             .map_err(exception)
     }
-    fn pending(&self) -> bool {
-        self.engine.preparing()
+    fn pending(&self) -> PyResult<bool> {
+        let s = &mut *self.state()?;
+        Ok(s.engine.preparing())
     }
 
-    fn release(&mut self, index: usize, serial: u64, rollback: bool) -> PyResult<()> {
-        self.calls += 1;
-        let key = self.key(index)?;
-        if let Some(ticket) = self.engine.host_ticket(key).cloned()
-            && (serial == ticket.attempt || serial == 0 && !self.engine.preparing())
+    fn release(&self, index: usize, serial: u64, rollback: bool) -> PyResult<()> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        let key = s.key(index)?;
+        if let Some(ticket) = s.engine.host_ticket(key).cloned()
+            && (serial == ticket.attempt || serial == 0 && !s.engine.preparing())
         {
-            self.engine
+            s.engine
                 .release_host_action(&ticket, rollback)
                 .map_err(exception)?;
         }
         Ok(())
     }
 
-    fn settled(&mut self, index: usize, reason: Option<String>) -> PyResult<bool> {
-        self.calls += 1;
-        let key = self.key(index)?;
-        let Some(ticket) = self.engine.host_ticket(key).cloned() else {
+    fn settled(&self, index: usize, reason: Option<String>) -> PyResult<bool> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        let key = s.key(index)?;
+        let Some(ticket) = s.engine.host_ticket(key).cloned() else {
             return Ok(false);
         };
         let outcome = reason.map_or(Outcome::Submitted, Outcome::NotStarted);
-        self.engine.settle(&ticket, outcome).map_err(exception)?;
+        s.engine.settle(&ticket, outcome).map_err(exception)?;
         Ok(true)
     }
 
+    /// Check the currently attached attempt in one read before zombie handling.
+    /// The child command itself rechecks the identity at the mutation boundary.
+    fn accepts(&self, index: usize, attempt: &str) -> PyResult<bool> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        let n = s.engine.lookup(s.key(index)?).map_err(exception)?;
+        let expected = n
+            .execution()
+            .details
+            .as_deref()
+            .and_then(|d| d.attempt_id.as_deref());
+        Ok(takler_core::accepts_report(
+            n.status(),
+            true,
+            expected,
+            attempt,
+        ))
+    }
+
     fn report(
-        &mut self,
+        &self,
         index: usize,
         generation: &str,
         attempt: &str,
@@ -445,15 +490,16 @@ impl LiveCore {
         detail: String,
         when: String,
     ) -> PyResult<()> {
-        self.calls += 1;
-        let task = self.key(index)?;
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        let task = s.key(index)?;
         let report = match kind {
             "init" => Report::Init { task_id: detail },
             "complete" => Report::Complete,
             "abort" => Report::Abort { reason: detail },
             _ => return Err(exception(Error::State("invalid report"))),
         };
-        self.engine
+        s.engine
             .apply_child(
                 ChildIdentity {
                     task,
@@ -469,32 +515,34 @@ impl LiveCore {
             .map_err(exception)
     }
 
-    fn paths(&mut self) -> Vec<String> {
-        self.calls += 1;
-        let paths: Vec<_> = self
+    fn paths(&self) -> PyResult<Vec<String>> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        let paths: Vec<_> = s
             .engine
             .nodes()
             .map(|node| node.path().to_owned())
             .collect();
-        self.output_bytes += paths.iter().map(|p| p.len() as u64).sum::<u64>();
-        paths
+        s.output_bytes += paths.iter().map(|p| p.len() as u64).sum::<u64>();
+        Ok(paths)
     }
 
-    fn ready(&mut self, index: usize) -> PyResult<bool> {
-        self.calls += 1;
-        self.engine.can_reserve(self.key(index)?).map_err(exception)
+    fn ready(&self, index: usize) -> PyResult<bool> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        s.engine.can_reserve(s.key(index)?).map_err(exception)
     }
 
-    fn evaluate(&mut self, index: usize, complete: bool) -> PyResult<bool> {
-        self.calls += 1;
-        let key = self.key(index)?;
-        let path = self.engine.lookup(key).map_err(exception)?.path();
-        self.engine
-            .evaluate_trigger(path, complete)
-            .map_err(exception)
+    fn evaluate(&self, index: usize, complete: bool) -> PyResult<bool> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        let key = s.key(index)?;
+        let path = s.engine.lookup(key).map_err(exception)?.path();
+        s.engine.evaluate_trigger(path, complete).map_err(exception)
     }
 
-    fn counts(&self) -> (u64, u64, u64) {
-        (self.calls, self.input_bytes, self.output_bytes)
+    fn counts(&self) -> PyResult<(u64, u64, u64)> {
+        let s = &mut *self.state()?;
+        Ok((s.calls, s.input_bytes, s.output_bytes))
     }
 }

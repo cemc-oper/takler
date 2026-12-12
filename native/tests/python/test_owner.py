@@ -1,6 +1,8 @@
 """The selected core is per server and no deployment switch occurs implicitly."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from threading import Barrier
 from types import SimpleNamespace
 import sys
 
@@ -113,3 +115,30 @@ def test_root_pool_is_shared_and_manual_edits_use_the_engine(monkeypatch):
     assert pool.value == 2 and pool.node_paths == {"/f/job"}
     task.complete()
     assert not pool.value and not pool.node_paths
+
+
+def test_foreign_observer_can_read_while_scheduler_releases_gil(monkeypatch):
+    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    for index in range(150):
+        flow.add_task("t" + str(index)).suspend()
+    flow.begin()
+    scheduler = Scheduler(bunch)
+    barrier = Barrier(2, timeout=4)
+
+    def observe():
+        barrier.wait()
+        for i in range(3000):
+            task = flow.children[i % len(flow.children)]
+            assert task.state.suspended
+            assert task.try_no == 0
+            assert bunch.server_state.status is ServerStatus.running
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        observer = pool.submit(observe)
+        barrier.wait()
+        for _ in range(80):
+            scheduler._process_flow("f", flow, datetime.now())
+        observer.result(timeout=6)
+    assert not scheduler.core_backend.tree.core.pending()

@@ -1,5 +1,5 @@
 //! Convert private scalar values, independently of the public query codecs.
-use crate::live::LiveCore;
+use crate::live::LiveState;
 use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 use pyo3::types::PyBool;
@@ -47,7 +47,7 @@ pub(crate) fn python(py: Python<'_>, v: Value) -> PyResult<Py<PyAny>> {
     }
 }
 
-impl LiveCore {
+impl LiveState {
     /// Scalar reads and sorted holder snapshots, never an exported mutable node.
     pub fn local_field(&self, key: NodeKey, name: &str, pos: usize) -> Result<Value, Error> {
         let n = self.engine.lookup(key)?;

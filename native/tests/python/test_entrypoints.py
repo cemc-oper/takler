@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import os
+from uuid import uuid4
 
 import pytest
 
@@ -170,3 +171,82 @@ def test_preloaded_and_empty_service_have_the_same_trace(
         assert await scenario(True) == await scenario(False)
 
     asyncio.run(asyncio.wait_for(compare(), timeout=20))
+
+
+@pytest.mark.parametrize("transport", ["grpc", "http"])
+def test_shared_token_serializes_local_and_remote_writes(
+    transport, tmp_path, monkeypatch
+):
+    selected = backend(monkeypatch)
+    local = Flow("local")
+    pool = local.add_limit("slots", 1)
+    first = local.add_task("owner")
+    first.add_in_limit("slots")
+    remote = Flow("remote")
+    consumer = remote.add_task("consumer")
+    consumer.add_meter("progress", 0, 100)
+    consumer.add_in_limit("slots", "/local")
+    document = write_flow(remote, tmp_path)
+
+    async def scenario():
+        async with connected(tmp_path, transport, local) as (server, client):
+            bunch = server.bunch
+            local.begin()
+            await until(lambda: first.state.node_status is NodeStatus.submitted)
+            await command(client.run_command_load, document)
+            other = bunch.find_node("/remote/consumer")
+            if selected == "rust":
+                assert (
+                    first._native_ref.tree
+                    is other._native_ref.tree
+                    is bunch._native_tree
+                )
+            await command(client.run_command_begin, "remote")
+            other.suspend()
+            await asyncio.sleep(0.05)
+            assert not other.try_no and pool.node_paths == {first.node_path}
+            snapshot = client.query_client.read_snapshot
+            assert (await asyncio.to_thread(snapshot)).get(other.node_path).suspended
+            await command(client.run_command_resume, [other.node_path])
+            assert not other.state.suspended
+            await asyncio.sleep(0.04)
+            assert not other.try_no and pool.value == 1
+            before = first.to_dict()
+            await command(
+                client.run_command_complete, first.node_path, str(uuid4()), expected=32
+            )
+            assert first.to_dict() == before and pool.node_paths == {first.node_path}
+            first.init("local-worker")
+            first.complete()
+            await until(lambda: other.state.node_status is NodeStatus.submitted)
+            assert first.try_no == other.try_no == 1
+            assert pool.node_paths == {other.node_path} and pool.value == 1
+            await command(
+                client.run_command_init, other.node_path, "worker", other.attempt_id
+            )
+            await command(
+                client.run_command_meter,
+                other.node_path,
+                "progress",
+                "7",
+                other.attempt_id,
+            )
+            assert other.find_meter("progress").value == 7
+            before = other.to_dict()
+            await command(
+                client.run_command_meter,
+                other.node_path,
+                "progress",
+                "9",
+                first.attempt_id,
+                first.node_path,
+                expected=15,
+            )
+            assert other.to_dict() == before
+            await command(
+                client.run_command_complete, other.node_path, other.attempt_id
+            )
+            assert not pool.value and not pool.node_paths
+            assert bunch.get_node_status() is NodeStatus.complete
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=15))

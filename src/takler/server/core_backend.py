@@ -44,6 +44,10 @@ def select_backend(bunch):
         "settled",
         "release",
         "report",
+        "accepts",
+        "pending",
+        "ready",
+        "evaluate",
         "walk",
         "visit",
     ):

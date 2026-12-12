@@ -541,8 +541,11 @@ class Scheduler:
         self._validate_attempt_id(attempt_id)
         attached = self.bunch.find_node(node.node_path) is node
         if self.core_backend.native is not None:
-            accepted = self.core_backend.native.accepts_report(
-                node.state.node_status.value, attached, node.attempt_id, attempt_id
+            ref = node._native() if attached else None
+            accepted = (
+                ref is not None
+                and ref.tree is self.core_backend.tree
+                and ref.tree.core.accepts(ref.index, attempt_id)
             )
         else:
             accepted = (
