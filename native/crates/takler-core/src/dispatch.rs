@@ -158,6 +158,11 @@ impl Engine {
                 break;
             }
         }
+        // The trace protocol records one yield per consumed scheduling slot,
+        // including an exhausted last slot. The host learns Done on the next call.
+        if cursor.count_root && visited == budget && matches!(action, Slice::Done) {
+            action = Slice::Yield;
+        }
         if id < end && !matches!(action, Slice::Done) {
             cursor.next = Some(self.key_at(id));
         }

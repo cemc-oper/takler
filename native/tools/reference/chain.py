@@ -97,7 +97,9 @@ def cases():
 def trace(document, commands, *, record_slices=False):
     bunch = build_definition(document)
     scheduler = Scheduler(bunch)
-    if record_slices and scheduler.core_backend.name != "python":
+    # The pinned pre-migration Scheduler only has a Python writer.
+    backend = getattr(scheduler, "core_backend", None)
+    if record_slices and backend is not None and backend.name != "python":
         raise RuntimeError("shadow capture requires a Python writer")
     flow = bunch.find_flow("chain")
     limit = flow.find_limit("work")

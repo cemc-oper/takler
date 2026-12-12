@@ -21,3 +21,21 @@ The Rust [command enum](../crates/takler-core/src/command.rs) accepts typed obse
 `Changed` and `Unchanged` describe visible records. A successful step can advance a private cursor or produce a ticket with no visible write. `Rejected` means no item succeeded and no state was published. `Partial` preserves earlier writes if a later operation fails and retains individual batch errors. The host handles remote authorization, request parsing, zombie classification, launch effects, checkpoint I/O and audit logging before or after the appropriate scheduling operation. The integer attempt in an offline trace is never accepted as a remote credential.
 
 The [fixed trace](../crates/takler-core/tests/replay.rs) compares all 80 steps. [Command tests](../crates/takler-core/tests/commands.rs) inject explicit clock values, stale identity and inline completion, verify revision boundaries and check partial batches.
+
+## M8 replay evidence
+
+The M8-10 build passed 81 workspace tests. The Python writer at `16e11efc9b09` and the development checkout each passed the 11 focused binding, hook, delayed-callback and shadow tests on CPython 3.14.3. The initial attempt to capture against the original checkout exposed a driver assumption about the optional backend selector. The capture now also accepts the pre-selector Python scheduler. A writer explicitly selecting Rust is rejected. All 80 recorded steps matched. An altered submission fails at the first differing slice. Missing clock, slice or external outcome observations are independently classified as incomplete and never inferred.
+
+The [interleaving generator](../tools/reference/interleave.py) matched 250 generated cases, 3,530 steps and 582 simulated submissions. It includes two flows, shared limits, repeated tasks, time jumps, halts, event and meter changes, control commands and child reports. It compares order, task identity presence, status, repeat, latches, values, total tokens and exact holder paths after each step. The built-in executor has a fixed successful outcome for these generated cases. Separate launch tests inject definite failure and uncertainty. The two earlier differential suites still match 150 structural cases (1,188 steps) and 150 scheduling cases (752 steps).
+
+From the development checkout with the matching `takler-core-native` wheel installed, use a private directory for `PRIVATE`.
+
+```sh
+cargo test --locked --manifest-path native/Cargo.toml --workspace
+cargo build --locked --manifest-path native/Cargo.toml -p takler-core --example interleave --example trace --example tree_trace
+export PYTHONPATH=../../repo/takler/src
+.venv/bin/python -B native/tools/reference/interleave.py --failure "$PRIVATE/interleave-mismatch.json"
+.venv/bin/python -B native/tools/reference/tree.py
+.venv/bin/python -B native/tools/reference/differential.py
+.venv/bin/python -B -m pytest -q native/tests/python/test_{binding,callbacks,hooks,shadow}.py
+```

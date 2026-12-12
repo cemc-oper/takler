@@ -24,6 +24,10 @@ def test_shadow_cannot_execute_and_does_not_guess(monkeypatch):
     with pytest.raises(Incomplete, match="execution outcomes"):
         compare(case)
     part["outcomes"] = saved
+    with pytest.raises(AssertionError, match="submission differs at slice 0"):
+        part["outcomes"] = [["/wrong", "submitted"]]
+        compare(case)
+    part["outcomes"] = saved
     case["steps"][4]["expect"]["used"] = 99
     with pytest.raises(AssertionError, match="step 5 differs in used"):
         compare(case)
