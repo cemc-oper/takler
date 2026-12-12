@@ -34,7 +34,7 @@ impl Engine {
                 .rsplit_once(':')
                 .ok_or(Error::State("expected an event path"))?;
             let id = self.id(owner)?;
-            if !self.begun {
+            if !self.started(id) {
                 return Err(Error::State("not begun"));
             }
             let node = &mut self.nodes[id];
@@ -52,7 +52,7 @@ impl Engine {
             Control::Suspend | Control::Resume => {
                 self.nodes[id].suspended = matches!(action, Control::Suspend)
             }
-            _ if !self.begun => return Err(Error::State("not begun")),
+            _ if !self.started(id) => return Err(Error::State("not begun")),
             Control::Requeue => return self.requeue(path),
             Control::Free(dep) => {
                 let node = &mut self.nodes[id];

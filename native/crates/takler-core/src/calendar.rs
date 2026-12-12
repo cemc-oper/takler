@@ -110,7 +110,7 @@ impl Engine {
         if self.nodes[root].kind() != Kind::Flow || hour >= 24 || minute >= 60 {
             return Err(Error::State("invalid flow time"));
         }
-        if self.begun && !self.halted {
+        if self.started(root) && !self.halted {
             let end = self.nodes[root].end;
             for node in &mut self.nodes[root..end] {
                 node.free_time |= node.minutes.contains(&(hour * 60 + minute))

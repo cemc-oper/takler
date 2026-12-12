@@ -197,3 +197,34 @@ fn minute_latch_and_leap_day_rollover() {
     e.requeue("/f").unwrap();
     assert_eq!(e.parameter(task, "YMD").unwrap(), Some(&Integer(20280228)));
 }
+
+#[test]
+fn replacement_rebinds_external_references_atomically() {
+    use takler_core::Control;
+    let mut e = build(
+        json!([{"type_id":"takler.flow","name":"a","children":[{"name":"first","type_id":"takler.task"}]}]),
+    );
+    e.begin().unwrap();
+    let spec = |name: &str| {
+        serde_json::from_value(json!({"type_id":"takler.flow","name":"a","children":[{"name":name,"type_id":"takler.task"}]})).unwrap()
+    };
+    e.load(serde_json::from_value(json!({"type_id":"takler.flow","name":"b","children":[{"name":"last","type_id":"takler.task","trigger":"/a/first == complete"}]})).unwrap()).unwrap();
+    assert_eq!(e.scan(), ["/a/first"]);
+    assert!(e.replace("/a", spec("first")).is_err());
+    e.report("/a/first", 1, Report::Complete).unwrap();
+    assert!(e.scan().is_empty());
+    e.begin_flow("/b").unwrap();
+    assert!(e.replace("/a", spec("missing")).is_err());
+    assert_eq!(e.node("/a/first").unwrap().status(), Status::Complete);
+    assert_eq!(e.scan(), ["/b/last"]);
+    e.control("/a", Control::Suspend).unwrap();
+    e.replace("/a", spec("first")).unwrap();
+    assert!(e.node("/a").unwrap().suspended());
+    assert!(e.scan().is_empty());
+    assert_ne!(e.node("/a/first").unwrap().generation(), 1);
+    assert!(e.report("/a/first", 1, Report::Complete).is_err());
+    e.report("/b/last", 2, Report::Complete).unwrap();
+    e.control("/a", Control::Resume).unwrap();
+    assert_eq!(e.scan(), ["/a/first"]);
+    assert_eq!(e.node("/a/first").unwrap().execution().attempt, Some(3));
+}

@@ -35,7 +35,7 @@ impl Engine {
 
     fn allows(&mut self, id: Id) -> bool {
         let node = &self.nodes[id];
-        if !self.begun
+        if !self.started(id)
             || self.halted
             || node.suspended
             || (!node.free_time && !node.minutes.is_empty())
@@ -109,14 +109,14 @@ impl Engine {
 
     pub fn requeue(&mut self, path: &str) -> Result<(), Error> {
         let start = self.id(path)?;
-        if !self.begun {
+        if !self.started(start) {
             return Err(Error::State("not begun"));
         }
         self.reset_subtree(start, true);
         Ok(())
     }
 
-    fn reset_subtree(&mut self, start: Id, reset_repeat: bool) {
+    pub(super) fn reset_subtree(&mut self, start: Id, reset_repeat: bool) {
         for id in start..self.nodes[start].end {
             let status = if id != start
                 && self.nodes[id]

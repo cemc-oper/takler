@@ -4,6 +4,7 @@
 mod calendar;
 mod control;
 mod execution;
+mod replace;
 pub use control::{Control, Dependency};
 mod expression;
 use expression::Expression;
@@ -117,7 +118,7 @@ impl Node {
 pub struct Engine {
     nodes: Vec<Node>,
     index: HashMap<String, Id>,
-    begun: bool,
+    begun: std::collections::HashSet<Id>,
     halted: bool,
     parameters: Vec<Parameter>,
     last_attempt: u64,
@@ -136,12 +137,15 @@ impl Engine {
             Kind::Flow => (vec![root], Vec::new()),
             _ => return Err(invalid("/", "unsupported_root")),
         };
+        Self::from_flows(flows, parameters)
+    }
+    fn from_flows(flows: Vec<Spec>, parameters: Vec<Parameter>) -> Result<Self, Error> {
         validate_parameters("/", &parameters)?;
         let mut engine = Self {
             parameters,
             nodes: Vec::new(),
             index: HashMap::new(),
-            begun: false,
+            begun: Default::default(),
             halted: false,
             last_attempt: 0,
         };
@@ -228,6 +232,7 @@ impl Engine {
             limits,
             child_counts: [0; 6],
         });
+        self.nodes[id].child_counts[Status::Unknown as usize] = children.len();
         for child in children {
             self.insert(child, Some(id), generation)?;
         }
@@ -332,25 +337,28 @@ impl Engine {
     pub fn node(&self, path: &str) -> Result<&Node, Error> {
         Ok(&self.nodes[self.id(path)?])
     }
+    fn started(&self, id: Id) -> bool {
+        self.begun.contains(&self.nodes[id].flow)
+    }
+    pub fn begin_flow(&mut self, path: &str) -> Result<(), Error> {
+        let id = self.id(path)?;
+        if self.nodes[id].kind() != Kind::Flow || !self.begun.insert(id) {
+            return Err(Error::State("expected unbegun flow"));
+        }
+        self.reset_subtree(id, true);
+        Ok(())
+    }
+
     pub fn begin(&mut self) -> Result<(), Error> {
-        if self.begun {
+        if !self.begun.is_empty() {
             return Err(Error::State("already begun"));
         }
         for id in 0..self.nodes.len() {
-            let status = if self.nodes[id]
-                .parent
-                .is_some_and(|p| self.nodes[p].status == Status::Complete)
-            {
-                Status::Complete
-            } else {
-                self.nodes[id].spec.default_node_status
-            };
-            self.nodes[id].status = status;
-            if let Some(p) = self.nodes[id].parent {
-                self.nodes[p].child_counts[status as usize] += 1;
+            if self.nodes[id].kind() == Kind::Flow {
+                self.begun.insert(id);
+                self.reset_subtree(id, true);
             }
         }
-        self.begun = true;
         Ok(())
     }
 }
