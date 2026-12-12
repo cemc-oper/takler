@@ -126,15 +126,7 @@ def _construct(data, registry):
     return node
 
 
-@safe_codec
-def build_definition(document, *, registry=None, existing_bunch=None, initialize=None):
-    """Build a detached Flow/Bunch, unbegun by default.
-
-    A trusted ``initialize`` callback may initialize the candidate before any
-    references to the online tree are bound. It must perform no IO or job
-    submission. This is used by replace, which begins its isolated candidate.
-    """
-    registry = registry or get_registry()
+def _construct_document(document, registry):
     if isinstance(document, DefinitionDocument):
         document = document.model_dump(mode="json")
     if isinstance(document, (str, bytes)):
@@ -164,9 +156,21 @@ def build_definition(document, *, registry=None, existing_bunch=None, initialize
                             )
 
         check_types(document.get("root"), {"flow", "bunch"})
+    data = parse_definition(document, model=registry.document_model())
+    return _construct(data.root, registry)
+
+
+@safe_codec
+def build_definition(document, *, registry=None, existing_bunch=None, initialize=None):
+    """Build a detached Flow/Bunch, unbegun by default.
+
+    A trusted ``initialize`` callback may initialize the candidate before any
+    references to the online tree are bound. It must perform no IO or job
+    submission. This is used by replace, which begins its isolated candidate.
+    """
+    registry = registry or get_registry()
     with using_registry(registry):
-        data = parse_definition(document, model=registry.document_model())
-        root = _construct(data.root, registry)
+        root = _construct_document(document, registry)
         if initialize is not None:
             initialize(root)
         bind_expressions(root, existing_bunch)

@@ -116,7 +116,7 @@ class Layout:
         ):
             if expr is None:
                 continue
-            if expr.ast is None:
+            if "_validated_owner" not in vars(expr) and expr.ast is None:
                 self.deferred.append((index, complete, expr.expression_str))
             else:
                 row["complete_trigger" if complete else "trigger"] = expr.expression_str

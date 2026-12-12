@@ -682,7 +682,7 @@ class QueryService:
                 return _error("invalid_request", "cursor index out of range")
             return self._snapshot_page(snapshot_id, snapshot, index)
         try:
-            version = self.scheduler.version_store.pin()
+            version = self.scheduler.version_store.pin_summary()
         except VersionUnavailable as exc:
             return _error("resource_exhausted", str(exc))
         base_revision = self.scheduler.query_changes.revision

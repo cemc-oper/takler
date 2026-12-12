@@ -26,6 +26,23 @@ class Expression:
         self.ast: Optional[AstRoot] = None
         self.expression_str: str = expression_str
 
+    def _validated_in_core(self, owner):
+        vars(self).pop("ast", None)
+        self._validated_owner = owner
+
+    def __getattr__(self, name):
+        # Local builders keep their ordinary ast slot. A native import has
+        # already bound every expression, so materialize the Python AST only
+        # when an extension accesses it.
+        owner = vars(self).get("_validated_owner")
+        if name != "ast" or owner is None:
+            raise AttributeError(name)
+        ast = parse_trigger(self.expression_str)
+        ast.set_parent_node(owner)
+        self.ast = ast
+        del self._validated_owner
+        return ast
+
     def reset(self):
         self.clear_free()
 

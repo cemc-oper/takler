@@ -74,6 +74,11 @@ class PythonBackend:
         return scheduler._python_flow_work(name, flow, now)
 
 
+# Pure scans can visit more waiting nodes than the per-slice host action
+# budget. Rust stops at every executable task, extension or budget boundary.
+NATIVE_VISITS_PER_SLICE = 256
+
+
 class RustBackend:
     """The service owns one registry, even when it starts without flows."""
 
@@ -102,6 +107,17 @@ class RustBackend:
             flow.resolve_dependencies()
             yield 1
             return
-        for visited in self.tree.steps(flow, lambda: self.budget):
+
+        def scan_budget():
+            # Once a callback consumed part of the slice, keep the remaining
+            # host budget. The scheduler also applies its wall-clock limit.
+            if (
+                self.budget == scheduler.slice_nodes
+                and scheduler.query_state_lock.locked()
+            ):
+                return NATIVE_VISITS_PER_SLICE
+            return self.budget
+
+        for visited in self.tree.steps(flow, scan_budget):
             self.calls += 1
             yield visited

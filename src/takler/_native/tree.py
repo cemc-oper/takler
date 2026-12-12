@@ -14,9 +14,21 @@ from .builder import Layout
 from .fields import bind, capture, components, detach
 
 
+class RegistryOwner:
+    """A prepared, unpublished set of handles can move as one unit."""
+
+    __slots__ = ("target",)
+
+    def __init__(self, tree):
+        self.target = weakref.ref(tree)
+
+    def __call__(self):
+        return self.target()
+
+
 @dataclass(frozen=True, slots=True)
 class Reference:
-    owner: weakref.ReferenceType
+    owner: RegistryOwner
     index: int
     pos: int = 0
 
@@ -153,7 +165,7 @@ class LiveTree:
         self.bunch = bunch
         self.closed = False
         self.serial = 0
-        self.owner = weakref.ref(self)
+        self.owner = RegistryOwner(self)
         self.native = native
         self.nodes = []
         self.components = []
@@ -244,6 +256,19 @@ class LiveTree:
         self.core = plan.core
         self.serial += 1
         self.quarantined = self.dirty = False
+
+    def adopt_initial(self, candidate):
+        """Publish one detached, fully bound registry into an empty server."""
+        if self.closed or self.components or self.bunch.flows or self.dirty:
+            raise FlowStateError("initial registration is stale")
+        self.core, self.owner = candidate.core, candidate.owner
+        self.owner.target = weakref.ref(self)
+        self.nodes, self.components = candidate.nodes, candidate.components
+        self.calendar_hooks = candidate.calendar_hooks
+        self.serial += 1
+        candidate.closed = True
+        candidate.nodes, candidate.components = [], []
+        candidate.core = candidate.bunch = None
 
     def publish(self):
         changes = self.core.commit()

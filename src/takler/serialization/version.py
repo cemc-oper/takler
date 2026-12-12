@@ -7,6 +7,8 @@ module neither reads files nor constructs execution nodes from frozen data.
 
 from __future__ import annotations
 
+import asyncio
+import time
 import json
 import os
 import pickle
@@ -635,6 +637,8 @@ class VersionStore:
         self._pending_bytes = 0
         self._needs_rebuild = False
         self._pending_revision = state_version
+        self._mark_serial = 0
+        self._assembling = False
         self.rebuild(state_version=state_version)
 
     @property
@@ -642,6 +646,7 @@ class VersionStore:
         return self.current is not None and self.error is None
 
     def note(self, path: str, invalidate: bool) -> None:
+        self._mark_serial += 1
         if self._needs_rebuild:
             return
         encoded = len(path.encode("utf-8"))
@@ -788,8 +793,11 @@ class VersionStore:
         state_version: int,
         retained_bytes: int | None = None,
         updates=None,
+        metadata=None,
     ) -> StateVersion:
-        server_state, source_address = self._root_metadata()
+        server_state, source_address = (
+            metadata if metadata is not None else self._root_metadata()
+        )
         retained = retained_bytes
         if retained is None:
             retained = len(server_state) + len(source_address)
@@ -876,6 +884,92 @@ class VersionStore:
                 if isinstance(exc, VersionUnavailable)
                 else getattr(exc, "code", "capture_failed")
             )
+
+    async def prepare_bulk(self, revision: int) -> None:
+        """Budget a large command's projection under the existing writer lock.
+
+        Only the already published root is visible to summary readers during
+        the build. A reentrant local edit invalidates the provisional copy.
+        The normal transaction flush remains responsible for errors.
+        """
+        if (
+            self.native_version is None
+            or not self.ready
+            or not (
+                self._needs_rebuild
+                or self._pending.get("/")
+                or len(self._pending) >= 512
+            )
+            or len(self.current.index) < 512
+        ):
+            return
+        serial = self._mark_serial
+        rows, secrets, index = [], [], {}
+        shard, private = [], []
+        self._assembling = True
+        try:
+            with using_registry(self.registry):
+                until = time.monotonic() + 0.003
+                next_poll = until + 0.009
+                for node in _walk_nodes(self.bunch):
+                    path = "/" if node is self.bunch else node.node_path
+                    if path in index:
+                        raise VersionUnavailable("invalid_structure")
+                    index[path] = len(rows), len(shard)
+                    row, secret = self._capture(node, path)
+                    shard.append(row)
+                    private.append(secret)
+                    if len(shard) == SHARD_NODES:
+                        rows.append(tuple(shard))
+                        secrets.append(tuple(private))
+                        shard, private = [], []
+                    if time.monotonic() >= until:
+                        # sleep(0) alone may keep CPython continuously ready,
+                        # starving the summary worker that reserves page bytes.
+                        # Periodically let the selector wait for a real event.
+                        poll = time.monotonic() >= next_poll
+                        await asyncio.sleep(0.0001 if poll else 0)
+                        if poll:
+                            next_poll = time.monotonic() + 0.012
+                        if serial != self._mark_serial:
+                            return
+                        until = time.monotonic() + 0.003
+                if shard:
+                    rows.append(tuple(shard))
+                    secrets.append(tuple(private))
+                # No callback or lookup against the live tree in the worker.
+                prepared = await asyncio.to_thread(
+                    self._make_version,
+                    tuple(rows),
+                    tuple(secrets),
+                    MappingProxyType(index),
+                    revision,
+                    metadata=self._root_metadata(),
+                )
+                if serial == self._mark_serial:
+                    self.install_prepared(prepared)
+        except Exception as exc:
+            self.error = (
+                str(exc)
+                if isinstance(exc, VersionUnavailable)
+                else getattr(exc, "code", "capture_failed")
+            )
+        finally:
+            self._assembling = False
+
+    def pin_summary(self) -> StateVersion:
+        if self._assembling and self.ready:
+            return self.current
+        return self.pin()
+
+    def install_prepared(self, version: StateVersion) -> None:
+        """Publish an initial detached snapshot before ending its transaction."""
+        self.current = version
+        self._pending.clear()
+        self._pending_bytes = 0
+        self._needs_rebuild = False
+        self.error = None
+        self._pending_revision = version.state_version
 
     def flush(self) -> None:
         """Apply coalesced hints after mutation has finished, including failures."""

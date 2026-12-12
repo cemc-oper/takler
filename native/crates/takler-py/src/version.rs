@@ -44,9 +44,11 @@ pub struct PublicVersion {
 #[pymethods]
 impl PublicVersion {
     #[new]
-    fn new(revision: u64, rows: Vec<Incoming>) -> PyResult<Self> {
-        Ok(Self {
-            view: ReadVersion::new(revision, records(rows)?).map_err(PyValueError::new_err)?,
+    fn new(py: Python<'_>, revision: u64, rows: Vec<Incoming>) -> PyResult<Self> {
+        py.detach(|| {
+            Ok(Self {
+                view: ReadVersion::new(revision, records(rows)?).map_err(PyValueError::new_err)?,
+            })
         })
     }
 

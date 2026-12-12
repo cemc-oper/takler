@@ -189,6 +189,71 @@ class RunEffect:
         return "none" if self.current() == self.before else "partial"
 
 
+class NativeEffect:
+    """A builtin control executes one native command with a change journal."""
+
+    def __init__(self, tree):
+        self.tree = tree
+        self.serial = tree.serial
+
+    def effect(self):
+        return "none" if self.tree.serial == self.serial else "partial"
+
+
+def controlled_native(scheduler, target, operation):
+    if type(scheduler) is not _SCHEDULER or type(target) is not str:
+        return None
+    tree = getattr(scheduler.bunch, "_native_tree", None)
+    if tree is None or tree.dirty or tree.closed or tree.quarantined:
+        return None
+    # Restrict the proof to commands that never delegate to descendant
+    # methods. In particular RUN, recursive requeue and FORCE still have
+    # their existing extension and partial-effect semantics.
+    for cls in (
+        Bunch,
+        Flow,
+        NodeContainer,
+        Task,
+        QueryChanges,
+        VersionStore,
+        _SCHEDULER,
+    ):
+        if {name: _stamp(value) for name, value in _methods(cls).items()} != _CLASSES[
+            cls
+        ]:
+            return None
+    if not _plain(scheduler.bunch, Bunch) or not _builtin_registry(
+        scheduler.version_store.registry
+    ):
+        return None
+    tracker, store = scheduler.query_changes, scheduler.version_store
+    if (
+        tracker is not scheduler.bunch._query_tracker
+        or not _plain(tracker, QueryChanges)
+        or not _plain(store, VersionStore)
+    ):
+        return None
+    for callback, function in (
+        (tracker.on_mark, VersionStore.note),
+        (tracker.on_commit, VersionStore.enqueue),
+    ):
+        if (
+            type(callback) is not MethodType
+            or callback.__self__ is not store
+            or callback.__func__ is not function
+        ):
+            return None
+    node = scheduler.bunch.find_node(target)
+    if type(node) not in (Flow, NodeContainer, Task) or not _plain(node, type(node)):
+        return None
+    if operation == "run_command_begin" and type(node) is not Flow:
+        return None
+    ref = vars(node).get("_native_ref")
+    if ref is None or ref.tree is not tree or ref.resolve() is not node:
+        return None
+    return NativeEffect(tree)
+
+
 def controlled_run(scheduler, target):
     """Return complete evidence, or None to retain the original full snapshots.
 

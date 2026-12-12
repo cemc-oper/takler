@@ -85,6 +85,8 @@ class Scheduler:
         self.core_backend = select_backend(bunch)
         self.query_redacted_parameters = query_redacted_parameters
         self.query_state_lock = asyncio.Lock()
+        self.slice_nodes = FLOW_SCAN_SLICE_NODES
+        self._initial_load = asyncio.Lock()
         self.query_revision = 0
         self.query_changes = QueryChanges()
         if self.core_backend.native is not None:
@@ -140,7 +142,7 @@ class Scheduler:
         Start main loop.
         """
         if not self._idle.is_set():
-            raise RuntimeError("scheduler is already running")
+            raise FlowStateError("scheduler is already running")
         self._idle.clear()
         try:
             await self.main_loop()
@@ -193,7 +195,7 @@ class Scheduler:
                         try:
                             slice_started = time.monotonic()
                             complete = False
-                            remaining = FLOW_SCAN_SLICE_NODES
+                            remaining = self.slice_nodes
                             while remaining > 0:
                                 self.core_backend.budget = remaining
                                 try:
@@ -1102,7 +1104,12 @@ class Scheduler:
         # unresolved external submission in a later one.
         from takler.serialization.builder import walk
 
-        if any(
+        # Each ordinary native begin preflights the full subtree before
+        # changing any state. Avoid reading every task again through PyO3.
+        native_begin = self.core_backend.native is not None and all(
+            type(flow) is Flow and "begin" not in vars(flow) for flow in flows
+        )
+        if not native_begin and any(
             isinstance(node, Task) and node.submission_unknown_reason is not None
             for flow in flows
             for node in walk(flow)
