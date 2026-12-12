@@ -37,6 +37,9 @@ impl Engine {
         if limit.used > value {
             return Err(Error::State("capacity below current occupancy"));
         }
+        if limit.capacity == value {
+            return Ok(());
+        }
         limit.capacity = value;
         node.spec
             .limits
@@ -44,6 +47,7 @@ impl Engine {
             .find(|l| l.name == name)
             .expect("bound capacity")
             .limit = value;
+        self.mark(id, crate::Fields::DEFINITION | crate::Fields::RUNTIME);
         Ok(())
     }
 
@@ -153,6 +157,7 @@ impl Engine {
         };
         execution.submitted = status == Status::Submitted;
         self.nodes[id].runtime.execution = execution;
+        self.mark(id, crate::Fields::ATTEMPT);
         self.transition(id, status);
         if let Outcome::Inline(task_id) = outcome {
             self.report(&ticket.path, ticket.attempt, Report::Init { task_id })?;
@@ -189,6 +194,7 @@ impl Engine {
         if uncertain {
             let id = self.id(&ticket.path)?;
             self.nodes[id].runtime.execution.unknown = Some(reason);
+            self.mark(id, crate::Fields::SUMMARY | crate::Fields::RUNTIME);
         } else {
             self.report(&ticket.path, ticket.attempt, Report::Abort { reason })?;
         }

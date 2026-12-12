@@ -58,7 +58,10 @@ impl Engine {
             || Some(self.capacity_available(id)),
         );
         if action == Decision::Complete {
-            self.nodes[id].runtime.complete_triggered = true;
+            if !self.nodes[id].runtime.complete_triggered {
+                self.nodes[id].runtime.complete_triggered = true;
+                self.mark(id, crate::Fields::RUNTIME);
+            }
             self.transition(id, Status::Complete);
         }
         action
@@ -95,6 +98,7 @@ impl Engine {
         if old == next {
             return;
         }
+        self.mark(id, crate::Fields::SUMMARY);
         if self.nodes[id].kind().is_task() && old.holds_resources() != next.holds_resources() {
             for (owner, name, tokens) in self.nodes[id].resources.clone() {
                 let limit = self.nodes[owner]
@@ -109,10 +113,11 @@ impl Engine {
                 } else if let Some(tokens) = limit.holders.remove(&id) {
                     limit.used -= tokens;
                 }
+                self.mark(owner, crate::Fields::RUNTIME);
             }
         }
-        if !next.holds_resources() {
-            self.nodes[id].runtime.execution.unknown = None;
+        if !next.holds_resources() && self.nodes[id].runtime.execution.unknown.take().is_some() {
+            self.mark(id, crate::Fields::RUNTIME);
         }
         self.nodes[id].runtime.status = next;
         if let Some(parent) = self.nodes[id].parent {
@@ -151,6 +156,10 @@ impl Engine {
             };
             self.set_only(id, status);
             let node = &mut self.nodes[id];
+            let attempt_changed = node.runtime.execution != Default::default();
+            let mut changed = node.runtime.complete_triggered
+                || node.runtime.free_trigger
+                || node.runtime.time_free.contains(&true);
             node.runtime.execution = Default::default();
             node.runtime.complete_triggered = false;
             node.runtime.free_trigger = false;
@@ -158,13 +167,21 @@ impl Engine {
             if (reset_repeat || id != start)
                 && let Some(repeat) = node.runtime.repeat.as_mut()
             {
+                changed |= !repeat.at_start();
                 repeat.reset()
             }
             for (dst, spec) in node.runtime.events.iter_mut().zip(&node.spec.events) {
+                changed |= *dst != spec.initial_value;
                 *dst = spec.initial_value
             }
             for (dst, spec) in node.runtime.meters.iter_mut().zip(&node.spec.meters) {
+                changed |= *dst != spec.min_value;
                 *dst = spec.min_value
+            }
+            if attempt_changed {
+                self.mark(id, crate::Fields::ATTEMPT);
+            } else if changed {
+                self.mark(id, crate::Fields::RUNTIME);
             }
         }
     }
@@ -184,6 +201,7 @@ impl Engine {
                     .as_mut()
                     .is_some_and(|r| r.advance())
             {
+                self.mark(id, crate::Fields::RUNTIME);
                 self.reset_subtree(id, false);
             }
             let Some(parent) = self.nodes[id].parent else {

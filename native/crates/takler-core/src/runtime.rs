@@ -45,6 +45,7 @@ impl Engine {
         &self.service
     }
     pub fn set_halt(&mut self, cause: HaltCause, enabled: bool) {
+        let before = self.service.causes.len();
         if enabled {
             if !self.service.causes.contains(&cause) {
                 self.service.causes.push(cause)
@@ -52,13 +53,23 @@ impl Engine {
         } else {
             self.service.causes.retain(|c| *c != cause)
         }
+        if before != self.service.causes.len() {
+            self.journal.mark("/", crate::Fields::SERVICE);
+        }
     }
     pub fn resume_service(&mut self) {
+        let before = self.service.causes.len();
         self.service
             .causes
             .retain(|c| *c == HaltCause::CheckpointFailure);
+        if before != self.service.causes.len() {
+            self.journal.mark("/", crate::Fields::SERVICE);
+        }
     }
     pub fn begin_shutdown(&mut self) {
+        if !self.service.stopping {
+            self.journal.mark("/", crate::Fields::SERVICE);
+        }
         self.service.stopping = true
     }
     pub fn begun(&self, path: &str) -> Result<bool, crate::Error> {

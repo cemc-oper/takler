@@ -3,7 +3,9 @@
 
 mod admission;
 mod calendar;
+mod changes;
 pub use admission::{Decision, decide};
+pub use changes::{Change, ChangeBatch, Fields, FrozenNode, RuntimeVersion};
 mod dispatch;
 pub use dispatch::{Outcome, Slice, Ticket};
 mod control;
@@ -134,6 +136,7 @@ pub struct Engine {
     nodes: Vec<Node>,
     index: HashMap<String, Id>,
     service: ServiceState,
+    journal: changes::Journal,
     bunch: Bunch,
     last_attempt: u64,
     round: Option<std::ops::Range<Id>>,
@@ -181,6 +184,7 @@ impl Engine {
             nodes: Vec::new(),
             index: HashMap::new(),
             service: ServiceState::default(),
+            journal: Default::default(),
             last_attempt: 0,
             round: None,
             pending: None,
@@ -411,6 +415,7 @@ impl Engine {
             return Err(Error::State("expected unbegun flow"));
         }
         self.flow_state_mut(id).begun = true;
+        self.mark(id, Fields::RUNTIME);
         self.reset_subtree(id, true);
         Ok(())
     }
@@ -425,6 +430,7 @@ impl Engine {
         for id in 0..self.nodes.len() {
             if self.nodes[id].kind() == Kind::Flow {
                 self.flow_state_mut(id).begun = true;
+                self.mark(id, Fields::RUNTIME);
                 self.reset_subtree(id, true);
             }
         }

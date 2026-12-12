@@ -61,6 +61,7 @@ impl Engine {
             submitted: true,
             ..Default::default()
         };
+        self.mark(id, crate::Fields::ATTEMPT);
         self.transition(id, Status::Submitted);
     }
 
@@ -101,6 +102,14 @@ impl Engine {
             }
         };
         e.unknown = None;
+        self.mark(
+            id,
+            if status == Status::Active {
+                crate::Fields::RUNTIME | crate::Fields::ARTIFACTS
+            } else {
+                crate::Fields::RUNTIME
+            },
+        );
         self.transition(id, status);
         Ok(())
     }

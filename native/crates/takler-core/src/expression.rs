@@ -258,6 +258,9 @@ impl Engine {
                     .iter()
                     .position(|x| x.name == name)
                     .ok_or_else(|| Error::NotFound(name.into()))?;
+                if node.runtime.events[i] == v {
+                    return Ok(());
+                }
                 node.runtime.events[i] = v;
             }
             Update::Meter(name, v) => {
@@ -271,9 +274,13 @@ impl Engine {
                 if !(meter.min_value..=meter.max_value).contains(&v) {
                     return Err(Error::State("meter out of range"));
                 }
+                if node.runtime.meters[i] == v {
+                    return Ok(());
+                }
                 node.runtime.meters[i] = v;
             }
         }
+        self.mark(target_id, crate::Fields::RUNTIME);
         Ok(())
     }
 }

@@ -84,6 +84,9 @@ impl Repeat {
         i64::from(self.current.year()) * 10000
             + i64::from(self.current.month() * 100 + self.current.day())
     }
+    pub fn at_start(&self) -> bool {
+        self.current == self.start
+    }
     pub fn reset(&mut self) {
         self.current = self.start;
         self.value = Value::Integer(self.number());
@@ -114,7 +117,10 @@ impl Engine {
             let end = self.nodes[root].end;
             for node in &mut self.nodes[root..end] {
                 for (free, expected) in node.runtime.time_free.iter_mut().zip(&node.minutes) {
-                    *free |= *expected == hour * 60 + minute;
+                    if !*free && *expected == hour * 60 + minute {
+                        *free = true;
+                        self.journal.mark(&node.path, crate::Fields::RUNTIME);
+                    }
                 }
             }
         }

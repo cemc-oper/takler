@@ -44,22 +44,35 @@ impl Engine {
                 .iter()
                 .position(|x| x.name == name)
                 .ok_or_else(|| Error::NotFound(path.into()))?;
-            node.runtime.events[index] = value;
+            if node.runtime.events[index] != value {
+                node.runtime.events[index] = value;
+                self.mark(id, crate::Fields::RUNTIME);
+            }
             return Ok(());
         }
         let id = self.id(path)?;
         match action {
             Control::Suspend | Control::Resume => {
-                self.nodes[id].runtime.suspended = matches!(action, Control::Suspend)
+                let suspended = matches!(action, Control::Suspend);
+                if self.nodes[id].runtime.suspended != suspended {
+                    self.nodes[id].runtime.suspended = suspended;
+                    self.mark(id, crate::Fields::SUMMARY);
+                }
             }
             _ if !self.started(id) => return Err(Error::State("not begun")),
             Control::Requeue => return self.requeue(path),
             Control::Free(dep) => {
                 let node = &mut self.nodes[id];
+                let before = node.runtime.free_trigger;
+                let time_change = matches!(dep, Dependency::All | Dependency::Time)
+                    && node.runtime.time_free.contains(&false);
                 node.runtime.free_trigger |=
                     node.trigger.is_some() && matches!(dep, Dependency::All | Dependency::Trigger);
                 if matches!(dep, Dependency::All | Dependency::Time) {
                     node.runtime.time_free.fill(true);
+                }
+                if time_change || node.runtime.free_trigger != before {
+                    self.mark(id, crate::Fields::RUNTIME);
                 }
             }
             Control::Run { force } => {
@@ -110,10 +123,14 @@ impl Engine {
         }
         for id in (start..end).rev() {
             if status == Status::Queued {
-                self.nodes[id].runtime.execution = Execution {
+                let next = Execution {
                     try_no: self.nodes[id].runtime.execution.try_no,
                     ..Default::default()
                 };
+                if self.nodes[id].runtime.execution != next {
+                    self.nodes[id].runtime.execution = next;
+                    self.mark(id, crate::Fields::ATTEMPT);
+                }
             }
             if id == start {
                 self.transition(id, status)

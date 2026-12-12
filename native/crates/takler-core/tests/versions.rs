@@ -1,0 +1,139 @@
+use serde_json::json;
+use takler_core::{Control, Engine, Fields, HaltCause, Report, Status, Update};
+
+fn tree() -> Engine {
+    Engine::new(serde_json::from_value(json!({"kind":"takler.definition","schema_version":1,"root":{
+        "type_id":"takler.flow","name":"f","limits":[{"name":"l","limit":1}],"children":[
+        {"name":"t","type_id":"takler.task","meters":[{"name":"m","min_value":0,"max_value":2}],
+        "in_limits":[{"limit_name":"l"}]},{"name":"s","type_id":"takler.task","trigger":"./t == complete"}]
+    }})).unwrap()).unwrap()
+}
+
+#[test]
+fn visible_commands_are_versioned_once_even_after_partial_failure() {
+    let mut e = tree();
+    let old = e.pin_runtime().unwrap();
+    assert_eq!(old.revision, 1);
+    assert!(e.control("/bad", Control::Suspend).is_err());
+    e.control("/f/t", Control::Resume).unwrap();
+    assert!(e.commit().is_none());
+    e.begin().unwrap();
+    assert!(e.pin_runtime().is_err());
+    assert_eq!(e.commit().unwrap().revision, 2);
+    assert_eq!(old.node("/f/t").unwrap().runtime.status, Status::Unknown);
+    let results = e.batch(&["/f/t", "/missing", "/f/t"], Control::Suspend);
+    assert!(results[0].is_ok() && results[1].is_err() && results[2].is_ok());
+    let batch = e.commit().unwrap();
+    assert_eq!(batch.revision, 3);
+    assert_eq!(batch.changes.len(), 1);
+    assert_eq!(batch.changes[0].fields, Fields::SUMMARY);
+    e.control("/f/t", Control::Resume).unwrap();
+    e.commit();
+    assert_eq!(e.scan(), ["/f/t"]);
+    let batch = e.commit().unwrap();
+    assert_eq!(batch.revision, 5);
+    assert_eq!(batch.changes.len(), 2);
+    assert_eq!(batch.changes[0].path, "/f/t");
+    assert!(batch.changes[0].fields.contains(Fields::ATTEMPT));
+    assert_eq!(batch.changes[1].path, "/f");
+    assert_eq!(batch.changes[1].fields, Fields::RUNTIME | Fields::SUMMARY);
+    assert_eq!(
+        e.pin_runtime()
+            .unwrap()
+            .node("/f")
+            .unwrap()
+            .runtime
+            .current_tokens("l"),
+        Some(1)
+    );
+}
+
+#[test]
+fn sparse_reports_copy_only_changed_nodes_and_rejected_or_duplicate_reports_do_nothing() {
+    let mut e = tree();
+    e.begin().unwrap();
+    e.scan();
+    let init = || Report::Init {
+        task_id: "job".into(),
+    };
+    e.report("/f/t", 1, init()).unwrap();
+    e.commit();
+    let old = e.pin_runtime().unwrap();
+    e.report("/f/t", 1, init()).unwrap();
+    assert!(e.report("/f/t", 2, Report::Complete).is_err());
+    assert!(e.update("/f/t", 1, "/f/t", Update::Meter("m", 3)).is_err());
+    e.update("/f/t", 1, "/f/t", Update::Meter("m", 0)).unwrap();
+    assert!(e.commit().is_none());
+    e.update("/f/t", 1, "/f/t", Update::Meter("m", 2)).unwrap();
+    let batch = e.commit().unwrap();
+    assert_eq!(batch.changes.len(), 1);
+    assert_eq!(batch.changes[0].fields, Fields::RUNTIME);
+    let new = e.pin_runtime().unwrap();
+    assert!(std::ptr::eq(
+        old.node("/f/s").unwrap(),
+        new.node("/f/s").unwrap()
+    ));
+    assert_eq!(old.node("/f/t").unwrap().runtime.meters, [0]);
+    assert_eq!(new.node("/f/t").unwrap().runtime.meters, [2]);
+    e.report("/f/t", 1, Report::Complete).unwrap();
+    e.set_halt(HaltCause::Manual, true);
+    e.commit();
+    assert_eq!(
+        e.pin_runtime().unwrap().service.reason(),
+        Some("manual pause")
+    );
+    assert_eq!(new.node("/f").unwrap().runtime.current_tokens("l"), Some(1));
+    e.set_halt(HaltCause::Manual, true);
+    assert!(e.commit().is_none());
+}
+
+#[test]
+fn structural_edits_invalidate_pins_without_losing_prior_revisions() {
+    let mut e = tree();
+    e.begin().unwrap();
+    e.commit();
+    let old = e.pin_runtime().unwrap();
+    assert!(e.delete_child(e.key("/f/t").unwrap()).is_err());
+    assert!(e.commit().is_none());
+    e.delete_child(e.key("/f/s").unwrap()).unwrap();
+    let b = e.commit().unwrap();
+    assert!(b.changes[0].fields.contains(Fields::STRUCTURE));
+    let current = e.pin_runtime().unwrap();
+    assert_eq!(current.revision, old.revision + 1);
+    assert!(old.node("/f/s").is_some());
+    assert!(current.node("/f/s").is_none());
+    assert_eq!(current.nodes().count(), 2);
+}
+
+#[test]
+fn wide_batches_replace_incomplete_hints_with_one_full_invalidation() {
+    let mut e = tree();
+    let tasks = (0..2050)
+        .map(|i| json!({"type_id":"takler.task","name":format!("t{i}")}))
+        .collect::<Vec<_>>();
+    e.load(
+        serde_json::from_value(json!({"type_id":"takler.flow","name":"wide","children":tasks}))
+            .unwrap(),
+    )
+    .unwrap();
+    e.commit();
+    let old = e.pin_runtime().unwrap();
+    e.begin().unwrap();
+    let b = e.commit().unwrap();
+    assert_eq!(b.changes.len(), 1);
+    assert_eq!(b.changes[0].path, "/");
+    assert_eq!(b.changes[0].fields, Fields::STRUCTURE);
+    assert_eq!(
+        old.node("/wide/t2049").unwrap().runtime.status,
+        Status::Unknown
+    );
+    assert_eq!(
+        e.pin_runtime()
+            .unwrap()
+            .node("/wide/t2049")
+            .unwrap()
+            .runtime
+            .status,
+        Status::Queued
+    );
+}

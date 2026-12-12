@@ -49,6 +49,13 @@ impl Engine {
             }
             self.last_serial = serial;
             self.last_generation = generation;
+        } else {
+            let mut next = first;
+            while next < self.nodes.len() {
+                self.journal
+                    .mark(self.nodes[next].path(), crate::Fields::STRUCTURE);
+                next = self.nodes[next].end;
+            }
         }
         result
     }
@@ -135,7 +142,11 @@ impl Engine {
         if let Some(child) = child {
             children.insert(slot, child)
         }
-        let candidate = self.build_candidate(definitions, fresh.as_deref())?;
+        let mut candidate = self.build_candidate(definitions, fresh.as_deref())?;
+        candidate.journal = std::mem::take(&mut self.journal);
+        candidate
+            .journal
+            .mark(self.nodes[parent].path(), crate::Fields::STRUCTURE);
         *self = candidate;
         Ok(())
     }
@@ -179,6 +190,12 @@ impl Engine {
             candidate.begin_flow(&path)?;
             let new_root = candidate.id(&path)?;
             candidate.nodes[new_root].runtime.suspended = self.nodes[old].runtime.suspended;
+        }
+        candidate.journal = std::mem::take(&mut self.journal);
+        if let Some(root) = replace {
+            candidate
+                .journal
+                .mark(self.nodes[root].path(), crate::Fields::STRUCTURE);
         }
         *self = candidate;
         Ok(())
