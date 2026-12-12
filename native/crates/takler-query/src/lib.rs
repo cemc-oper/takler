@@ -1,6 +1,8 @@
 //! Transport-independent validation for the public query protocol.
 #![forbid(unsafe_code)]
 mod assembly;
+mod delta;
+pub use delta::{Change, Selection, delta};
 mod projection;
 pub use assembly::{Assembly, AssemblyError};
 pub use projection::{PageBuilder, encode_summary, visible};

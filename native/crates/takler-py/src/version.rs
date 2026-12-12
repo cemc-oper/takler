@@ -118,6 +118,33 @@ impl PublicVersion {
         })?;
         Ok((PyBytes::new(py, &page.data), page.generations, next))
     }
+    fn upserts<'py>(
+        &self,
+        py: Python<'py>,
+        paths: Vec<String>,
+    ) -> PyResult<Vec<(Bound<'py, PyBytes>, Option<String>)>> {
+        paths
+            .into_iter()
+            .map(|path| {
+                let row = self
+                    .view
+                    .get(&path)
+                    .ok_or_else(|| PyKeyError::new_err("missing changed path"))?;
+                let generation = if path == "/" {
+                    None
+                } else {
+                    let name = &path[..path[1..].find('/').map_or(path.len(), |i| i + 1)];
+                    Some(
+                        self.view
+                            .get(name)
+                            .and_then(|r| r.flow_generation.clone())
+                            .ok_or_else(|| PyValueError::new_err("missing flow generation"))?,
+                    )
+                };
+                Ok((PyBytes::new(py, &row.summary), generation))
+            })
+            .collect()
+    }
     fn state(&self, path: &str) -> PyResult<(String, bool, Option<&str>, bool)> {
         let row = self
             .view

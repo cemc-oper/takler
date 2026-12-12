@@ -88,7 +88,29 @@ fn launch_allowed(
     ))
 }
 
+type DeltaPaths = Option<(
+    std::collections::BTreeSet<String>,
+    std::collections::BTreeSet<String>,
+)>;
+#[pyfunction]
+#[pyo3(signature=(scope,depth,changes))]
+fn delta_paths(
+    scope: &str,
+    depth: Option<usize>,
+    changes: Vec<(String, bool, bool)>,
+) -> DeltaPaths {
+    let rows = changes
+        .into_iter()
+        .map(|(path, invalidate, summary)| takler_query::Change {
+            path,
+            invalidate,
+            summary,
+        });
+    takler_query::delta(scope, depth, rows).map(|s| (s.updates, s.invalidated))
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(delta_paths, m)?)?;
     m.add_function(wrap_pyfunction!(accepts_report, m)?)?;
     m.add_function(wrap_pyfunction!(launch_allowed, m)?)?;
     m.add("SERVICE_API", 1)?;

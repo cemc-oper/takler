@@ -902,6 +902,21 @@ class QueryService:
         )
 
     def _delta_paths(self, batches, scope: str, depth: int | None):
+        native = self.scheduler.core_backend.native
+        if native is not None:
+            changes = [
+                (
+                    change.path,
+                    change.invalidate
+                    or not change.groups.isdisjoint({"definition", "parameters"}),
+                    "summary" in change.groups,
+                )
+                for batch in batches
+                for change in batch.changes
+            ]
+            return native.delta_paths(
+                scope, min(depth, 2**31 - 1) if depth is not None else None, changes
+            )
         paths: set[str] = set()
         invalidations: set[str] = set()
         for batch in batches:
@@ -941,6 +956,19 @@ class QueryService:
             )
             for path in sorted(invalidations)
         ]
+        native = getattr(version, "native", None)
+        if native is not None:
+            for data, generation in native.upserts(sorted(paths)):
+                node = SummaryNode.model_validate_json(data)
+                operations.append(
+                    UpsertSummary(
+                        op="upsert_summary",
+                        path=node.path,
+                        flow_generation=generation,
+                        node=node,
+                    )
+                )
+            return operations
         for path in sorted(paths):
             node, generation = (
                 _fixed_summary(version, path)

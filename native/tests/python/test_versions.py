@@ -90,3 +90,33 @@ def test_native_preorder_and_meter_reuse(monkeypatch):
         if not selection:
             assert len(actual[1]) == 5
     service.close()
+
+
+def test_incremental_replacement_excludes_old_generation(monkeypatch):
+    from takler.protocol.commands import ReplaceCommand
+    from takler.core import Flow
+    from takler.serialization import export_definition
+
+    server, task = tree(monkeypatch)
+    before = server.version_store.pin()
+    service = server.query_service
+    old = service._project_delta({task.node_path}, set(), before)[0]
+    new = Flow("f")
+    new.add_task("t")
+    server.run_command_replace(
+        ReplaceCommand(
+            target_path="/f",
+            flow_bytes=export_definition(new).model_dump_json().encode(),
+        )
+    )
+    after = server.version_store.pin()
+    batches = server.query_changes.since(before.state_version)
+    assert service._delta_paths(batches, "/f", None) is None
+    updates, invalidated = service._delta_paths(batches, "/", None)
+    assert "/f" in invalidated and "/f/t" not in updates
+    assert (
+        service._project_delta({"/f/t"}, set(), after)[0].flow_generation
+        != old.flow_generation
+    )
+    assert service._project_delta({"/f/t"}, set(), before) == [old]
+    service.close()
