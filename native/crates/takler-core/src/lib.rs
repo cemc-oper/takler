@@ -27,7 +27,9 @@ mod runtime;
 pub use runtime::{
     AttemptDetails, CalendarState, FlowState, HaltCause, JobPassword, Runtime, ServiceState,
 };
+mod resources;
 mod schedule;
+pub use resources::Claim;
 pub mod syntax;
 mod version;
 use model::Limit;

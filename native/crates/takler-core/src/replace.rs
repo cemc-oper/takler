@@ -255,6 +255,7 @@ impl Engine {
             n.runtime.clone_from(&old.runtime);
             n.runtime.limits = limits;
         }
+        candidate.audit_resources()?;
         Ok(candidate)
     }
 }

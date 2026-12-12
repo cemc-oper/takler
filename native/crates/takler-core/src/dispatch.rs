@@ -26,31 +26,6 @@ pub enum Outcome {
 }
 
 impl Engine {
-    pub fn set_capacity(&mut self, path: &str, name: &str, value: u32) -> Result<(), Error> {
-        let id = self.id(path)?;
-        let node = &mut self.nodes[id];
-        let limit = node
-            .runtime
-            .limits
-            .get_mut(name)
-            .ok_or_else(|| Error::NotFound(name.into()))?;
-        if limit.used > value {
-            return Err(Error::State("capacity below current occupancy"));
-        }
-        if limit.capacity == value {
-            return Ok(());
-        }
-        limit.capacity = value;
-        node.spec
-            .limits
-            .iter_mut()
-            .find(|l| l.name == name)
-            .expect("bound capacity")
-            .limit = value;
-        self.mark(id, crate::Fields::DEFINITION | crate::Fields::RUNTIME);
-        Ok(())
-    }
-
     pub fn start_round(&mut self, flow: Option<&str>) -> Result<(), Error> {
         if self.pending.is_some() || self.round.is_some() {
             return Err(Error::State("scan already in progress"));

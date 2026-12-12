@@ -7,33 +7,6 @@ impl Status {
 }
 
 impl Engine {
-    pub fn usage(&self, path: &str, name: &str) -> Result<(u32, Vec<&str>), Error> {
-        let limit = self
-            .node(path)?
-            .runtime
-            .limits
-            .get(name)
-            .ok_or_else(|| Error::NotFound(name.into()))?;
-        let mut paths: Vec<_> = limit
-            .holders
-            .keys()
-            .map(|&id| self.nodes[id].path())
-            .collect();
-        paths.sort_unstable();
-        Ok((limit.used, paths))
-    }
-
-    pub(super) fn capacity_available(&self, id: Id) -> bool {
-        self.nodes[id]
-            .resources
-            .iter()
-            .all(|(owner, name, tokens)| {
-                let limit = &self.nodes[*owner].runtime.limits[name];
-                limit.holders.contains_key(&id)
-                    || *tokens <= limit.capacity.saturating_sub(limit.used)
-            })
-    }
-
     fn time_ready(&self, id: Id) -> bool {
         let n = &self.nodes[id];
         n.minutes.is_empty()
@@ -110,21 +83,7 @@ impl Engine {
         }
         self.mark(id, crate::Fields::SUMMARY);
         if self.nodes[id].kind().is_task() && old.holds_resources() != next.holds_resources() {
-            for (owner, name, tokens) in self.nodes[id].resources.clone() {
-                let limit = self.nodes[owner]
-                    .runtime
-                    .limits
-                    .get_mut(&name)
-                    .expect("bound limit");
-                if next.holds_resources() {
-                    let previous = limit.holders.insert(id, tokens);
-                    debug_assert!(previous.is_none());
-                    limit.used += tokens;
-                } else if let Some(tokens) = limit.holders.remove(&id) {
-                    limit.used -= tokens;
-                }
-                self.mark(owner, crate::Fields::RUNTIME);
-            }
+            self.account(id, next.holds_resources());
         }
         if !next.holds_resources() && self.nodes[id].runtime.execution.unknown.take().is_some() {
             self.mark(id, crate::Fields::RUNTIME);
