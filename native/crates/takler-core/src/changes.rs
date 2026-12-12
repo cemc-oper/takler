@@ -144,7 +144,7 @@ impl Engine {
     }
 
     pub fn commit(&mut self) -> Option<ChangeBatch> {
-        if self.journal.pending.is_empty() {
+        if self.preparing() || self.journal.pending.is_empty() {
             return None;
         }
         self.journal.revision += 1;
@@ -175,7 +175,7 @@ impl Engine {
     }
 
     pub fn pin_runtime(&mut self) -> Result<Arc<RuntimeVersion>, Error> {
-        if !self.journal.pending.is_empty() {
+        if self.preparing() || !self.journal.pending.is_empty() {
             return Err(Error::State("uncommitted changes"));
         }
         if let Some(snapshot) = &self.journal.pinned {

@@ -4,10 +4,22 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ticket {
+    instance: u64,
     pub path: String,
     pub generation: u64,
     pub attempt: u64,
     pub try_no: u64,
+}
+
+#[derive(Debug)]
+pub(super) struct Pending {
+    pub id: usize,
+    pub ticket: Ticket,
+    pub authorized: bool,
+    status: Status,
+    pub(super) prior: Option<Box<Execution>>,
+    prior_generation: Option<String>,
+    generated: Option<std::collections::BTreeMap<&'static str, crate::Value>>,
 }
 
 #[derive(Debug)]
@@ -142,24 +154,7 @@ impl Engine {
                 id + 1
             };
             if decision == crate::Decision::Submit {
-                let node = &self.nodes[current];
-                self.last_attempt = self
-                    .last_attempt
-                    .checked_add(1)
-                    .ok_or(Error::State("attempt numbers exhausted"))?;
-                let ticket = Ticket {
-                    path: node.path.clone(),
-                    generation: node.generation,
-                    attempt: self.last_attempt,
-                    try_no: node
-                        .runtime
-                        .execution
-                        .try_no
-                        .checked_add(1)
-                        .ok_or(Error::State("try count exhausted"))?,
-                };
-                self.pending = Some((current, ticket.clone(), false));
-                action = Slice::Submit(ticket);
+                action = Slice::Submit(self.prepare_run(self.key_at(current), false)?);
                 break;
             }
         }
@@ -169,50 +164,176 @@ impl Engine {
         Ok(Progress { visited, action })
     }
 
-    /// Recheck mutable conditions immediately after before_run. A rejected
-    /// ticket consumes its number but leaves no task identity or reservation.
-    pub fn authorize(&mut self, ticket: &Ticket) -> Result<(), Error> {
-        let Some((id, expected, false)) = &self.pending else {
-            return Err(Error::AttemptMismatch);
+    /// Manual Run shares the exact ticket and settlement path used by scans.
+    pub fn prepare_run(&mut self, key: crate::NodeKey, force: bool) -> Result<Ticket, Error> {
+        let id = self.slot(key)?;
+        let node = &self.nodes[id];
+        if self.pending.is_some()
+            || !self.service.running()
+            || !self.started(id)
+            || !node.kind().is_task()
+            || node.runtime.execution.unknown.is_some()
+            || (!force && node.status().holds_resources())
+            || !self.capacity_available(id)
+        {
+            return Err(Error::State("run blocked"));
+        }
+        let ticket = Ticket {
+            instance: self.instance,
+            path: node.path.clone(),
+            generation: node.generation,
+            attempt: self
+                .last_attempt
+                .checked_add(1)
+                .ok_or(Error::State("attempt numbers exhausted"))?,
+            try_no: node
+                .runtime
+                .execution
+                .try_no
+                .checked_add(1)
+                .ok_or(Error::State("try count exhausted"))?,
         };
-        if expected != ticket {
+        self.last_attempt = ticket.attempt;
+        self.pending = Some(Pending {
+            id,
+            ticket: ticket.clone(),
+            authorized: false,
+            status: node.status(),
+            prior: None,
+            prior_generation: None,
+            generated: None,
+        });
+        Ok(ticket)
+    }
+
+    fn pending_id(&self, ticket: &Ticket, authorized: bool) -> Result<usize, Error> {
+        self.pending
+            .as_ref()
+            .filter(|p| p.ticket == *ticket && p.authorized == authorized)
+            .map(|p| p.id)
+            .ok_or(Error::AttemptMismatch)
+    }
+
+    /// Keep the previous execution available for rollback until the host
+    /// finishes before_run. A provisional identity never authorizes a report.
+    pub fn prepare_identity(
+        &mut self,
+        ticket: &Ticket,
+        generation: &str,
+        details: crate::AttemptDetails,
+    ) -> Result<(), Error> {
+        let id = self.pending_id(ticket, false)?;
+        if generation.is_empty()
+            || details.attempt_id.as_deref().is_none_or(str::is_empty)
+            || details
+                .password
+                .as_ref()
+                .is_none_or(|v| v.expose().is_empty())
+            || self.pending.as_ref().unwrap().prior.is_some()
+            || self
+                .flow_state(id)
+                .definition_generation
+                .as_deref()
+                .is_some_and(|g| g != generation)
+        {
             return Err(Error::AttemptMismatch);
         }
+        let prior_generation = self
+            .flow_state_mut(id)
+            .definition_generation
+            .replace(generation.into());
+        let p = self.pending.as_mut().unwrap();
+        p.prior_generation = prior_generation;
+        let node = &mut self.nodes[id];
+        p.prior = Some(Box::new(std::mem::replace(
+            &mut node.runtime.execution,
+            Execution {
+                attempt: Some(ticket.attempt),
+                try_no: ticket.try_no,
+                details: Some(Box::new(details)),
+                ..Default::default()
+            },
+        )));
+        p.generated = Some(node.runtime.generated.clone());
+        self.refresh_generated(id);
+        Ok(())
+    }
+
+    fn refresh_generated(&mut self, id: usize) {
+        let n = &mut self.nodes[id];
+        let e = &n.runtime.execution;
+        let g = &mut n.runtime.generated;
+        g.insert("TASK", crate::Value::Text(n.spec.name.clone()));
+        g.insert("TAKLER_NAME", crate::Value::Text(n.path.clone()));
+        g.insert("TAKLER_TRY_NO", crate::Value::Unsigned(e.try_no));
+        g.insert(
+            "TAKLER_RID",
+            e.task_id
+                .clone()
+                .map_or(crate::Value::Null, crate::Value::Text),
+        );
+        g.insert(
+            "TAKLER_ATTEMPT_ID",
+            e.details
+                .as_ref()
+                .and_then(|d| d.attempt_id.clone())
+                .map_or(crate::Value::Null, crate::Value::Text),
+        );
+    }
+
+    pub fn authorize(&mut self, ticket: &Ticket) -> Result<(), Error> {
+        let id = self.pending_id(ticket, false)?;
+        let p = self.pending.as_ref().unwrap();
+        let n = &self.nodes[id];
+        let exec = n.execution();
+        let current = if p.prior.is_some() {
+            exec.try_no == ticket.try_no && exec.attempt == Some(ticket.attempt)
+        } else {
+            exec.try_no.checked_add(1) == Some(ticket.try_no)
+        };
         if !self.service.running()
-            || !self.capacity_available(*id)
-            || self.nodes[*id].runtime.status != Status::Queued
+            || !self.started(id)
+            || !self.capacity_available(id)
+            || n.status() != p.status
+            || n.generation != ticket.generation
+            || exec.unknown.is_some()
+            || !current
         {
-            self.pending = None;
+            self.cancel_preparation(ticket)?;
             return Err(Error::State("start blocked"));
         }
-        self.pending.as_mut().unwrap().2 = true;
+        self.pending.as_mut().unwrap().authorized = true;
         Ok(())
     }
 
     pub fn cancel_preparation(&mut self, ticket: &Ticket) -> Result<(), Error> {
-        if !matches!(&self.pending,Some((_,t,false)) if t==ticket) {
-            return Err(Error::AttemptMismatch);
+        let id = self.pending_id(ticket, false)?;
+        let p = self.pending.take().unwrap();
+        if let Some(prior) = p.prior {
+            self.nodes[id].runtime.execution = *prior;
+            self.nodes[id].runtime.generated = p.generated.unwrap();
+            self.flow_state_mut(id).definition_generation = p.prior_generation;
         }
-        self.pending = None;
         Ok(())
     }
 
     pub fn settle(&mut self, ticket: &Ticket, outcome: Outcome) -> Result<(), Error> {
-        let Some((id, expected, true)) = &self.pending else {
-            return Err(Error::AttemptMismatch);
-        };
-        if ticket != expected {
-            return Err(Error::AttemptMismatch);
-        }
-        let id = *id;
-        self.pending = None;
-        let mut execution = Execution {
-            try_no: ticket.try_no,
-            attempt: Some(ticket.attempt),
-            ..Default::default()
+        let id = self.pending_id(ticket, true)?;
+        let pending = self.pending.take().unwrap();
+        let prepared = pending.prior.is_some();
+        let mut execution = if prepared {
+            self.mark(self.nodes[id].flow, crate::Fields::RUNTIME);
+            std::mem::take(&mut self.nodes[id].runtime.execution)
+        } else {
+            Execution {
+                try_no: ticket.try_no,
+                attempt: Some(ticket.attempt),
+                ..Default::default()
+            }
         };
         let status = match &outcome {
             Outcome::NotStarted(reason) => {
+                execution.ended = true;
                 execution.reason = Some(reason.clone());
                 Status::Aborted
             }
@@ -224,6 +345,9 @@ impl Engine {
         };
         execution.submitted = status == Status::Submitted;
         self.nodes[id].runtime.execution = execution;
+        if prepared {
+            self.refresh_generated(id);
+        }
         self.mark(id, crate::Fields::ATTEMPT);
         self.transition(id, status);
         if let Outcome::Inline(task_id) = outcome {
@@ -233,9 +357,17 @@ impl Engine {
         Ok(())
     }
 
+    pub fn preparing(&self) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.prior.is_some())
+    }
+
     fn waiting(&self, ticket: &Ticket) -> bool {
+        if self.pending.as_ref().is_some_and(|p| p.ticket == *ticket) {
+            return false;
+        }
         self.node(&ticket.path).is_ok_and(|n| {
-            n.generation == ticket.generation
+            ticket.instance == self.instance
+                && n.generation == ticket.generation
                 && n.runtime.execution.attempt == Some(ticket.attempt)
                 && n.runtime.execution.try_no == ticket.try_no
                 && n.runtime.status == Status::Submitted
@@ -244,7 +376,11 @@ impl Engine {
     }
 
     pub fn can_start(&self, ticket: &Ticket) -> bool {
-        self.service.running() && self.waiting(ticket)
+        self.service.running()
+            && self.waiting(ticket)
+            && self
+                .id(&ticket.path)
+                .is_ok_and(|id| self.started(id) && self.capacity_available(id))
     }
 
     /// A delayed pre-start rejection or ambiguous external submission.

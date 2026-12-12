@@ -157,7 +157,7 @@ pub struct Engine {
     bunch: Bunch,
     last_attempt: u64,
     round: Option<Cursor>,
-    pending: Option<(Id, Ticket, bool)>,
+    pending: Option<dispatch::Pending>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

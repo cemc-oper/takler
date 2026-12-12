@@ -1,4 +1,4 @@
-use crate::{Engine, Error, Id, Node, Status};
+use crate::{Engine, Error, Node, Status};
 use serde::{Deserialize, Serialize};
 
 /// A local attempt number is scoped to this engine. It is never a credential.
@@ -52,29 +52,21 @@ pub fn launch_allowed(
 }
 
 impl Engine {
-    pub(super) fn submit(&mut self, id: Id) {
-        self.last_attempt += 1;
-        let e = &mut self.nodes[id].runtime.execution;
-        *e = Execution {
-            try_no: e.try_no + 1,
-            attempt: Some(self.last_attempt),
-            submitted: true,
-            ..Default::default()
-        };
-        self.mark(id, crate::Fields::ATTEMPT);
-        self.transition(id, Status::Submitted);
-    }
-
     /// Child reports are accepted only after authentication by the host.
     pub fn report(&mut self, path: &str, attempt: u64, report: Report) -> Result<(), Error> {
         let id = self.id(path)?;
         let node = &mut self.nodes[id];
-        if !accepts_report(
-            node.runtime.status,
-            node.kind().is_task(),
-            node.runtime.execution.attempt,
-            attempt,
-        ) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.id == id && p.prior.is_some())
+            || !accepts_report(
+                node.runtime.status,
+                node.kind().is_task(),
+                node.runtime.execution.attempt,
+                attempt,
+            )
+        {
             return Err(Error::AttemptMismatch);
         }
         let e = &mut node.runtime.execution;

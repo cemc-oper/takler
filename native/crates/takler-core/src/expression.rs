@@ -274,7 +274,11 @@ impl Engine {
     ) -> Result<(), Error> {
         let s = self.node(source)?;
         let target_id = self.id(target)?;
-        if s.flow != self.nodes[target_id].flow
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.ticket.path == source && p.prior.is_some())
+            || s.flow != self.nodes[target_id].flow
             || !s.runtime.status.holds_resources()
             || s.runtime.execution.attempt != Some(attempt)
         {

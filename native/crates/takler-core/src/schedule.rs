@@ -121,7 +121,7 @@ impl Engine {
             || self
                 .pending
                 .as_ref()
-                .is_some_and(|(id, _, _)| (start..end).contains(id))
+                .is_some_and(|p| (start..end).contains(&p.id))
         {
             return Err(Error::State("unresolved submission"));
         }
@@ -146,6 +146,12 @@ impl Engine {
                 || node.runtime.free_trigger
                 || node.runtime.time_free.contains(&true);
             node.runtime.execution = Default::default();
+            node.runtime.generated.retain(|k, _| {
+                !matches!(
+                    *k,
+                    "TAKLER_RID" | "TAKLER_ATTEMPT_ID" | "TAKLER_JOB" | "TAKLER_JOBOUT"
+                )
+            });
             node.runtime.complete_triggered = false;
             node.runtime.free_trigger = false;
             node.runtime.time_free.fill(false);

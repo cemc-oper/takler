@@ -78,16 +78,9 @@ impl Engine {
                 }
             }
             Control::Run { force } => {
-                if !self.service.running()
-                    || self.pending.is_some()
-                    || self.nodes[id].runtime.execution.unknown.is_some()
-                    || !self.nodes[id].kind().is_task()
-                    || (!force && self.nodes[id].runtime.status.holds_resources())
-                    || !self.capacity_available(id)
-                {
-                    return Err(Error::State("run blocked"));
-                }
-                self.submit(id);
+                let ticket = self.prepare_run(self.key_at(id), force)?;
+                self.authorize(&ticket)?;
+                self.settle(&ticket, crate::Outcome::Submitted)?;
             }
             Control::Force { status, recursive } => self.force(id, status, recursive)?,
             Control::ForceEvent(_) => unreachable!(),
