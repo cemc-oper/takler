@@ -55,45 +55,25 @@ pub struct Bunch {
     pub extension: Option<Extension>,
 }
 
-fn empty_data<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
-    let data = std::collections::BTreeMap::<String, serde::de::IgnoredAny>::deserialize(d)?;
-    if !data.is_empty() {
-        return Err(serde::de::Error::custom("unexpected type_data"));
-    }
-    Ok(())
-}
-
 /// Builtin scheduling shape from a validated DefinitionDocument v1.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "crate::definition::WireSpec")]
 pub struct Spec {
     pub name: String,
     pub type_id: Kind,
     pub script_path: Option<String>,
-    #[serde(skip)]
     pub extension: Option<Box<Extension>>,
-    #[serde(default, deserialize_with = "empty_data")]
-    pub type_data: (),
-    #[serde(default)]
     pub flows: Vec<Spec>,
-    #[serde(default)]
     pub children: Vec<Spec>,
-    #[serde(default)]
     pub user_parameters: Vec<Parameter>,
-    #[serde(default = "queued")]
     pub default_node_status: Status,
     pub trigger: Option<String>,
     pub complete_trigger: Option<String>,
     pub repeat: Option<crate::calendar::RepeatSpec>,
-    #[serde(default)]
     pub times: Vec<crate::calendar::TimeSpec>,
-    #[serde(default)]
     pub events: Vec<Event>,
-    #[serde(default)]
     pub meters: Vec<Meter>,
-    #[serde(default)]
     pub limits: Vec<LimitSpec>,
-    #[serde(default)]
     pub in_limits: Vec<Need>,
 }
 
@@ -113,15 +93,12 @@ pub struct Meter {
     pub max_value: i64,
 }
 
-fn queued() -> Status {
-    Status::Queued
-}
-
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Value {
     Bool(bool),
     Integer(i64),
+    Unsigned(u64),
     Float(f64),
     Text(String),
     Null,

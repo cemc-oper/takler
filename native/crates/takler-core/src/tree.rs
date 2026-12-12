@@ -1,6 +1,6 @@
 //! The Bunch is a separate root, never a scheduling parent of a flow.
 //! Dense preorder intervals let traversal skip descendants without copying.
-use crate::{Bunch, Engine, Error, Id, Node, Spec, Status};
+use crate::{Bunch, Engine, Error, Id, Node, Spec, Status, Value};
 
 impl Node {
     pub fn name(&self) -> &str {
@@ -10,6 +10,38 @@ impl Node {
     /// Child definitions live in the ordered arena and are accessed via children().
     pub fn attributes(&self) -> &Spec {
         &self.spec
+    }
+
+    /// Expression variables use local scope. Script lookup can also inherit
+    /// parameters from ancestors via Engine::parameter.
+    pub fn local_parameter(&self, name: &str) -> Option<&Value> {
+        self.spec
+            .user_parameters
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| &p.value)
+            .or_else(|| {
+                self.repeat
+                    .as_ref()
+                    .filter(|r| r.name == name)
+                    .map(|r| &r.value)
+            })
+    }
+
+    pub fn event(&self, name: &str) -> Option<bool> {
+        self.spec
+            .events
+            .iter()
+            .position(|item| item.name == name)
+            .map(|i| self.events[i])
+    }
+
+    pub fn meter(&self, name: &str) -> Option<i64> {
+        self.spec
+            .meters
+            .iter()
+            .position(|item| item.name == name)
+            .map(|i| self.meters[i])
     }
 
     pub fn computed_status(&self) -> Status {

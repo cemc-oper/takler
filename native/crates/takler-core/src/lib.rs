@@ -14,6 +14,7 @@ pub use control::{Control, Dependency};
 mod expression;
 use expression::Expression;
 pub use expression::Update;
+mod definition;
 mod model;
 pub use execution::{Execution, Report, accepts_report, launch_allowed};
 mod schedule;
@@ -63,8 +64,9 @@ fn validate_parameters(path: &str, params: &[Parameter]) -> Result<(), Error> {
     for p in params {
         if p.name.is_empty()
             || !names.insert(&p.name)
+            || matches!(p.value, Value::Float(v) if !v.is_finite())
             || matches!(
-                p.name.to_ascii_uppercase().as_str(),
+                p.name.to_uppercase().as_str(),
                 "TAKLER_PASS"
                     | "TAKLER_SECRET"
                     | "TAKLER_ATTEMPT_ID"
@@ -209,6 +211,9 @@ impl Engine {
             return Err(invalid(&path, "invalid_structure"));
         }
         validate_parameters(&path, &spec.user_parameters)?;
+        if spec.trigger.as_deref() == Some("") || spec.complete_trigger.as_deref() == Some("") {
+            return Err(invalid(&path, "empty_trigger"));
+        }
         if !matches!(spec.default_node_status, Status::Queued | Status::Complete) {
             return Err(invalid(&path, "invalid_default"));
         }
@@ -291,7 +296,16 @@ impl Engine {
             let mut declared = std::collections::HashSet::new();
             for need in &node.spec.in_limits {
                 let bad = || invalid(&node.path, "invalid_limit");
-                if need.tokens == 0 || !declared.insert((&need.node_path, &need.limit_name)) {
+                if need.tokens == 0
+                    || need.limit_name.is_empty()
+                    || need.node_path.as_deref().is_some_and(|p| {
+                        p.is_empty()
+                            || p.ends_with('/')
+                            || p.contains("//")
+                            || p.contains([':', '\0'])
+                    })
+                    || !declared.insert((&need.node_path, &need.limit_name))
+                {
                     return Err(bad());
                 }
                 let owner = match &need.node_path {
@@ -300,8 +314,12 @@ impl Engine {
                         .find(|&p| self.nodes[p].limits.contains_key(&need.limit_name))
                         .ok_or_else(bad)?,
                 };
-                if !self.nodes[owner].limits.contains_key(&need.limit_name) {
-                    return Err(bad());
+                let limit = self.nodes[owner]
+                    .limits
+                    .get(&need.limit_name)
+                    .ok_or_else(bad)?;
+                if need.tokens > limit.capacity {
+                    return Err(invalid(&node.path, "invalid_reference"));
                 }
                 needs.push((owner, need.limit_name.clone(), need.tokens));
             }
@@ -352,11 +370,8 @@ impl Engine {
         let mut cursor = Some(self.id(path)?);
         while let Some(id) = cursor {
             let node = &self.nodes[id];
-            if let Some(p) = node.spec.user_parameters.iter().find(|p| p.name == name) {
-                return Ok(Some(&p.value));
-            }
-            if let Some(r) = node.repeat.as_ref().filter(|r| r.name == name) {
-                return Ok(Some(&r.value));
+            if let Some(v) = node.local_parameter(name) {
+                return Ok(Some(v));
             }
             cursor = node.parent;
         }

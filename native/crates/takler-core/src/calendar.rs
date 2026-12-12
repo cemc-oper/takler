@@ -6,18 +6,18 @@ use serde::Deserialize;
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimeSpec {
-    time: String,
+    pub time: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RepeatSpec {
-    type_id: String,
-    name: String,
-    start_date: String,
-    end_date: String,
+    pub type_id: String,
+    pub name: String,
+    pub start_date: String,
+    pub end_date: String,
     #[serde(default = "one")]
-    step: u64,
+    pub step: u64,
 }
 fn one() -> u64 {
     1
