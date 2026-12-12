@@ -24,6 +24,7 @@ pub use runtime::{
     AttemptDetails, CalendarState, FlowState, HaltCause, JobPassword, Runtime, ServiceState,
 };
 mod schedule;
+pub mod syntax;
 mod version;
 use model::Limit;
 pub use model::{Bunch, Definition, Extension, Kind, Parameter, Spec, Status, Value};
