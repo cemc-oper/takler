@@ -57,7 +57,7 @@ impl Engine {
                     .ok_or(Error::State("flow generation exhausted"))?;
                 self.insert(flow, None, self.last_generation)?;
             }
-            self.bind_from(first, &mut |_| {})
+            self.bind_from(first, false, &mut |_| {})
         })();
         if result.is_err() {
             for node in self.nodes.drain(first..) {

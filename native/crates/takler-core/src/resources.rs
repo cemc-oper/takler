@@ -28,32 +28,35 @@ impl Engine {
     }
 
     pub(super) fn capacity_available(&self, id: Id) -> bool {
-        self.nodes[id]
-            .resources
-            .iter()
-            .all(|(owner, name, tokens)| {
-                let limit = &self.nodes[*owner].runtime.limits[name];
-                limit.used <= limit.capacity
-                    && match limit.holders.get(&id) {
-                        Some(held) => held == tokens,
-                        None => {
-                            let claimed = self
-                                .pending
-                                .as_ref()
-                                .filter(|p| {
-                                    p.authorized && p.id != id && !limit.holders.contains_key(&p.id)
-                                })
-                                .and_then(|p| {
-                                    self.nodes[p.id]
-                                        .resources
-                                        .iter()
-                                        .find(|(o, k, _)| o == owner && k == name)
-                                })
-                                .map_or(0, |(_, _, t)| *t);
-                            *tokens <= (limit.capacity - limit.used).saturating_sub(claimed)
+        !self.nodes[id].unresolved
+            && self.nodes[id]
+                .resources
+                .iter()
+                .all(|(owner, name, tokens)| {
+                    let limit = &self.nodes[*owner].runtime.limits[name];
+                    limit.used <= limit.capacity
+                        && match limit.holders.get(&id) {
+                            Some(held) => held == tokens,
+                            None => {
+                                let claimed = self
+                                    .pending
+                                    .as_ref()
+                                    .filter(|p| {
+                                        p.authorized
+                                            && p.id != id
+                                            && !limit.holders.contains_key(&p.id)
+                                    })
+                                    .and_then(|p| {
+                                        self.nodes[p.id]
+                                            .resources
+                                            .iter()
+                                            .find(|(o, k, _)| o == owner && k == name)
+                                    })
+                                    .map_or(0, |(_, _, t)| *t);
+                                *tokens <= (limit.capacity - limit.used).saturating_sub(claimed)
+                            }
                         }
-                    }
-            })
+                })
     }
 
     pub fn set_capacity(&mut self, path: &str, name: &str, value: u32) -> Result<(), Error> {

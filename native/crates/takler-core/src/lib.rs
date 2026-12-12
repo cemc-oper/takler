@@ -120,6 +120,7 @@ pub struct Node {
     complete: OnceLock<Expression>,
     minutes: Vec<u16>,
     resources: Vec<(Id, String, u32)>,
+    unresolved: bool,
     child_counts: [usize; 6],
 }
 
@@ -182,6 +183,20 @@ impl Engine {
         definition: Definition,
         mut observe: impl FnMut(BuildStep),
     ) -> Result<Self, Error> {
+        Self::construct(definition, false, &mut observe)
+    }
+
+    /// Only for a trusted, locally constructed Python tree. A missing in-limit
+    /// may be defined later. It prevents admission until the next rebind.
+    pub fn from_builder(definition: Definition) -> Result<Self, Error> {
+        Self::construct(definition, true, &mut |_| {})
+    }
+
+    fn construct(
+        definition: Definition,
+        building: bool,
+        observe: &mut impl FnMut(BuildStep),
+    ) -> Result<Self, Error> {
         if definition.kind != "takler.definition" || definition.schema_version != 1 {
             return Err(invalid("/", "unsupported_version"));
         }
@@ -205,14 +220,15 @@ impl Engine {
             Kind::Flow => (vec![root], Bunch::default()),
             _ => return Err(invalid("/", "unsupported_root")),
         };
-        Self::build(flows, bunch, &mut observe)
+        Self::build(flows, bunch, building, observe)
     }
     fn from_flows(flows: Vec<Spec>, bunch: Bunch) -> Result<Self, Error> {
-        Self::build(flows, bunch, &mut |_| {})
+        Self::build(flows, bunch, false, &mut |_| {})
     }
     fn build(
         flows: Vec<Spec>,
         bunch: Bunch,
+        building: bool,
         observe: &mut impl FnMut(BuildStep),
     ) -> Result<Self, Error> {
         if matches!(bunch.name.as_str(), "." | "..") || bunch.name.contains(['/', ':', '\0']) {
@@ -238,7 +254,7 @@ impl Engine {
             engine.insert(flow, None, (number + 1) as u64)?;
         }
         observe(BuildStep::Layout);
-        engine.bind_from(0, observe)?;
+        engine.bind_from(0, building, observe)?;
         Ok(engine)
     }
 
@@ -329,6 +345,7 @@ impl Engine {
             trigger: OnceLock::new(),
             complete: OnceLock::new(),
             resources: Vec::new(),
+            unresolved: false,
             child_counts: [0; 6],
         });
         self.nodes[id].child_counts[Status::Unknown as usize] = children.len();
@@ -339,7 +356,12 @@ impl Engine {
         Ok(())
     }
 
-    fn bind_from(&mut self, first: Id, observe: &mut impl FnMut(BuildStep)) -> Result<(), Error> {
+    fn bind_from(
+        &mut self,
+        first: Id,
+        building: bool,
+        observe: &mut impl FnMut(BuildStep),
+    ) -> Result<(), Error> {
         self.index.reserve(self.nodes.len() - first);
         self.slots.reserve(self.nodes.len() - first);
         for (id, node) in self.nodes.iter().enumerate().skip(first) {
@@ -365,6 +387,7 @@ impl Engine {
         for id in first..self.nodes.len() {
             let node = &self.nodes[id];
             let mut needs = Vec::new();
+            let mut unresolved = node.parent.is_some_and(|p| self.nodes[p].unresolved);
             let mut declared = std::collections::HashSet::new();
             for need in &node.spec.in_limits {
                 let bad = || invalid(&node.path, "invalid_limit");
@@ -381,17 +404,25 @@ impl Engine {
                     return Err(bad());
                 }
                 let owner = match &need.node_path {
-                    Some(path) => self.resolve(id, path)?,
+                    Some(path) => self
+                        .resolve(id, path)
+                        .ok()
+                        .filter(|&p| self.nodes[p].runtime.limits.contains_key(&need.limit_name)),
                     None => std::iter::successors(Some(id), |&i| self.nodes[i].parent)
-                        .find(|&p| self.nodes[p].runtime.limits.contains_key(&need.limit_name))
-                        .ok_or_else(bad)?,
+                        .find(|&p| self.nodes[p].runtime.limits.contains_key(&need.limit_name)),
                 };
-                let limit = self.nodes[owner]
-                    .runtime
-                    .limits
-                    .get(&need.limit_name)
-                    .ok_or_else(bad)?;
-                if need.tokens > limit.capacity {
+                let Some(owner) = owner else {
+                    if building {
+                        unresolved = true;
+                        continue;
+                    }
+                    if let Some(path) = &need.node_path {
+                        self.resolve(id, path)?;
+                    }
+                    return Err(bad());
+                };
+                let limit = &self.nodes[owner].runtime.limits[&need.limit_name];
+                if !building && need.tokens > limit.capacity {
                     return Err(invalid(&node.path, "invalid_reference"));
                 }
                 needs.push((owner, need.limit_name.clone(), need.tokens));
@@ -403,6 +434,7 @@ impl Engine {
             let mut seen = std::collections::HashSet::new();
             needs.retain(|(owner, name, _)| seen.insert((*owner, name.clone())));
             self.nodes[id].resources = needs;
+            self.nodes[id].unresolved = unresolved;
         }
         self.timed
             .extend((first..self.nodes.len()).filter(|&id| !self.nodes[id].minutes.is_empty()));

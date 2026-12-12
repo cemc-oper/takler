@@ -1,4 +1,5 @@
 //! Private host interface. No callbacks, process launches or checkpoint I/O.
+mod live;
 mod service;
 mod version;
 use pyo3::exceptions::{PyLookupError, PyRuntimeError, PyValueError};
@@ -105,6 +106,7 @@ fn takler_core_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<version::PublicVersion>()?;
     m.add("API_VERSION", 1)?;
     m.add_class::<Core>()?;
+    m.add_class::<live::LiveCore>()?;
     m.add(
         "AttemptMismatchError",
         m.py().get_type::<AttemptMismatchError>(),
