@@ -15,3 +15,8 @@ The skip is the HTTP-only content-type check on gRPC. These checks exercise deco
 ## Workspace verification
 
 After moving the lock to the workspace root, rerun the wheel build and install in a disposable environment. Run `python native/tools/reference/summary.py native` in a new process. Uninstall the wheel and run `python native/tools/reference/summary.py python`. Both modes returned the same three paths and the installed mode confirmed one native page with zero fallbacks. The native and transport suites repeated the 378/1 and 28/1 results above. No second lock appeared in the member directory.
+## Extracted client comparison
+
+Run `python native/tools/reference/compare_receivers.py OLD.whl NEW.whl` with the trusted CPython 3.14 wheels. Each subprocess verifies the module origin, then exercises the same pure Python reference and native cases. The original wheel (SHA-256 prefix `ea9b93fea290`) and the candidate from `d46b1c3d43ec` (`cc46c621a739`) each passed 378 tests and skipped one. Both probes counted one native and zero fallback pages.
+
+These checks include strict wire errors, generation membership, duplicate unescaped keys, Unicode, cross-page scope and ordering, the old plus new view budget, cancellation, supersession and constructor failure. Each receiver must retain the prior snapshot or leave it unset after failure. This comparison uses local inputs. Service and transport combinations are exercised separately.
