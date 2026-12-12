@@ -1,11 +1,23 @@
 use crate::{Engine, Error, Id, Kind, NodeKey, Spec, invalid};
 
 impl Engine {
-    fn definition_at(&self, id: Id) -> Spec {
-        let mut spec = self.nodes[id].spec.clone();
+    fn definition_at(&self, id: Id, export: bool) -> Spec {
+        let node = &self.nodes[id];
+        let mut spec = node.spec.clone();
+        // Previously deferred Python expressions must not be parsed as an
+        // accidental side effect of editing an unrelated branch. Successfully
+        // bound expressions, including inbound references, are always checked.
+        if !export {
+            if node.trigger.get().is_none() {
+                spec.trigger = None;
+            }
+            if node.complete.get().is_none() {
+                spec.complete_trigger = None;
+            }
+        }
         let mut child = id + 1;
         while child < self.nodes[id].end {
-            spec.children.push(self.definition_at(child));
+            spec.children.push(self.definition_at(child, export));
             child = self.nodes[child].end;
         }
         spec
@@ -13,7 +25,7 @@ impl Engine {
 
     /// Export the same scheduling shape used for local, remote and recovery inputs.
     pub fn definition(&self, path: &str) -> Result<Spec, Error> {
-        Ok(self.definition_at(self.id(path)?))
+        Ok(self.definition_at(self.id(path)?, true))
     }
 
     pub fn load(&mut self, flow: Spec) -> Result<(), Error> {
@@ -122,10 +134,13 @@ impl Engine {
         }
         let path = self.nodes[parent].path();
         let fresh = child.as_ref().map(|c| format!("{path}/{}", c.name));
-        let mut definitions = self
-            .flows()
-            .map(|n| self.definition(n.path()))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut definitions: Vec<_> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.kind() == Kind::Flow)
+            .map(|(id, _)| self.definition_at(id, false))
+            .collect();
         let mut names = path[1..].split('/');
         let mut parent_spec = find_mut(&mut definitions, names.next().expect("flow"))?;
         for name in names {
@@ -183,7 +198,7 @@ impl Engine {
             if replace == Some(id) {
                 definitions.extend(incoming.take());
             } else {
-                definitions.push(self.definition_at(id));
+                definitions.push(self.definition_at(id, false));
             }
             debug_assert_eq!(n.flow, id);
         }
@@ -227,6 +242,14 @@ impl Engine {
             }
             candidate.set_only(id, old.runtime.status);
             let n = &mut candidate.nodes[id];
+            if old.trigger.get().is_none() {
+                n.spec.trigger.clone_from(&old.spec.trigger);
+            }
+            if old.complete.get().is_none() {
+                n.spec
+                    .complete_trigger
+                    .clone_from(&old.spec.complete_trigger);
+            }
             // Occupancy is rebuilt from the new arena's task indices.
             let limits = std::mem::take(&mut n.runtime.limits);
             n.runtime.clone_from(&old.runtime);
