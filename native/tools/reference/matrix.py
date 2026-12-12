@@ -5,9 +5,11 @@ import itertools
 import json
 import os
 from pathlib import Path
+import resource
 import subprocess
 import sys
 import tempfile
+from time import perf_counter_ns, process_time_ns
 from zipfile import ZipFile
 
 
@@ -19,10 +21,13 @@ def probe(backend, receiver, transport, directory):
 
         assert Path(kernel.__file__).is_relative_to(directory)
     from native.tests.python.test_transports import live_query
+    import takler
     from takler.client import query_client
     from takler.protocol.query_v1 import PageReply
     from takler.server import query_service
 
+    reference = backend == "reference"
+    assert Path(takler.__file__).is_relative_to(directory) == reference
     query_service.PAGE_TARGET_BYTES = 1201
     selected = []
     create = query_client.create_receiver
@@ -37,7 +42,10 @@ def probe(backend, receiver, transport, directory):
     pure_pages = 0
     with live_query(directory, transport) as (scheduler, client):
         q = client.query_client
-        assert scheduler.core_backend.name == backend
+        if reference:
+            assert not hasattr(scheduler, "core_backend")
+        else:
+            assert scheduler.core_backend.name == backend
         if receiver == "python":
             assert query_client.create_receiver.__module__ == __name__
             original = q.transport.query
@@ -49,19 +57,31 @@ def probe(backend, receiver, transport, directory):
                 return reply
 
             q.transport.query = count
+        start = perf_counter_ns()
+        cpu = process_time_ns()
         initial = q.read_snapshot()
+        snapshot = perf_counter_ns() - start
         assert initial.ordered_paths == ("/", "/f", "/f/a", "/f/b")
-        assert (scheduler.version_store.pin().native is not None) == (backend == "rust")
+        if not reference:
+            assert (scheduler.version_store.pin().native is not None) == (
+                backend == "rust"
+            )
         assert client.run_command_suspend(node_path=["/f/a"]).flag == 0
+        start = perf_counter_ns()
         after = q.read_since(initial)
+        delta = perf_counter_ns() - start
         assert after.get("/f/a").suspended and not initial.get("/f/a").suspended
         assert after.flow_generations == initial.flow_generations
+        start = perf_counter_ns()
         assert (
             client.run_query_detail(after, "/f/a", ["parameters"])
             .groups.parameters.user[0]
             .value
             == "initial"
         )
+        detail = perf_counter_ns() - start
+        cpu = process_time_ns() - cpu
+        assert len(selected) == int(receiver != "python")
         native, fallback = (0, 0) if not selected else selected[0].kernel.counts()
         assert (native, fallback, pure_pages) == (
             (0, 0, 4) if receiver == "python" else (4, 0, 0)
@@ -71,6 +91,12 @@ def probe(backend, receiver, transport, directory):
             json.dumps(
                 dict(
                     server=backend,
+                    version=takler.__version__,
+                    snapshot_us=snapshot // 1000,
+                    delta_us=delta // 1000,
+                    detail_us=detail // 1000,
+                    cpu_us=cpu // 1000,
+                    peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                     receiver=receiver,
                     transport=transport,
                     native=native,
@@ -86,16 +112,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("original", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument(
+        "--reference", type=Path, help="Optional original scheduler wheel"
+    )
     parser.add_argument("--probe", nargs=4)
     args = parser.parse_args()
     if args.probe:
         server, receiver, transport, folder = args.probe
         probe(server, receiver, transport, Path(folder))
         return
+    servers = ["python", "rust"]
+    if args.reference:
+        servers.insert(0, "reference")
     for server, receiver, transport in itertools.product(
-        ["python", "rust"], ["python", "old", "new"], ["http", "grpc"]
+        servers, ["python", "old", "new"], ["http", "grpc"]
     ):
         with tempfile.TemporaryDirectory() as folder:
+            env = {**os.environ, "PYTHONPATH": folder}
+            if server == "reference":
+                env.pop("TAKLER_CORE_BACKEND", None)
+                with ZipFile(args.reference) as archive:
+                    archive.extractall(folder)
+            else:
+                env["TAKLER_CORE_BACKEND"] = server
             if receiver != "python":
                 with ZipFile(
                     args.original if receiver == "old" else args.candidate
@@ -115,7 +154,7 @@ def main():
                     transport,
                     folder,
                 ],
-                env={**os.environ, "TAKLER_CORE_BACKEND": server, "PYTHONPATH": folder},
+                env=env,
                 check=True,
             )
 
