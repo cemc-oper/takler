@@ -37,3 +37,4 @@ Run `TAKLER_CORE_BACKEND=python python -m native.tools.reference.shadow --captur
 ## Verification
 
 See the [transport matrix](tests/transport-matrix.md) and [application regression](tests/application-regression.md) for the exercised versions, service selections, test results and reruns.
+The [capacity protocol](benches/acceptance.md) freezes the workloads, observation windows, resource limits and rollout criteria before timing the candidate.
