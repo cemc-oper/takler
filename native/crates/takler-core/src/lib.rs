@@ -20,11 +20,13 @@ mod schedule;
 mod version;
 use model::Limit;
 pub use model::{Bunch, Definition, Extension, Kind, Parameter, Spec, Status, Value};
+mod identity;
 mod tree;
+pub use identity::NodeKey;
 use std::collections::{BTreeMap, HashMap};
 pub use version::{PublicRecord, ReadVersion};
 
-/// Internal indices are local to one definition. Public operations use paths.
+/// Internal indices are local to one tree layout. Handles survive unrelated edits.
 type Id = usize;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -78,6 +80,7 @@ fn validate_parameters(path: &str, params: &[Parameter]) -> Result<(), Error> {
 
 #[derive(Debug)]
 pub struct Node {
+    serial: u64,
     path: String,
     spec: Spec,
     status: Status,
@@ -124,6 +127,10 @@ impl Node {
 
 #[derive(Debug)]
 pub struct Engine {
+    instance: u64,
+    last_serial: u64,
+    last_generation: u64,
+    slots: HashMap<u64, Id>,
     nodes: Vec<Node>,
     index: HashMap<String, Id>,
     begun: std::collections::HashSet<Id>,
@@ -167,6 +174,10 @@ impl Engine {
         }
         validate_parameters("/", &bunch.parameters)?;
         let mut engine = Self {
+            instance: identity::instance()?,
+            last_serial: 0,
+            last_generation: flows.len() as u64,
+            slots: HashMap::new(),
             bunch,
             nodes: Vec::new(),
             index: HashMap::new(),
@@ -237,7 +248,10 @@ impl Engine {
         {
             return Err(invalid(&path, "invalid_meter"));
         }
+        self.last_serial += 1;
+        self.slots.insert(self.last_serial, id);
         self.nodes.push(Node {
+            serial: self.last_serial,
             minutes: calendar::minutes(&path, &spec.times)?,
             repeat: calendar::repeat(&path, spec.repeat.as_ref())?,
             events: spec.events.iter().map(|v| v.initial_value).collect(),

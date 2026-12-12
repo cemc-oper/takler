@@ -15,7 +15,7 @@ impl Engine {
         if self.index.contains_key(&format!("/{}", flow.name)) {
             return Err(Error::State("duplicate flow"));
         }
-        self.install(flow, None)
+        self.install(Some(flow), None)
     }
 
     pub fn replace(&mut self, path: &str, flow: Spec) -> Result<(), Error> {
@@ -24,7 +24,21 @@ impl Engine {
         if old.kind() != Kind::Flow || flow.name != old.spec.name {
             return Err(invalid(path, "name_mismatch"));
         }
-        if self.nodes[root..old.end].iter().any(|n| {
+        self.require_idle(root)?;
+        self.install(Some(flow), Some(root))
+    }
+
+    pub fn delete_flow(&mut self, path: &str) -> Result<(), Error> {
+        let root = self.id(path)?;
+        if self.nodes[root].kind() != Kind::Flow {
+            return Err(invalid(path, "expected_flow"));
+        }
+        self.require_idle(root)?;
+        self.install(None, Some(root))
+    }
+
+    fn require_idle(&self, root: Id) -> Result<(), Error> {
+        if self.nodes[root..self.nodes[root].end].iter().any(|n| {
             n.status.holds_resources()
                 || n.limits
                     .values()
@@ -32,16 +46,15 @@ impl Engine {
         }) {
             return Err(Error::State("flow is busy"));
         }
-        self.install(flow, Some(root))
+        Ok(())
     }
 
     /// Build an isolated candidate. Never edit live references while binding.
-    fn install(&mut self, flow: Spec, replace: Option<Id>) -> Result<(), Error> {
+    fn install(&mut self, mut incoming: Option<Spec>, replace: Option<Id>) -> Result<(), Error> {
         if self.pending.is_some() {
             return Err(Error::State("pending submission"));
         }
-        let path = format!("/{}", flow.name);
-        let mut incoming = Some(flow);
+        let path = incoming.as_ref().map(|flow| format!("/{}", flow.name));
         let mut definitions = Vec::new();
         for (id, n) in self
             .nodes
@@ -50,7 +63,7 @@ impl Engine {
             .filter(|(_, n)| n.kind() == Kind::Flow)
         {
             if replace == Some(id) {
-                definitions.push(incoming.take().expect("one replacement"));
+                definitions.extend(incoming.take());
             } else {
                 definitions.push(self.definition_at(id));
             }
@@ -58,13 +71,12 @@ impl Engine {
         }
         definitions.extend(incoming);
         let mut candidate = Self::from_flows(definitions, self.bunch.clone())?;
-        let new_root = candidate.id(&path)?;
-        let generation = self.nodes.iter().map(|n| n.generation).max().unwrap_or(0) + 1;
+        let new_root = path.as_deref().map(|p| candidate.id(p)).transpose()?;
+        candidate.inherit_keys(self, new_root)?;
         candidate.halted = self.halted;
         candidate.last_attempt = self.last_attempt;
         for id in 0..candidate.nodes.len() {
-            if candidate.nodes[id].flow == new_root {
-                candidate.nodes[id].generation = generation;
+            if Some(candidate.nodes[id].flow) == new_root {
                 continue;
             }
             let old_id = self.id(candidate.nodes[id].path())?;
@@ -80,7 +92,6 @@ impl Engine {
             }
             candidate.set_only(id, old.status);
             let n = &mut candidate.nodes[id];
-            n.generation = old.generation;
             n.execution = old.execution.clone();
             n.suspended = old.suspended;
             n.complete_triggered = old.complete_triggered;
@@ -90,7 +101,7 @@ impl Engine {
             n.meters.clone_from(&old.meters);
             n.repeat.clone_from(&old.repeat);
         }
-        if let Some(old) = replace {
+        if let (Some(old), Some(new_root), Some(path)) = (replace, new_root, path) {
             candidate.begin_flow(&path)?;
             candidate.nodes[new_root].suspended = self.nodes[old].suspended;
         }
