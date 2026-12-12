@@ -39,3 +39,4 @@ Run `TAKLER_CORE_BACKEND=python python -m native.tools.reference.shadow --captur
 See the [transport matrix](tests/transport-matrix.md) and [application regression](tests/application-regression.md) for the exercised versions, service selections, test results and reruns.
 The [capacity protocol](benches/acceptance.md) freezes the workloads, observation windows, resource limits and rollout criteria before timing the candidate.
 The [timing report](benches/timing.md) separates 100k scheduling, loopback reads, fixed saves and actual Shell startup. The opt-in service scan regressed on this load. Keep Python as the default.
+The [five capacity runs](benches/capacity.md) passed their scenario checks, including two hours of mixed load. The large-tree stalls and child CLI tails exceed the joint rollout limits.

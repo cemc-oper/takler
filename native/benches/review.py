@@ -1,0 +1,177 @@
+"""Read private CAP evidence and print aggregate costs without credentials or identifiers."""
+
+from argparse import ArgumentParser
+from bisect import bisect_right
+from collections import Counter, defaultdict
+import json
+from math import ceil
+from pathlib import Path
+from statistics import median
+
+
+def rows(directory, pattern):
+    for path in sorted(directory.glob(pattern)):
+        with path.open() as f:
+            for line in f:
+                yield json.loads(line)
+
+
+def stats(values):
+    if not values:
+        return {"n": 0}
+    values = sorted(values)
+    return {
+        "n": len(values),
+        "median": round(median(values), 3),
+        "p95": round(values[ceil(len(values) * 0.95) - 1], 3),
+        "p99": round(values[ceil(len(values) * 0.99) - 1], 3),
+        "max": round(values[-1], 3),
+    }
+
+
+class Review:
+    def __init__(self, directory):
+        self.d = directory
+        self.measurements = defaultdict(list)
+        self.counts = defaultdict(Counter)
+        times = sorted(
+            (r["start_lower_ns"], r["end_upper_ns"])
+            for r in rows(directory, "checkpoint-events.jsonl")
+        )
+        self.starts = []
+        self.ends = []
+        for start, end in times:
+            self.starts.append(start)
+            self.ends.append(max(end, self.ends[-1] if self.ends else end))
+        self.output = {"publications": len(times), "units": "ms"}
+
+    def add(self, name, start, end, failed=False, retries=0):
+        duration = max(0, end - start) / 1e6
+        index = bisect_right(self.starts, end) - 1
+        overlap = index >= 0 and start <= self.ends[index]
+        for group in [name, name + "@save"] if overlap else [name]:
+            self.measurements[group].append(duration)
+            self.counts[group]["failures"] += int(failed)
+            self.counts[group]["retries"] += retries
+
+    def scheduler(self):
+        roots = []
+        phases = [(r["mono_ns"], r["phase"]) for r in rows(self.d, "resources.jsonl")]
+        times = [t for t, _ in phases]
+        by_phase = defaultdict(list)
+        for f in sorted(self.d.glob("observed-*.lag")):
+            with f.open() as lines:
+                for line in lines:
+                    target, actual = map(int, line.split())
+                    self.add("lag", target, actual)
+                    if phases:
+                        index = max(0, bisect_right(times, target) - 1)
+                        by_phase[phases[index][1]].append(max(0, actual - target) / 1e6)
+            with f.with_suffix(".roots").open() as lines:
+                samples = [tuple(map(int, r.split())) for r in lines]
+            if samples:
+                roots.append(
+                    dict(
+                        samples=len(samples),
+                        seen=samples[-1][1],
+                        peak_predecessors=max(s[2] for s in samples),
+                        final_predecessors=samples[-1][2],
+                        peak_snapshots=max(s[3] for s in samples),
+                        final_snapshots=samples[-1][3],
+                        peak_captures=max(s[4] for s in samples),
+                        final_captures=samples[-1][4],
+                    )
+                )
+        self.output["versions"] = roots
+        self.output["lag_by_phase"] = {
+            phase: {**stats(costs), "over_250ms": sum(cost > 250 for cost in costs)}
+            for phase, costs in by_phase.items()
+        }
+
+    def resources(self):
+        resources = list(rows(self.d, "resources.jsonl"))
+        if not resources:
+            return
+        self.output["resources"] = {
+            "samples": len(resources),
+            "min_available_bytes": min(r["available_bytes"] for r in resources),
+            **{
+                key: [max(r[key] for r in resources), resources[-1][key]]
+                for key in [
+                    "rss_bytes",
+                    "fds",
+                    "threads",
+                    "processes",
+                    "artifact_bytes",
+                ]
+            },
+        }
+        self.output["phase_medians"] = {
+            phase: [
+                median(r[key] for r in resources if r["phase"] == phase)
+                for key in ["rss_bytes", "fds", "threads"]
+            ]
+            for phase in sorted({r["phase"] for r in resources})
+        }
+        self.output["rounds"] = sum(1 for _ in rows(self.d, "rounds.jsonl"))
+
+    def queries(self):
+        traffic = defaultdict(Counter)
+        for row in rows(self.d, "*.queries.jsonl"):
+            group = row["phase"] + "/" if row["phase"].startswith("measure-") else ""
+            name = group + row["mode"]
+            self.add(name, row["start_ns"], row["end_ns"], row["result"] != "ok")
+            for key in ("rpc_calls", "reply_bytes"):
+                traffic[name][key] += row[key]
+        self.output["query_totals"] = traffic
+        for row in rows(self.d, "child-receipts.jsonl"):
+            self.add(
+                "child_cli", row["start_ns"], row["end_ns"], row["returncode"] != 0
+            )
+            for call in row["rpcs"]:
+                self.add(
+                    "child_rpc", call["start_ns"], call["end_ns"], call["code"] != "OK"
+                )
+        for row in rows(self.d, "windows.jsonl"):
+            phase = row["phase"]
+            if phase.startswith("steady-"):
+                phase = "steady"
+            start = row["start_ns"]
+            if row["expected_failure"]:
+                self.add(
+                    "expected_denial", start, row["end_ns"], row["result"] != "failed"
+                )
+                continue
+            if row["action"] == "disconnect":
+                continue
+            failed = row["result"] != "ok"
+            ready = row.get("summary_ready_ns") or row["end_ns"]
+            self.add(phase, start, ready, failed, row.get("retries", 0))
+            if row.get("screen_ready_ns"):
+                self.add(phase + "-screen", start, row["screen_ready_ns"])
+            for call in row["rpcs"]:
+                if call["method"] == "ReadDetail":
+                    self.add(
+                        "detail_rpc",
+                        call["start_ns"],
+                        call["end_ns"],
+                        call["code"] != "OK" or bool(call.get("query_error")),
+                    )
+
+    def report(self):
+        self.scheduler()
+        self.resources()
+        self.queries()
+        self.output["groups"] = {
+            k: {**stats(v), **self.counts[k]} for k, v in self.measurements.items()
+        }
+        return self.output
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("run", type=Path)
+    args = parser.parse_args()
+    if not (args.run / "report.json").is_file():
+        parser.error("expected a single CAP run directory")
+    print(json.dumps(Review(args.run).report(), indent=2, sort_keys=True))
