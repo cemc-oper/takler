@@ -50,7 +50,7 @@ impl Engine {
         let mut submitted = Vec::new();
         for id in 0..self.nodes.len() {
             if self.ready(id) {
-                self.transition(id, Status::Submitted);
+                self.submit(id);
                 submitted.push(self.nodes[id].path.clone());
             }
         }

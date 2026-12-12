@@ -1,7 +1,9 @@
 //! Deterministic scheduling operations with explicit inputs and no external I/O.
 #![forbid(unsafe_code)]
 
+mod execution;
 mod model;
+pub use execution::{Execution, Report};
 mod schedule;
 use model::Limit;
 pub use model::{Definition, Kind, Spec, Status};
@@ -15,6 +17,8 @@ pub enum Error {
     Definition { path: String, reason: &'static str },
     NotFound(String),
     State(&'static str),
+    AttemptMismatch,
+    ConflictingTaskId,
 }
 
 impl std::fmt::Display for Error {
@@ -23,6 +27,8 @@ impl std::fmt::Display for Error {
             Self::Definition { path, reason } => write!(f, "{reason} at {path}"),
             Self::NotFound(path) => write!(f, "node not found at {path}"),
             Self::State(message) => f.write_str(message),
+            Self::AttemptMismatch => f.write_str("attempt_mismatch"),
+            Self::ConflictingTaskId => f.write_str("conflicting task_id"),
         }
     }
 }
@@ -42,6 +48,7 @@ pub struct Node {
     status: Status,
     parent: Option<Id>,
     generation: u64,
+    execution: Execution,
     prerequisites: Vec<Id>,
     resources: Vec<(Id, String, u32)>,
     limits: BTreeMap<String, Limit>,
@@ -71,6 +78,7 @@ pub struct Engine {
     nodes: Vec<Node>,
     index: HashMap<String, Id>,
     begun: bool,
+    last_attempt: u64,
 }
 
 impl Engine {
@@ -92,6 +100,7 @@ impl Engine {
             nodes: Vec::new(),
             index: HashMap::new(),
             begun: false,
+            last_attempt: 0,
         };
         engine.insert(flow, None, 1)?;
         engine.bind()?;
@@ -137,6 +146,7 @@ impl Engine {
             status: Status::Unknown,
             parent,
             generation,
+            execution: Execution::default(),
             prerequisites: Vec::new(),
             resources: Vec::new(),
             limits,
