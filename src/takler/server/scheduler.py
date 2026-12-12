@@ -87,6 +87,8 @@ class Scheduler:
         self.query_state_lock = asyncio.Lock()
         self.query_revision = 0
         self.query_changes = QueryChanges()
+        if self.core_backend.native is not None:
+            self.query_changes.launch_allowed = self.core_backend.native.launch_allowed
         bunch._query_tracker = self.query_changes
         from takler.server.query_service import QueryService
 
@@ -527,11 +529,18 @@ class Scheduler:
     def _guard_attempt(self, node: Task, attempt_id: str) -> None:
         """Reject stale or finished reports before zombie policy can fob/adopt them."""
         self._validate_attempt_id(attempt_id)
-        if (
-            self.bunch.find_node(node.node_path) is not node
-            or node.attempt_id != attempt_id
-            or node.state.node_status not in (NodeStatus.submitted, NodeStatus.active)
-        ):
+        attached = self.bunch.find_node(node.node_path) is node
+        if self.core_backend.native is not None:
+            accepted = self.core_backend.native.accepts_report(
+                node.state.node_status.value, attached, node.attempt_id, attempt_id
+            )
+        else:
+            accepted = (
+                attached
+                and node.attempt_id == attempt_id
+                and node.state.node_status in (NodeStatus.submitted, NodeStatus.active)
+            )
+        if not accepted:
             raise AttemptMismatchError(f"attempt_mismatch: {node.node_path}")
 
     def _guard_child_target(

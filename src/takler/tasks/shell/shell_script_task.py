@@ -182,12 +182,28 @@ class ShellScriptTask(Task):
 
         def before_start() -> bool:
             current = is_current_submission()
-            current = current and self.state.node_status is NodeStatus.submitted
-            current = current and (flow is None or flow.begun)
-            if current and bunch is not None:
+            check = getattr(
+                getattr(bunch, "_query_tracker", None), "launch_allowed", None
+            )
+            begun = flow is None or flow.begun
+            running = bunch is None or (
+                bunch.server_state.status is ServerStatus.running
+                and not bunch._service_stopping
+            )
+            if check is None:
                 current = (
-                    bunch.server_state.status is ServerStatus.running
-                    and not bunch._service_stopping
+                    current
+                    and self.state.node_status is NodeStatus.submitted
+                    and begun
+                    and running
+                )
+            else:
+                current = check(
+                    self.state.node_status.value,
+                    current,
+                    begun,
+                    running,
+                    self.submission_unknown_reason is not None,
                 )
             if not current:
                 logger.info(f"skip stale job start: {node_path}")

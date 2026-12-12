@@ -56,7 +56,41 @@ fn select(candidates: Vec<Candidate>) -> PyResult<(usize, &'static str)> {
     Ok((count, "skip"))
 }
 
+#[pyfunction]
+fn accepts_report(
+    state: u8,
+    attached: bool,
+    expected: Option<&str>,
+    presented: &str,
+) -> PyResult<bool> {
+    Ok(takler_core::accepts_report(
+        status(state)?,
+        attached,
+        expected,
+        presented,
+    ))
+}
+
+#[pyfunction]
+fn launch_allowed(
+    state: u8,
+    current: bool,
+    begun: bool,
+    running: bool,
+    unknown: bool,
+) -> PyResult<bool> {
+    Ok(takler_core::launch_allowed(
+        status(state)?,
+        current,
+        begun,
+        running,
+        unknown,
+    ))
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(accepts_report, m)?)?;
+    m.add_function(wrap_pyfunction!(launch_allowed, m)?)?;
     m.add("SERVICE_API", 1)?;
     m.add_function(wrap_pyfunction!(select, m)?)?;
     Ok(())

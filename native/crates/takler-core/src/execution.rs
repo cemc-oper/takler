@@ -28,6 +28,27 @@ impl Node {
     }
 }
 
+/// The host authenticates a child separately. Even an authenticated child
+/// cannot report against a terminal, detached or superseded execution.
+pub fn accepts_report<T: PartialEq>(
+    state: Status,
+    attached: bool,
+    expected: Option<T>,
+    presented: T,
+) -> bool {
+    attached && state.holds_resources() && expected == Some(presented)
+}
+
+pub fn launch_allowed(
+    state: Status,
+    current: bool,
+    begun: bool,
+    running: bool,
+    unknown: bool,
+) -> bool {
+    state == Status::Submitted && current && begun && running && !unknown
+}
+
 impl Engine {
     pub(super) fn submit(&mut self, id: Id) {
         self.last_attempt += 1;
@@ -45,10 +66,12 @@ impl Engine {
     pub fn report(&mut self, path: &str, attempt: u64, report: Report) -> Result<(), Error> {
         let id = self.id(path)?;
         let node = &mut self.nodes[id];
-        if node.kind() != Kind::Task
-            || !node.status.holds_resources()
-            || node.execution.attempt != Some(attempt)
-        {
+        if !accepts_report(
+            node.status,
+            node.kind() == Kind::Task,
+            node.execution.attempt,
+            attempt,
+        ) {
             return Err(Error::AttemptMismatch);
         }
         let e = &mut node.execution;

@@ -14,7 +14,7 @@ mod expression;
 use expression::Expression;
 pub use expression::Update;
 mod model;
-pub use execution::{Execution, Report};
+pub use execution::{Execution, Report, accepts_report, launch_allowed};
 mod schedule;
 use model::Limit;
 pub use model::{Definition, Kind, Parameter, Spec, Status, Value};
