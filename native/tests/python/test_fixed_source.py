@@ -107,3 +107,26 @@ def test_reentrant_projection_cannot_publish_mixed_records(example, monkeypatch)
     final = store.pin().public_node(task.node_path)
     assert final["state"]["suspended"]
     assert final["meters"][0]["value"] == 3
+
+
+def test_local_redaction_does_not_weaken_external_definition_validation(monkeypatch):
+    from takler.schema.definition import DefinitionError
+    from takler.serialization import export_definition
+
+    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+    root = Bunch("root", host="localhost", port="4302")
+    flow = root.add_flow("f")
+    task = flow.add_task("t")
+    scheduler = Scheduler(root)
+    try:
+        marker = "local-only-value"
+        flow.add_parameter("TAKLER_SECRET", marker)
+        view = scheduler.version_store.pin()
+        assert marker not in json.dumps(view.public_node(task.node_path))
+        assert marker not in repr(view)
+        with pytest.raises(DefinitionError):
+            export_definition(flow)
+        with pytest.raises(DefinitionError):
+            view.checkpoint_document()
+    finally:
+        scheduler.query_service.close()

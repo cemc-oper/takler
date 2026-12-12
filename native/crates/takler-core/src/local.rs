@@ -194,7 +194,11 @@ impl Engine {
                     return Ok(());
                 }
                 r.generated.insert(key, value);
-                fields = Fields::PARAMETERS;
+                // Attempt-derived task variables are leaf runtime changes.
+                // Only inherited flow variables invalidate descendant details.
+                if n.spec.type_id == Kind::Flow {
+                    fields = Fields::PARAMETERS;
+                }
             }
             "parameter" => {
                 n.spec

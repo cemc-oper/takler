@@ -86,20 +86,23 @@ fn invalid(path: &str, reason: &'static str) -> Error {
     }
 }
 
-fn validate_parameters(path: &str, params: &[Parameter]) -> Result<(), Error> {
+// A trusted in-process builder can carry redacted local parameters. Public
+// definitions and checkpoints still reject reserved names at the wire boundary.
+fn validate_parameters(path: &str, params: &[Parameter], local: bool) -> Result<(), Error> {
     let mut names = std::collections::HashSet::new();
     for p in params {
         if p.name.is_empty()
             || !names.insert(&p.name)
             || matches!(p.value, Value::Float(v) if !v.is_finite())
-            || matches!(
-                p.name.to_uppercase().as_str(),
-                "TAKLER_PASS"
-                    | "TAKLER_SECRET"
-                    | "TAKLER_ATTEMPT_ID"
-                    | "TAKLER_HOST"
-                    | "TAKLER_PORT"
-            )
+            || (!local
+                && matches!(
+                    p.name.to_uppercase().as_str(),
+                    "TAKLER_PASS"
+                        | "TAKLER_SECRET"
+                        | "TAKLER_ATTEMPT_ID"
+                        | "TAKLER_HOST"
+                        | "TAKLER_PORT"
+                ))
         {
             return Err(invalid(path, "invalid_parameter"));
         }
@@ -240,7 +243,7 @@ impl Engine {
         {
             return Err(invalid("/", "invalid_structure"));
         }
-        validate_parameters("/", &bunch.parameters)?;
+        validate_parameters("/", &bunch.parameters, building)?;
         let mut engine = Self {
             instance: identity::instance()?,
             last_serial: 0,
@@ -258,7 +261,7 @@ impl Engine {
             outer_actions: vec![],
         };
         for (number, flow) in flows.into_iter().enumerate() {
-            engine.insert(flow, None, (number + 1) as u64)?;
+            engine.insert(flow, None, (number + 1) as u64, building)?;
         }
         observe(BuildStep::Layout);
         engine.bind_from(0, building, observe)?;
@@ -291,7 +294,7 @@ impl Engine {
             } else {
                 self.last_generation += 1;
             }
-            self.insert(spec, parent, self.last_generation)?;
+            self.insert(spec, parent, self.last_generation, true)?;
             ancestors.push(id);
         }
         for id in ancestors {
@@ -304,7 +307,13 @@ impl Engine {
         (0..self.nodes.len()).map(|id| self.key_at(id))
     }
 
-    fn insert(&mut self, mut spec: Spec, parent: Option<Id>, generation: u64) -> Result<(), Error> {
+    fn insert(
+        &mut self,
+        mut spec: Spec,
+        parent: Option<Id>,
+        generation: u64,
+        local: bool,
+    ) -> Result<(), Error> {
         let path = format!(
             "{}/{}",
             parent.map(|p| self.nodes[p].path.as_str()).unwrap_or(""),
@@ -318,7 +327,7 @@ impl Engine {
         {
             return Err(invalid(&path, "invalid_structure"));
         }
-        validate_parameters(&path, &spec.user_parameters)?;
+        validate_parameters(&path, &spec.user_parameters, local)?;
         if spec.trigger.as_deref() == Some("") || spec.complete_trigger.as_deref() == Some("") {
             return Err(invalid(&path, "empty_trigger"));
         }
@@ -397,7 +406,7 @@ impl Engine {
         });
         self.nodes[id].child_counts[Status::Unknown as usize] = children.len();
         for child in children {
-            self.insert(child, Some(id), generation)?;
+            self.insert(child, Some(id), generation, local)?;
         }
         self.nodes[id].end = self.nodes.len();
         Ok(())

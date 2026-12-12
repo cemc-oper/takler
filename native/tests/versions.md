@@ -37,3 +37,22 @@ byte budgets and a Meter-only edit sharing the original encoding. Each
 decoded page matched the host reader. A larger run also exposed four failures
 outside page construction in incremental and full-detail reads. See the next
 section for their disposition.
+
+## Deltas and fixed details
+
+Task-generated values are runtime changes. A change to a leaf's attempt
+therefore emits an upsert, including the removal of its previous attempt
+identity on requeue. Inherited parameters and definition changes still
+invalidate descendants. Local builders may contain reserved parameters.
+Detail projections redact sensitive values and the external definition and
+checkpoint schemas continue to reject them. Rust tests also reject reserved
+names on an untrusted load.
+
+All four initial failures passed in a 298-check run spanning query since,
+Summary, full snapshots, clients and serialization. Four transport checks
+and four private-source checks passed in separate runs, including the new
+ones. In both gRPC and HTTP a test drops the second delta response and closes
+the channel. Reopening retries from the prior revision, matches full detail,
+then forces history expiry and a clean baseline. The test lowers the byte
+target while retaining the 2,048-node protocol capability. Lowering that
+advertised literal in an initial test setup correctly failed validation.

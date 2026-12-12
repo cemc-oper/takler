@@ -55,7 +55,7 @@ impl Engine {
                     .last_generation
                     .checked_add(1)
                     .ok_or(Error::State("flow generation exhausted"))?;
-                self.insert(flow, None, self.last_generation)?;
+                self.insert(flow, None, self.last_generation, false)?;
             }
             self.bind_from(first, false, &mut |_| {})
         })();

@@ -162,3 +162,18 @@ fn fixed_layout_owns_definitions_and_both_kinds_of_resource_paths() {
     assert_eq!(before.pool(None, "pool").unwrap().2, ["/outside"]);
     assert_eq!(before.pool(Some("/f"), "l").unwrap().2, ["/f/t"]);
 }
+
+#[test]
+fn local_parameters_never_enable_reserved_wire_fields() {
+    let secret = json!({"name":"TaKLER_SeCrEt","value":null});
+    let flow = json!({"type_id":"takler.flow","name":"local","user_parameters":[secret]});
+    let definition: takler_core::Definition = serde_json::from_value(json!({
+        "kind":"takler.definition","schema_version":1,"root": flow
+    }))
+    .unwrap();
+    assert!(Engine::from_builder(definition.clone()).is_ok());
+    assert!(Engine::new(definition).is_err());
+    let mut e = tree();
+    assert!(e.load(serde_json::from_value(flow).unwrap()).is_err());
+    assert!(e.node("/local").is_err());
+}

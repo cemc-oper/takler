@@ -7,7 +7,7 @@ import pytest
 
 from takler.client import query_client
 from takler.core import Flow
-from takler.exceptions import QueryResponseError
+from takler.exceptions import QueryResponseError, TransportError
 from takler.serialization import export_definition
 from takler.server.connect_config import Address, ConnectConfig, HttpSettings, Server
 from tests.integration.conftest import ServerRunner, free_ports
@@ -84,3 +84,54 @@ def test_live_details_and_fixed_views(tmp_path, monkeypatch, transport):
         assert exc.value.code == "cancelled" and query.current is previous
         if receivers:
             assert receivers[0].kernel.counts() == (4, 0)
+
+
+@pytest.mark.parametrize("transport", ["grpc", "http"])
+def test_disconnected_delta_keeps_watermark_until_retry(
+    tmp_path, monkeypatch, transport
+):
+    from takler.server import query_changes, query_service
+
+    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+    monkeypatch.setattr(query_service, "PAGE_TARGET_BYTES", 1201)
+    with live_query(tmp_path, transport) as (server, client):
+        query = client.query_client
+        base = query.read_snapshot()
+        unchanged = query.read_since(base)
+        assert unchanged.revision == base.revision
+        assert client.run_command_suspend(node_path=["/f/a", "/f/b"]).flag == 0
+        send = query.transport.query
+        pages = []
+
+        def cut_after_first(request):
+            reply = send(request)
+            if reply.kind == "since":
+                pages.append(reply.page_index)
+                if reply.page_index == 1:
+                    client.close_channel()
+                    raise TransportError("lost continuation")
+            return reply
+
+        with monkeypatch.context() as patch:
+            patch.setattr(query.transport, "query", cut_after_first)
+            with pytest.raises(TransportError, match="lost continuation"):
+                query.read_since(unchanged)
+        assert pages == [0, 1]
+        assert query.current is unchanged
+        assert not query.current.get("/f/a").suspended
+        client.start()
+        retry = query.read_since(unchanged)
+        assert retry.revision > unchanged.revision
+        assert retry.get("/f/a").suspended and retry.get("/f/b").suspended
+        same = query.read_full_snapshot()
+        assert same.completion.state_version == retry.revision
+
+        monkeypatch.setattr(query_changes, "MAX_CHANGE_BATCHES", 0)
+        assert client.run_command_resume(node_path=["/f/b"]).flag == 0
+        with pytest.raises(QueryResponseError) as exc:
+            query.read_since(retry)
+        assert exc.value.code == "reset_required"
+        assert query.current.is_stale("/")
+        fresh = query.read_snapshot()
+        assert fresh.revision == server.version_store.pin().state_version
+        assert fresh.get("/f/a").suspended and not fresh.get("/f/b").suspended
