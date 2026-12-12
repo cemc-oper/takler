@@ -118,10 +118,7 @@ impl Engine {
         if self.nodes[start..end]
             .iter()
             .any(|n| n.runtime.execution.unknown.is_some())
-            || self
-                .pending
-                .as_ref()
-                .is_some_and(|p| (start..end).contains(&p.id))
+            || self.actions().any(|p| (start..end).contains(&p.id))
         {
             return Err(Error::State("unresolved submission"));
         }

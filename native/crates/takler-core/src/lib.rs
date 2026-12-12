@@ -164,6 +164,7 @@ pub struct Engine {
     last_attempt: u64,
     round: Option<Cursor>,
     pending: Option<dispatch::Pending>,
+    outer_actions: Vec<dispatch::Pending>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +251,7 @@ impl Engine {
             last_attempt: 0,
             round: None,
             pending: None,
+            outer_actions: vec![],
         };
         for (number, flow) in flows.into_iter().enumerate() {
             engine.insert(flow, None, (number + 1) as u64)?;

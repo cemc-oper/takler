@@ -35,10 +35,7 @@ impl Engine {
         let e = n.execution();
         if !n.kind().is_task()
             || !n.status().holds_resources()
-            || self
-                .pending
-                .as_ref()
-                .is_some_and(|p| p.id == id && p.prior.is_some())
+            || self.actions().any(|p| p.id == id && p.prior.is_some())
             || proof.generation.is_empty()
             || proof.attempt_id.is_empty()
             || self.flow_state(id).definition_generation.as_deref() != Some(proof.generation)

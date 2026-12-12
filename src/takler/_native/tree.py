@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 import weakref
 
-from takler.exceptions import FlowStateError
+from takler.core import NodeStatus
+from takler.core import task_node as hooks
+from takler.exceptions import FlowStateError, UnsupportedValueError
 
 from .builder import Layout
 from .fields import bind, capture, components, detach
@@ -36,6 +38,82 @@ class Reference:
             raise FlowStateError(str(exc)) from None
         finally:
             self.tree.publish()
+
+    def run(self):
+        task = self.resolve()
+        tree = self.tree
+        core = tree.core
+        if not core.ready(self.index):
+            if task.unresolved_limits_up():
+                raise FlowStateError("task has unresolved in-limit reference")
+            raise FlowStateError("task limit has no capacity")
+        generation = task.get_flow().definition_generation
+        try:
+            serial = core.prepare(
+                self.index,
+                generation,
+                str(hooks.uuid4()),
+                hooks.secrets.token_urlsafe(32),
+            )
+        except RuntimeError as exc:
+            raise FlowStateError(str(exc)) from None
+        rollback = False
+        try:
+            # The private fields already contain the provisional attempt.
+            # All Python calls below run without an outstanding Rust borrow.
+            if tree.bunch._artifact_path_index is not None:
+                tree.bunch._artifact_path_index = None
+            task.update_generated_parameters()
+            task._run_identity_prepared = True
+            try:
+                hooks._synchronous_result(task.before_run())
+                task._require_running()
+                if not core.ready(self.index):
+                    raise FlowStateError("task limit has no capacity")
+                try:
+                    core.authorize(self.index, serial)
+                except RuntimeError as exc:
+                    raise FlowStateError(str(exc)) from None
+            except FlowStateError:
+                rollback = True
+                raise
+            finally:
+                task._run_identity_prepared = False
+            if not hooks._synchronous_result(task.do_run()):
+                return False
+            hooks._synchronous_result(task.after_run())
+            return True
+        except UnsupportedValueError:
+            rollback = True
+            raise
+        finally:
+            # An inline completion may already have settled this ticket and
+            # started another task. Never cancel a different preparation.
+            core.release(self.index, serial, rollback)
+            tree.publish()
+
+    def report(self, kind, detail=""):
+        task = self.resolve()
+        tree = self.tree
+        now = hooks.datetime.now(hooks.timezone.utc).isoformat()
+        if kind == "abort" and tree.core.pending():
+            task.ended_at = now
+            if tree.core.settled(self.index, detail):
+                tree.publish()
+                return True
+        if (
+            task.state.node_status not in (NodeStatus.submitted, NodeStatus.active)
+            or not task.attempt_id
+            or not task.definition_generation
+        ):
+            return False
+        tree.core.report(
+            self.index, task.definition_generation, task.attempt_id, kind, detail, now
+        )
+        if "_submission_token" in vars(task) and kind != "init":
+            task._submission_token = None
+        tree.publish()
+        return True
 
     def resolve(self):
         tree = self.tree
@@ -86,6 +164,8 @@ class LiveTree:
     def prepare(self, flows, root=None):
         if self.closed:
             raise RuntimeError("detached Bunch")
+        if self.core is not None and self.core.pending():
+            raise FlowStateError("cannot replace a tree during submission")
         previous_core, serial = self.core, self.serial
         layout = Layout(self.bunch if root is None else root, flows)
         staged = []
@@ -149,6 +229,34 @@ class LiveTree:
         if self.dirty:
             self.install(self.bunch.flows)
         return self.core
+
+    def steps(self, flow, budget):
+        """Yield consumed child slots, stopping at each synchronous host effect."""
+        core = self.flush()
+        walk = core.walk(flow._native_ref.index)
+        while self.core is core and not self.closed:
+            try:
+                visited, action, path = core.visit(walk, budget)
+            finally:
+                self.publish()
+            if action in {"submit", "host"}:
+                node = self.bunch.find_node(path)
+                if node is None:
+                    raise RuntimeError("detached scheduling target")
+                if action == "submit":
+                    index = node._native_ref.index
+                    try:
+                        hooks.ensure_synchronous_task(node)
+                        hooks._synchronous_result(node.run())
+                    finally:
+                        core.release(index, 0, True)
+                        self.publish()
+                else:
+                    hooks._synchronous_result(node.resolve_dependencies())
+            if visited:
+                yield visited
+            if action == "done" or self.dirty:
+                return
 
     def restore(self, candidate):
         plan = self.prepare(candidate.flows, candidate)

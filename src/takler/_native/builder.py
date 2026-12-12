@@ -36,6 +36,7 @@ class Layout:
         self.paths = []
         self._seen = set()
         self.calendar_hooks = set()
+        self.hooks = []
         root = {
             "name": bunch.name,
             "type_id": "takler.bunch",
@@ -57,6 +58,13 @@ class Layout:
         path = parent + "/" + n.name
         self.paths.append(path)
         self.nodes.append(n)
+        expected = Task if isinstance(n, Task) else NodeContainer
+        if any(
+            name in vars(n)
+            or getattr(type(n), name, None) is not getattr(expected, name)
+            for name in ("resolve_dependencies", "check_dependencies")
+        ):
+            self.hooks.append(index)
         if type(n).calendar_changed not in (
             Node.calendar_changed,
             NodeContainer.calendar_changed,
@@ -139,6 +147,7 @@ class Layout:
                 "deferred": self.deferred,
                 "previous": self.previous,
                 "fields": self.fields,
+                "hooks": self.hooks,
                 "causes": self.causes,
                 "stopping": self.stopping,
             },

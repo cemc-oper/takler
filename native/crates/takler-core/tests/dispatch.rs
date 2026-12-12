@@ -78,3 +78,26 @@ fn unknown_submission_is_quarantined_until_verified() {
     assert_eq!(e.usage("/chain", "work").unwrap().0, 0);
     assert_eq!(e.scan().unwrap(), ["/chain/right"]);
 }
+
+#[test]
+fn authorized_outer_action_reserves_capacity_during_reentry() {
+    let mut e = common::engine("serial");
+    e.begin().unwrap();
+    let left = e.key("/chain/left").unwrap();
+    let right = e.key("/chain/right").unwrap();
+    let outer = e.prepare_host_action(left).unwrap();
+    e.authorize(&outer).unwrap();
+    assert!(e.prepare_host_action(right).is_err());
+    assert!(e.prepare_host_action(left).is_err());
+    assert!(e.set_capacity("/chain", "work", 0).is_err());
+    assert_eq!(e.host_ticket(left), Some(&outer));
+    let free = e.key("/chain/prepare").unwrap();
+    let inner = e.prepare_host_action(free).unwrap();
+    assert!(e.release_host_action(&outer, true).is_err());
+    assert!(e.reset_node(left, true).is_err());
+    e.release_host_action(&inner, true).unwrap();
+    e.settle(&outer, Outcome::Submitted).unwrap();
+    assert_eq!(e.usage("/chain", "work").unwrap().0, 1);
+    assert!(e.host_ticket(left).is_none());
+    e.audit_resources().unwrap();
+}

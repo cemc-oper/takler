@@ -38,43 +38,29 @@ impl Engine {
                         && match limit.holders.get(&id) {
                             Some(held) => held == tokens,
                             None => {
-                                let claimed = self
-                                    .pending
-                                    .as_ref()
-                                    .filter(|p| {
-                                        p.authorized
-                                            && p.id != id
-                                            && !limit.holders.contains_key(&p.id)
-                                    })
-                                    .and_then(|p| {
-                                        self.nodes[p.id]
-                                            .resources
-                                            .iter()
-                                            .find(|(o, k, _)| o == owner && k == name)
-                                    })
-                                    .map_or(0, |(_, _, t)| *t);
+                                let claimed = self.reserved(*owner, name, Some(id));
                                 *tokens <= (limit.capacity - limit.used).saturating_sub(claimed)
                             }
                         }
                 })
     }
 
+    fn reserved(&self, owner: Id, name: &str, except: Option<Id>) -> u32 {
+        let limit = &self.nodes[owner].runtime.limits[name];
+        self.actions()
+            .filter(|p| p.authorized && Some(p.id) != except && !limit.holders.contains_key(&p.id))
+            .filter_map(|p| {
+                self.nodes[p.id]
+                    .resources
+                    .iter()
+                    .find(|(o, n, _)| *o == owner && n == name)
+            })
+            .fold(0, |sum, (_, _, tokens)| sum.saturating_add(*tokens))
+    }
+
     pub fn set_capacity(&mut self, path: &str, name: &str, value: u32) -> Result<(), Error> {
         let id = self.id(path)?;
-        if let Some(p) = self.pending.as_ref().filter(|p| p.authorized) {
-            let limit = self.nodes[id]
-                .runtime
-                .limits
-                .get(name)
-                .ok_or_else(|| Error::NotFound(name.into()))?;
-            if !limit.holders.contains_key(&p.id)
-                && self.nodes[p.id].resources.iter().any(|(owner, key, t)| {
-                    *owner == id && key == name && *t > value.saturating_sub(limit.used)
-                })
-            {
-                return Err(Error::State("capacity reserved by authorized submission"));
-            }
-        }
+        let reserved = self.reserved(id, name, None);
         let node = &mut self.nodes[id];
         let limit = node
             .runtime
@@ -83,6 +69,9 @@ impl Engine {
             .ok_or_else(|| Error::NotFound(name.into()))?;
         if limit.used > value {
             return Err(Error::State("capacity below current occupancy"));
+        }
+        if reserved > value - limit.used {
+            return Err(Error::State("capacity reserved by authorized submission"));
         }
         if limit.capacity == value {
             return Ok(());

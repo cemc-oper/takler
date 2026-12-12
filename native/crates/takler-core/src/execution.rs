@@ -64,11 +64,9 @@ impl Engine {
         report: Report,
         when: Option<String>,
     ) -> Result<(), Error> {
+        let preparing = self.actions().any(|p| p.id == id && p.prior.is_some());
         let node = &mut self.nodes[id];
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.id == id && p.prior.is_some())
+        if preparing
             || !accepts_report(
                 node.runtime.status,
                 node.kind().is_task(),

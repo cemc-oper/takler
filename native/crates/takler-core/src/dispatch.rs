@@ -16,9 +16,11 @@ pub(super) struct Pending {
     pub id: usize,
     pub ticket: Ticket,
     pub authorized: bool,
+    require_begin: bool,
     status: Status,
     pub(super) prior: Option<Box<Execution>>,
     prior_generation: Option<String>,
+    prior_task_generation: Option<String>,
     generated: Option<std::collections::BTreeMap<&'static str, crate::Value>>,
 }
 
@@ -108,6 +110,18 @@ impl Engine {
     /// Stop on budget exhaustion or the first external action. The host may
     /// interleave commands and resume this cursor after a different flow.
     pub fn visit(&mut self, cursor: &mut Cursor, budget: usize) -> Result<Progress, Error> {
+        self.visit_hosted(cursor, budget, |_| false)
+            .map(|(progress, _)| progress)
+    }
+
+    /// Stop before a trusted custom resolver. Its subtree is traversed by
+    /// that resolver exactly once, and never speculatively by the engine.
+    pub fn visit_hosted(
+        &mut self,
+        cursor: &mut Cursor,
+        budget: usize,
+        delegated: impl Fn(crate::NodeKey) -> bool,
+    ) -> Result<(Progress, Option<crate::NodeKey>), Error> {
         self.require_slice(budget)?;
         if cursor.instance != self.instance {
             return Err(Error::State("foreign cursor"));
@@ -117,27 +131,28 @@ impl Engine {
             action: Slice::Done,
         };
         let Some(next) = cursor.next.take() else {
-            return Ok(done);
+            return Ok((done, None));
         };
         let Ok(mut id) = self.slot(next) else {
-            return Ok(done);
+            return Ok((done, None));
         };
         let end = if let Some(key) = cursor.root {
             let Ok(root) = self.slot(key) else {
-                return Ok(done);
+                return Ok((done, None));
             };
             if self.nodes[id].flow != root || !self.started(root) {
-                return Ok(done);
+                return Ok((done, None));
             }
             self.nodes[root].end
         } else {
             let Some(last) = cursor.last.and_then(|key| self.slot(key).ok()) else {
-                return Ok(done);
+                return Ok((done, None));
             };
             last + 1
         };
         let mut visited = 0;
         let mut action = Slice::Done;
+        let mut host = None;
         while id < end && self.service.running() {
             if visited == budget {
                 action = Slice::Yield;
@@ -146,6 +161,12 @@ impl Engine {
             let current = id;
             if cursor.count_root || self.nodes[id].kind() != Kind::Flow {
                 visited += 1;
+            }
+            if delegated(self.key_at(id)) {
+                host = Some(self.key_at(id));
+                action = Slice::Yield;
+                id = self.nodes[id].end;
+                break;
             }
             let decision = self.admission(id)?;
             id = if matches!(decision, crate::Decision::Skip | crate::Decision::Complete) {
@@ -166,16 +187,79 @@ impl Engine {
         if id < end && !matches!(action, Slice::Done) {
             cursor.next = Some(self.key_at(id));
         }
-        Ok(Progress { visited, action })
+        Ok((Progress { visited, action }, host))
     }
 
     /// Manual Run shares the exact ticket and settlement path used by scans.
     pub fn prepare_run(&mut self, key: crate::NodeKey, force: bool) -> Result<Ticket, Error> {
+        self.reserve_action(key, force, true)
+    }
+
+    pub(super) fn actions(&self) -> impl Iterator<Item = &Pending> {
+        self.pending.iter().chain(self.outer_actions.iter())
+    }
+
+    /// A synchronous hook can run a different task. Suspended preparations
+    /// are kept in LIFO order, including any capacity already authorized.
+    pub fn prepare_host_action(&mut self, key: crate::NodeKey) -> Result<Ticket, Error> {
+        let id = self.slot(key)?;
+        if let Some(p) = &self.pending
+            && p.id == id
+            && p.prior.is_none()
+            && !p.authorized
+        {
+            return Ok(p.ticket.clone());
+        }
+        if self.actions().any(|p| p.id == id) {
+            return Err(Error::State("reentrant run on same task"));
+        }
+        let nested = self.pending.is_some();
+        if let Some(outer) = self.pending.take() {
+            self.outer_actions.push(outer);
+        }
+        let result = self.reserve_action(key, true, self.started(id));
+        if nested && result.is_err() {
+            self.pending = self.outer_actions.pop();
+        }
+        result
+    }
+
+    pub fn host_ticket(&self, key: crate::NodeKey) -> Option<&Ticket> {
+        let id = self.slot(key).ok()?;
+        self.pending
+            .as_ref()
+            .filter(|p| p.id == id)
+            .map(|p| &p.ticket)
+    }
+
+    pub fn release_host_action(&mut self, ticket: &Ticket, rollback: bool) -> Result<(), Error> {
+        let p = self
+            .pending
+            .as_ref()
+            .filter(|p| p.ticket == *ticket)
+            .ok_or(Error::AttemptMismatch)?;
+        if rollback || p.prior.is_none() {
+            self.pending.as_mut().unwrap().authorized = false;
+            self.cancel_preparation(ticket)
+        } else {
+            let id = p.id;
+            self.pending = self.outer_actions.pop();
+            self.mark(id, crate::Fields::ATTEMPT);
+            Ok(())
+        }
+    }
+
+    fn reserve_action(
+        &mut self,
+        key: crate::NodeKey,
+        force: bool,
+        require_begin: bool,
+    ) -> Result<Ticket, Error> {
         let id = self.slot(key)?;
         let node = &self.nodes[id];
         if self.pending.is_some()
             || !self.service.running()
-            || !self.started(id)
+            || (require_begin && !self.started(id))
             || !node.kind().is_task()
             || node.runtime.execution.unknown.is_some()
             || (!force && node.status().holds_resources())
@@ -203,9 +287,11 @@ impl Engine {
             id,
             ticket: ticket.clone(),
             authorized: false,
+            require_begin,
             status: node.status(),
             prior: None,
             prior_generation: None,
+            prior_task_generation: None,
             generated: None,
         });
         Ok(ticket)
@@ -250,6 +336,7 @@ impl Engine {
         let p = self.pending.as_mut().unwrap();
         p.prior_generation = prior_generation;
         let node = &mut self.nodes[id];
+        p.prior_task_generation = node.runtime.task_generation.replace(generation.into());
         p.prior = Some(Box::new(std::mem::replace(
             &mut node.runtime.execution,
             Execution {
@@ -297,7 +384,7 @@ impl Engine {
             exec.try_no.checked_add(1) == Some(ticket.try_no)
         };
         if !self.service.running()
-            || !self.started(id)
+            || (p.require_begin && !self.started(id))
             || !self.capacity_available(id)
             || n.status() != p.status
             || n.generation != ticket.generation
@@ -314,7 +401,9 @@ impl Engine {
     pub fn cancel_preparation(&mut self, ticket: &Ticket) -> Result<(), Error> {
         let id = self.pending_id(ticket, false)?;
         let p = self.pending.take().unwrap();
+        self.pending = self.outer_actions.pop();
         if let Some(prior) = p.prior {
+            self.nodes[id].runtime.task_generation = p.prior_task_generation;
             self.nodes[id].runtime.execution = *prior;
             self.nodes[id].runtime.generated = p.generated.unwrap();
             self.flow_state_mut(id).definition_generation = p.prior_generation;
@@ -325,6 +414,7 @@ impl Engine {
     pub fn settle(&mut self, ticket: &Ticket, outcome: Outcome) -> Result<(), Error> {
         let id = self.pending_id(ticket, true)?;
         let pending = self.pending.take().unwrap();
+        self.pending = self.outer_actions.pop();
         let prepared = pending.prior.is_some();
         let mut execution = if prepared {
             self.mark(self.nodes[id].flow, crate::Fields::RUNTIME);
@@ -363,11 +453,11 @@ impl Engine {
     }
 
     pub fn preparing(&self) -> bool {
-        self.pending.as_ref().is_some_and(|p| p.prior.is_some())
+        self.actions().any(|p| p.prior.is_some())
     }
 
     fn waiting(&self, ticket: &Ticket) -> bool {
-        if self.pending.as_ref().is_some_and(|p| p.ticket == *ticket) {
+        if self.actions().any(|p| p.ticket == *ticket) {
             return false;
         }
         self.node(&ticket.path).is_ok_and(|n| {

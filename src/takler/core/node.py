@@ -522,7 +522,7 @@ class Node(ABC):
                 return None
         else:
             tree = ref.tree
-        if tree.dirty:
+        if tree.dirty and not tree.core.pending():
             tree.flush()
             ref = vars(self).get("_native_ref")
         return ref
