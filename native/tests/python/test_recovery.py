@@ -56,3 +56,89 @@ def test_rust_checkpoint_fault_handling(tmp_path, monkeypatch):
     with pytest.raises(CheckpointRestoreError):
         blocked.restore()
     assert not empty.bunch.flows
+
+
+@pytest.mark.parametrize("writer,reader", [("python", "rust"), ("rust", "python")])
+def test_bidirectional_inflight_and_repeat(tmp_path, monkeypatch, writer, reader):
+    import asyncio
+    from datetime import datetime
+    from takler.core import NodeStatus, RepeatDate
+    from takler.protocol.commands import (
+        CompleteCommand,
+        InitCommand,
+        ServerHaltCommand,
+        ServerResumeCommand,
+    )
+
+    root = Bunch()
+    pool = root.add_flow("pool")
+    pool.add_limit("slots", 3)
+    flow = root.add_flow("f")
+    for name in ("sent", "active", "uncertain", "waiting", "daily"):
+        flow.add_task(name).add_in_limit("slots", "/pool")
+    sent, active, uncertain, waiting, daily = flow.children
+    daily.add_repeat(RepeatDate("DAY", 20260101, 20260102))
+    pool.begin()
+    flow.begin()
+    path = tmp_path / "switch.check"
+    manager, source = linked(path, root, writer, monkeypatch)
+    assert daily.run()
+    daily.complete()
+    assert daily.repeat.value() == 20260102
+    for task in [sent, active, uncertain]:
+        assert task.run()
+    active.init("current-job")
+    uncertain.mark_submission_unknown("timeout")
+    source.run_command_server_halt(ServerHaltCommand())
+    assert manager.write_checkpoint()
+    target, server = linked(path, Bunch(), reader, monkeypatch)
+    assert target.restore()
+    server.version_store.rebuild(state_version=server.query_changes.revision)
+    assert server.version_store.pin()._native_checkpoint == (reader == "rust")
+    assert set(server.bunch.server_state.halt_causes) == {
+        HaltCause.manual,
+        HaltCause.recovery,
+    }
+    restored = server.bunch.find_flow("f")
+    limit = server.bunch.find_flow("pool").find_limit("slots")
+    assert limit.value == 3 and limit.node_paths == {
+        sent.node_path,
+        active.node_path,
+        uncertain.node_path,
+    }
+    assert restored.children[4].repeat.value() == 20260102
+    assert server.run_command_server_resume(ServerResumeCommand()).flag == 0
+    server._process_flow("f", restored, datetime.now())
+    for prior, current in zip(flow.children, restored.children, strict=True):
+        assert current.attempt_id == prior.attempt_id
+        assert current.definition_generation == prior.definition_generation
+        assert (
+            current.try_no == prior.try_no
+            and current.state.node_status == prior.state.node_status
+        )
+        if prior.job_password and current.job_password != prior.job_password:
+            pytest.fail("in-flight credential changed")
+    assert restored.children[2].submission_unknown_reason == "timeout"
+    for task in restored.children[:3]:
+        if task.state.node_status is NodeStatus.submitted:
+            asyncio.run(
+                server.run_command_init(
+                    InitCommand(
+                        node_path=task.node_path,
+                        attempt_id=task.attempt_id,
+                        task_id="proof",
+                    )
+                )
+            )
+        server.run_command_complete(
+            CompleteCommand(node_path=task.node_path, attempt_id=task.attempt_id)
+        )
+    assert limit.value == 0
+    server._process_flow("f", restored, datetime.now())
+    for task in restored.children[3:]:
+        assert task.state.node_status is NodeStatus.submitted
+        server.run_command_complete(
+            CompleteCommand(node_path=task.node_path, attempt_id=task.attempt_id)
+        )
+    assert limit.value == 0 and restored.state.node_status is NodeStatus.complete
+    assert target.write_checkpoint()

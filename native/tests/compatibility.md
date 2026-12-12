@@ -19,3 +19,12 @@ The M3 simulated executor uses a registered Python class and its codec. Only a k
 - A definite skip aborts even during a halt. An external timeout keeps the submitted identity and limit, blocks another launch and accepts subsequent child proof. A late external failure after init or completion is ignored.
 
 The twelve binding checks passed on CPython 3.14.3. They use no real shell processes. Local job exits and authentication remain responsibilities of the service executor.
+## Optional service integration
+
+`TAKLER_CORE_BACKEND=rust` selects native live admission, child and deferred-launch guards, versioned public projections, page assembly, change selection and v3 execution identity and reservation checks. Host adapters still evaluate Python predicates and apply the selected effects to the single live Bunch. Detail sessions and checkpoint files use the existing codecs. Arbitrary dependency method overrides require Python. The selected service never replays a failed write on the other backend.
+
+The isolated service ran the successful shell job once before and once after requeue and a separate failing job once. A gRPC completion with the prior identity was rejected. Both HTTP and gRPC delivered four one-row native pages when the test reduced the target page size. Full and live details, cancellation, expiry and pinned reads passed.
+
+The linked v3 tests covered failed publication and halt, a mismatched credential with backup recovery, and refusal after damaging both candidates. A failed publish can leave the former primary and backup hard-linked. To inject damage to just one candidate, replace its directory entry atomically.
+
+The Python-to-Rust and Rust-to-Python tests each restored a queued task, a repeat on its second date, submitted, active and uncertain work, a shared limit in another flow, manual and recovery halt causes, and credentials. The first resumed scan neither changed the three attempts nor started the blocked tasks. Reports released all holders, the queued work completed, and a subsequent checkpoint succeeded. These tests exercised both selections within one build. Package-level rollback is a separate release check.
