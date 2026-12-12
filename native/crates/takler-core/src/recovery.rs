@@ -1,5 +1,5 @@
 //! Validate attempt bindings and reconstruct resource ownership from the
-//! private v3 runtime. Password values stay with the trusted host.
+//! private v3 runtime. Public diagnostics carry no credential material.
 use crate::Status;
 use std::collections::{HashMap, HashSet};
 
@@ -85,6 +85,95 @@ pub fn validate_recovery(
         return Err("invalid_runtime");
     }
     Ok(())
+}
+
+impl crate::Engine {
+    /// Final audit of the newly constructed arena after all host values and
+    /// resource paths have been imported. The old service is still untouched.
+    pub fn audit_recovery(
+        &self,
+        generations: &HashMap<String, String>,
+        attempts: &HashMap<String, (String, String)>,
+    ) -> Result<(), crate::Error> {
+        use crate::{Error, HaltCause, Kind};
+        use subtle::ConstantTimeEq;
+        if !self.service.causes().contains(&HaltCause::Recovery)
+            || self.preparing()
+            || self.journal.is_dirty()
+        {
+            return Err(Error::State("uncommitted recovery"));
+        }
+        if self.nodes.len() != self.index.len() || self.nodes.len() != self.slots.len() {
+            return Err(Error::State("invalid recovery index"));
+        }
+        let mut flows = 0;
+        let mut active = 0;
+        for (id, n) in self.nodes.iter().enumerate() {
+            if self.index.get(n.path()) != Some(&id) || self.slot(self.key_at(id))? != id {
+                return Err(Error::State("invalid recovery index"));
+            }
+            if n.unresolved
+                || n.resources.iter().any(|(owner, name, amount)| {
+                    self.pools(*owner)
+                        .get(name)
+                        .is_none_or(|limit| limit.capacity < *amount)
+                })
+                || n.spec.trigger.is_some() != n.trigger.get().is_some()
+                || n.spec.complete_trigger.is_some() != n.complete.get().is_some()
+            {
+                return Err(Error::State("unresolved recovery dependency"));
+            }
+            let generation = self
+                .flow_state(id)
+                .definition_generation
+                .as_ref()
+                .filter(|value| !value.is_empty())
+                .ok_or(Error::State("missing flow generation"))?;
+            if n.kind() == Kind::Flow {
+                flows += 1;
+                if generations.get(n.path()) != Some(generation) {
+                    return Err(Error::State("stale flow generation"));
+                }
+            }
+            if !n.kind().is_task() {
+                continue;
+            }
+            let r = &n.runtime;
+            if r.task_generation.as_ref() != Some(generation) {
+                return Err(Error::State("stale task generation"));
+            }
+            let e = &r.execution;
+            let d = e.details.as_deref();
+            let credential = d.and_then(|d| d.password.as_ref());
+            if e.unknown.is_some() && r.status != Status::Submitted {
+                return Err(Error::State("invalid submission state"));
+            }
+            if r.status.holds_resources() {
+                active += 1;
+                let attempt = d
+                    .and_then(|d| d.attempt_id.as_ref())
+                    .filter(|a| !a.is_empty())
+                    .ok_or(Error::State("missing recovery attempt"))?;
+                let (expected, saved) = attempts
+                    .get(n.path())
+                    .ok_or(Error::State("missing recovery credential"))?;
+                if e.try_no == 0
+                    || expected != attempt
+                    || saved.is_empty()
+                    || credential
+                        .is_none_or(|p| !bool::from(p.expose().as_bytes().ct_eq(saved.as_bytes())))
+                {
+                    return Err(Error::State("invalid recovery attempt"));
+                }
+            } else if credential.is_some() {
+                return Err(Error::State("stale recovery credential"));
+            }
+        }
+        if active != attempts.len() || flows != generations.len() {
+            return Err(Error::State("incomplete recovery index"));
+        }
+        self.audit_resources()
+    }
 }
 
 #[test]

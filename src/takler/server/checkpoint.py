@@ -1265,7 +1265,8 @@ class CheckpointManager:
             causes = list(self.bunch.server_state.halt_causes)
             if HaltCause.recovery not in causes:
                 causes.append(HaltCause.recovery)
-            self.bunch.server_state = ServerState.from_causes(causes)
+            if self.bunch.server_state.halt_causes != causes:
+                self.bunch.server_state = ServerState.from_causes(causes)
             if HaltCause.checkpoint_failure in causes:
                 self.checkpoint_failure_reason = "previous checkpoint failure"
             in_flight_count = sum(
@@ -1397,34 +1398,46 @@ class CheckpointManager:
 
         candidate._artifact_path_index = ArtifactPathIndex(candidate)
         mapping = snapshot["secrets"][JOB_PASSWORDS_KEY]
-        deployment = self.bunch.server_config
         tree = getattr(self.bunch, "_native_tree", None)
+        candidate.server_config = self.bunch.server_config
+        counts = (
+            len(candidate.flows),
+            sum(_count_nodes(flow) for flow in candidate.flows.values()),
+        )
         if tree is not None:
-            tree.restore(candidate)
+            causes = list(candidate.server_state.halt_causes)
+            if HaltCause.recovery not in causes:
+                causes.append(HaltCause.recovery)
+            candidate.server_state = ServerState.from_causes(causes)
+            plan = tree.prepare_restore(
+                candidate, snapshot["runtime"]["nodes"], mapping
+            )
+
+        # Reparent on the detached candidate. Bad extension attributes and
+        # expression rebinding must fail before the first old handle is revoked.
+        candidate.in_limit_manager.node = self.bunch
+        for limit in candidate.limits:
+            limit.node = self.bunch
+        for child in candidate.children:
+            child.parent = self.bunch
+        for expression in (
+            candidate.trigger_expression,
+            candidate.complete_trigger_expression,
+        ):
+            if expression is not None:
+                expression.ast.set_parent_node(self.bunch)
+        for flow in candidate.flows.values():
+            flow.bunch = self.bunch
+        if tree is not None:
+            tree.restore(plan)
         self.bunch.__dict__.update(vars(candidate))
         if tree is not None:
             vars(self.bunch).pop("_host_service", None)
             vars(self.bunch).pop("_host_stopping", None)
-        self.bunch.server_config = deployment
-        self.bunch.in_limit_manager.node = self.bunch
-        for limit in self.bunch.limits:
-            limit.node = self.bunch
-        for child in self.bunch.children:
-            child.parent = self.bunch
-        for expression in (
-            self.bunch.trigger_expression,
-            self.bunch.complete_trigger_expression,
-        ):
-            if expression is not None:
-                expression.ast.set_parent_node(self.bunch)
-        for flow in self.bunch.flows.values():
-            flow.bunch = self.bunch
         logger.info(
             f"recovered the job password of {len(mapping)} task(s) from checkpoint file {self.checkpoint_file}."
         )
-        return len(self.bunch.flows), sum(
-            _count_nodes(flow) for flow in self.bunch.flows.values()
-        )
+        return counts
 
     def _iter_restored_tasks(self) -> Iterator[Task]:
         """Yield every Task_Node of the restored node tree.

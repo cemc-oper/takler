@@ -321,8 +321,27 @@ class LiveTree:
             if action == "done" or self.dirty:
                 return
 
-    def restore(self, candidate):
+    def prepare_restore(self, candidate, runtime, attempts):
+        """Require a complete, already halted registry before revoking any handle."""
         plan = self.prepare(candidate.flows, candidate)
+        if len(plan.layout.paths) + 1 != len(runtime) or any(
+            path not in runtime for path in plan.layout.paths
+        ):
+            raise FlowStateError("incomplete recovery layout")
+        plan.core.audit_recovery(
+            {
+                path: state["definition_generation"]
+                for path, state in runtime.items()
+                if state["kind"] == "flow"
+            },
+            {
+                path: (secret["attempt_id"], secret["password"])
+                for path, secret in attempts.items()
+            },
+        )
+        return plan
+
+    def restore(self, plan):
         self.activate(plan)
         for flow in self.bunch.flows.values():
             vars(flow)["bunch"] = None

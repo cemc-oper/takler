@@ -121,3 +121,22 @@ The final codec follows the v3 field order. The original comparison and the
 new per-node runtime and definition byte comparisons pass. The final run of
 all unit and binding tests plus checkpoint, startup recovery and full snapshot
 integration checks passed 3,663 with four skips.
+
+## Candidate audit
+
+The file-level v3 checks still run first. Before publishing, the host builds
+the artifact index and halts the detached candidate for recovery. The engine
+checks its path and handle indexes, both trigger caches, resolved limits and
+flow generations against the supplied file. An in-flight task must match the
+saved path, generation, attempt and credential. The final resource audit runs
+after importing all holder paths and verifies each actual reservation and its
+total in both directions. A matching file alone cannot establish an external
+job's current state.
+
+The 183-check Rust-backed run includes nine post-parse faults in
+`test_candidate_audit.py`. Swapping holders, changing a count or identity,
+removing or substituting credentials, changing generation, dropping a
+dependency, omitting the recovery hold and renaming a path all left the old
+registry usable. A valid retry revoked the old handle and correctly released
+capacity after completion. The independent Python restore subset passed
+38 checks. The workspace tests and Clippy passed.

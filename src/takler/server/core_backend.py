@@ -33,6 +33,7 @@ def select_backend(bunch):
     for method in (
         "read",
         "pin",
+        "audit_recovery",
         "edit_limit",
         "write",
         "service",

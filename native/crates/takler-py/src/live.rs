@@ -175,6 +175,20 @@ impl LiveCore {
         })
     }
 
+    fn audit_recovery(
+        &self,
+        py: Python<'_>,
+        generations: std::collections::HashMap<String, String>,
+        attempts: std::collections::HashMap<String, (String, String)>,
+    ) -> PyResult<()> {
+        py.detach(|| {
+            self.state()?
+                .engine
+                .audit_recovery(&generations, &attempts)
+                .map_err(exception)
+        })
+    }
+
     fn pin(&self, py: Python<'_>) -> PyResult<crate::fixed::Fixed> {
         py.detach(|| {
             let mut s = self.state()?;
