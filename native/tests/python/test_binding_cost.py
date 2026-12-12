@@ -1,8 +1,11 @@
 """Counts are deterministic. Timings are reported separately by the benchmark."""
 
+import json
+
 import pytest
 import takler_core_native as native
 
+from native.benches import binding, schedule
 from native.benches.binding import trial
 from native.benches.schedule import fixture
 from takler._native.tree import LiveTree
@@ -19,6 +22,31 @@ def test_idle_scan_uses_batches_and_only_one_callback_crosses():
     assert released["methods"]["visit"] == 5
     assert released["counts"][0] < 60
     assert [s["callbacks"] for s in trial(data, "python", 256)["scans"]] == [0, 1]
+
+
+def test_timed_scan_counts_one_prepare_per_launch(monkeypatch, capsys):
+    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+    # A single trial never forks the test process.
+    schedule.trial(fixture(10).encode(), [], profile=[10], local=True)
+    result = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert result["profile"] and result["local"] and result["released"] == 10
+    assert result["methods"]["walk"] == 1
+    assert result["methods"]["prepare"] == result["methods"]["authorize"] == 10
+    assert result["methods"].keys() == result["ffi_ns"].keys()
+    assert all(count > 0 for count in result["traffic"])
+
+
+def test_profiling_propagates_and_counts_core_errors(monkeypatch):
+    class FailingCore:
+        def visit(self):
+            raise ValueError("expired")
+
+    times = iter([100, 135])
+    monkeypatch.setattr(binding, "perf_counter_ns", lambda: next(times))
+    probe = binding.Probe(FailingCore(), timing=True)
+    with pytest.raises(ValueError, match="expired"):
+        probe.visit()
+    assert probe.calls == {"visit": 1} and probe.durations == {"visit": 35}
 
 
 def test_failed_selection_override_and_foreign_walk_are_reusable(monkeypatch):

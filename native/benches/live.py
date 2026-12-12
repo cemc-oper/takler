@@ -27,6 +27,7 @@ def timed(stack, stats, owner, name, key):
 
 def read(scheduler, client, pure):
     from takler.client import _summary_receiver, grpc_transport, query_client
+    from takler.server import query_service
 
     q = client.query_client
     stats = Counter()
@@ -41,7 +42,13 @@ def read(scheduler, client, pure):
 
     with ExitStack() as stack:
         stack.enter_context(patch.object(query_client, "create_receiver", observe))
-        timed(stack, stats, scheduler.version_store, "pin", "pin")
+        timed(stack, stats, scheduler.version_store, "pin_summary", "pin")
+        native = scheduler.core_backend.native
+        if native:
+            timed(stack, stats, native.PublicVersion, "page", "rows")
+        else:
+            timed(stack, stats, query_service, "_fixed_summary", "rows")
+        timed(stack, stats, query_service.PageReply, "model_validate_json", "validate")
         timed(stack, stats, scheduler.query_service, "_capture", "capture")
         timed(stack, stats, scheduler.query_service, "_snapshot_page", "page_lookup")
         timed(stack, stats, q.transport, "_query", "rpc")
@@ -57,12 +64,17 @@ def read(scheduler, client, pure):
         stats["snapshot"] = now() - t
     assert len(view.ordered_paths) == 2050 and stats["rpc_calls"] >= 2
     assert stats["capture_calls"] == 1 and stats["decode_calls"] == stats["rpc_calls"]
+    assert stats["pin_calls"] == 1
+    assert stats["rows_calls"] == (stats["rpc_calls"] if native else 2050)
+    assert stats["validate_calls"] == stats["rpc_calls"]
     stats["native"], stats["fallback"] = (
         (0, 0) if pure else receivers[0].kernel.counts()
     )
     assert (stats["native"], stats["fallback"]) == (
         (0, 0) if pure else (stats["rpc_calls"], 0)
     )
+    stats["paging"] = stats["capture"] - stats["rows"] - stats["validate"]
+    assert stats["paging"] >= 0
     stats["transport_residual"] = stats["rpc"] - sum(
         stats[k] for k in ("capture", "pin", "page_lookup", "decode")
     )
@@ -92,6 +104,7 @@ def read(scheduler, client, pure):
 def query(folder, pure):
     from takler.core import Flow
     from takler.serialization import export_definition
+    from takler.serialization.version import StateVersion
     from takler.server import checkpoint
     from tests.integration.conftest import ServerRunner
 
@@ -101,18 +114,23 @@ def query(folder, pure):
         flow.add_task(f"t{i}").add_parameter("LABEL", "initial")
     definition = folder / "flow.json"
     definition.write_text(export_definition(flow).model_dump_json())
+    costs = Counter()
+    start = now()
     runner = ServerRunner(path)
     runner.start()
+    costs["startup"] = now() - start
     client = runner.make_client()
     try:
         client.start()
+        start = now()
         assert client.run_command_load(str(definition)).flag == 0
+        costs["load"] = now() - start
         scheduler = runner.server.scheduler
         result = read(scheduler, client, pure)
-        costs = Counter()
         manager = scheduler.checkpoint_manager
         with ExitStack() as stack:
             timed(stack, costs, manager, "_pin_fixed_for_write", "checkpoint_pin")
+            timed(stack, costs, StateVersion, "checkpoint_stream", "serialize_write")
             timed(stack, costs, checkpoint, "_prepare_fixed_version", "prepare_write")
             timed(stack, costs, manager, "_publish_prepared", "publish")
             # Serialize the fixed version on the server thread with no concurrent writes.
@@ -123,7 +141,16 @@ def query(folder, pure):
 
             assert asyncio.run_coroutine_threadsafe(save(), runner._loop).result(30)
         assert path.is_file() and costs["publish_calls"] == 1
-        return dict(server=scheduler.core_backend.name, **result, **costs)
+        assert costs["serialize_write_calls"] == 1
+        costs["file_overhead"] = costs["prepare_write"] - costs["serialize_write"]
+        assert costs["file_overhead"] >= 0
+        assert scheduler.version_store.pin().state_version > 0
+        return dict(
+            server=scheduler.core_backend.name,
+            checkpoint_bytes=path.stat().st_size,
+            **result,
+            **costs,
+        )
     finally:
         client.close_channel()
         runner.stop()
@@ -180,12 +207,22 @@ def launch(folder):
             return result
 
         def scan(*args):
-            if "applied" in stamp:
-                stamp.setdefault("scan", now())
+            if "applied" in stamp and "scan" not in stamp:
+                if s.core_backend.native:
+                    probe.calls.clear()
+                    probe.durations.clear()
+                stamp["scan"] = now()
             yield from work(*args)
 
         def run(task):
             stamp["hook"] = now()
+            if s.core_backend.native:
+                stats.update(
+                    ffi=probe.durations.total(),
+                    ffi_calls=probe.calls.total(),
+                    visit=probe.durations["visit"],
+                    visits=probe.calls["visit"],
+                )
             result = hook(task)
             stamp["scheduled"] = now()
             return result
@@ -205,20 +242,11 @@ def launch(folder):
                 patch.object(asyncio, "create_subprocess_exec", execute)
             )
             if s.core_backend.native:
-                select = s.core_backend.native.select
+                from native.benches.binding import Probe
 
-                def observe(rows):
-                    if "scan" not in stamp or "hook" in stamp:
-                        return select(rows)
-                    start = now()
-                    result = select(rows)
-                    stats["ffi"] += now() - start
-                    stats["ffi_calls"] += 1
-                    return result
-
-                stack.enter_context(
-                    patch.object(s.core_backend.native, "select", observe)
-                )
+                tree = s.core_backend.tree
+                probe = Probe(tree.core, timing=True)
+                stack.enter_context(patch.object(tree, "core", probe))
             stamp["send"] = now()
             assert (
                 client.run_command_complete(source.node_path, source.attempt_id).flag
@@ -247,6 +275,7 @@ def launch(folder):
         ]
         assert times == sorted(times)
         assert bool(stats["ffi_calls"]) == bool(s.core_backend.native)
+        assert bool(stats["visits"]) == bool(s.core_backend.native)
         return dict(
             ack=ack,
             total=times[-1] - times[0],
@@ -265,14 +294,25 @@ def launch(folder):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("benchmark requires assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receiver", choices=["python", "old", "new"])
+    parser.add_argument(
+        "--kernel-dir", type=Path, help="Trusted extracted Summary wheel"
+    )
     args = parser.parse_args()
     if args.receiver == "python":
         sys.modules["takler_summary_kernel"] = None
     else:
+        if args.kernel_dir:
+            sys.path.insert(0, str(args.kernel_dir.resolve(strict=True)))
         import takler_summary_kernel
 
+        if args.kernel_dir:
+            assert Path(takler_summary_kernel.__file__).is_relative_to(
+                args.kernel_dir.resolve()
+            )
         print("Kernel", takler_summary_kernel.__file__)
     with tempfile.TemporaryDirectory() as work:
         directory = Path(work)

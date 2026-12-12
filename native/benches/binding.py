@@ -6,7 +6,7 @@ from contextlib import nullcontext
 import json
 from pathlib import Path
 import resource
-from time import perf_counter
+from time import perf_counter, perf_counter_ns
 from unittest.mock import patch
 
 from takler.core import Bunch, Flow, Task
@@ -17,16 +17,24 @@ from takler.serialization.builder import build_definition, walk
 class Probe:
     """Count the real Python calls, including unsuccessful and empty batches."""
 
-    def __init__(self, core):
+    def __init__(self, core, *, timing=False):
         self.core = core
         self.calls = Counter()
+        self.timing = timing
+        self.durations = Counter()
 
     def __getattr__(self, name):
         method = getattr(self.core, name)
 
         def measured(*args, **kwargs):
             self.calls[name] += 1
-            return method(*args, **kwargs)
+            if not self.timing:
+                return method(*args, **kwargs)
+            start = perf_counter_ns()
+            try:
+                return method(*args, **kwargs)
+            finally:
+                self.durations[name] += perf_counter_ns() - start
 
         return measured
 
