@@ -140,3 +140,22 @@ dependency, omitting the recovery hold and renaming a path all left the old
 registry usable. A valid retry revoked the old handle and correctly released
 capacity after completion. The independent Python restore subset passed
 38 checks. The workspace tests and Clippy passed.
+
+## Atomic publication after fallback
+
+Four initial cases reproduced a failure window in both the standalone and
+fixed writer. After a backup restore the next save copied the corrupt primary
+over the only valid backup before replacing the primary. A disk-full error
+at that point left neither file recoverable.
+
+The publisher now preserves the recovered backup through failures and the
+first successful primary publication. A later save rotates that valid primary
+as usual. The same rule applies to foreground, background and shutdown writes.
+`test_backup_rotation.py` verifies file hashes, owner-only permissions, cleanup,
+attempt identity and preservation of unrelated halt causes.
+
+Both the Python and Rust selections passed 240 checks each. These include
+periodic saves, background process errors, cancellation and draining, final
+saves, fallback, fatal refusal of two invalid files, all six rotation cases
+and restored credential checks. Tests explicitly requesting Rust still run
+with that backend in the Python selection.

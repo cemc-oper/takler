@@ -369,6 +369,7 @@ class CheckpointManager:
         self._last_attempted_sequence = 0
         self._last_attempt_succeeded = False
         self._can_link_backup = False
+        self._preserve_recovered_backup = False
         self._last_outcome_sequence = 0
         self._last_success_sequence = 0
         self._write_error_kind: Optional[str] = None
@@ -621,6 +622,7 @@ class CheckpointManager:
                 return False, False, self._write_error_kind
             self._last_attempt_succeeded = True
             self._can_link_backup = True
+            self._preserve_recovered_backup = False
             self._cleanup_temp_files(backup_temp)
             return True, True, None
 
@@ -938,7 +940,10 @@ class CheckpointManager:
         rotated out of a pre-M2 snapshot with wider permissions still ends up at
         0600 (requirement 12.5).
         """
-        if not self.checkpoint_file.exists():
+        # After fallback the rejected primary must never replace the one
+        # known-good file, even if installing the new primary fails or is
+        # interrupted. Resume normal rotation after a successful publication.
+        if self._preserve_recovered_backup or not self.checkpoint_file.exists():
             return
 
         if self._can_link_backup:
@@ -966,7 +971,7 @@ class CheckpointManager:
 
     def _replace_backup(self, backup_temp: Path) -> None:
         """Move the copied snapshot onto the Checkpoint_Backup_File path."""
-        if backup_temp.exists():
+        if not self._preserve_recovered_backup and backup_temp.exists():
             os.replace(backup_temp, self.backup_file)
 
     def _replace_checkpoint(self, main_temp: Path) -> None:
@@ -1063,6 +1068,7 @@ class CheckpointManager:
                 self._cleanup_temp_files(main_temp, backup_temp)
                 return False
 
+        self._preserve_recovered_backup = False
         return True
 
     # Periodic snapshot task ------------------------------
@@ -1261,6 +1267,8 @@ class CheckpointManager:
                 )
                 continue
 
+            self._can_link_backup = False
+            self._preserve_recovered_backup = path == self.backup_file
             snapshot_state = snapshot["runtime"]["server_state"]
             causes = list(self.bunch.server_state.halt_causes)
             if HaltCause.recovery not in causes:
