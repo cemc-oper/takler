@@ -133,3 +133,31 @@ Loop and CLI limits held in both populations. RSS and artifact
 peaks, process counts and available memory passed their limits.
 The server stopped and released the listener. This short run has
 no 135-second settling interval.
+
+### Interrupted traced CAP-003
+
+The first supplementary attempt ended with SIGSEGV in the suite
+process (exit 139). Its report still said `running`. The kernel
+identified an observer thread and an instruction in libc. There
+is no stack trace establishing the cause. The separate service
+kept running. After confirming ownership, the operator sent it
+SIGTERM and verified that the service, its two helpers and the
+listener were gone. Keep this attempt separate from the [completed
+primary run](checkpoint-retest.md#cap-003-endurance).
+
+The last completed round was the 192nd at 5,743.871 s. The available
+records match 768 distinct attempts to 3,072 successful CLI calls,
+each with one successful RPC and the four expected calls in order.
+The files contain 2,872 successful summaries, 2,872 successful full
+streams, 38 cancelled slow reads and 284 matched publications.
+Only records written before the interruption can be checked.
+
+| Partial sample | n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Child CLI | 3072 | 134.300 | 182.207 | 197.190 | 246.085 |
+| Child CLI during possible save | 45 | 135.929 | 194.405 | 200.849 | 200.849 |
+
+These times are descriptive only. The job observer did not finish
+its checks, the two-hour interval was incomplete and there was no
+settling measurement. Preserve the private directory and require a
+fresh uninterrupted run for the supplementary result.
