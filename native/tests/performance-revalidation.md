@@ -212,3 +212,23 @@ coverage results shown above. The paired uncached Go tests, both sets
 of 18 takflow and 132 direct checks, all 18 live receiver combinations,
 both 378-test extension runs and 199 harness checks passed with the same
 skips and page counts.
+
+### Full repeats on the query repair
+
+The same isolated commands completed on both installed application
+selections. The 16 injected faults passed, including the missing final
+record with the original deadline. The same 14 individual skips and
+four direct job outputs appeared on each backend.
+
+| Selection | Passed | Skipped | Warnings | Elapsed s | Longest fault s | Missing final s | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 4,349 | 14 | 45 | 650.73 | 18.692 | 18.592 | 0 |
+| Default Python | 4,349 | 14 | 45 | 576.84 | 15.578 | 15.578 | 0 |
+
+The 37 non-capacity and eight Go/HTTP scenario executions all passed
+on the first attempt with the repaired wheel. Long-session expiry and
+reconnection took 125.29 s and 124.71 s respectively. Verified every
+report and all 38 and nine service boots, including the separate
+configuration peer. Each confirmed the candidate application, installed
+extensions, API 3 and Rust owner. The 13 workload and dependency inputs
+and installed file checks matched the freeze before repeating capacity.
