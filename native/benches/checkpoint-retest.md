@@ -490,3 +490,91 @@ Nine publications were observed, eight during the periodic check.
 The 81,460,069-byte file matched its digest and permissions. Recovery
 verified four completions, meter 63 and the unsuspended marker.
 Shutdown released the listener without forced cleanup.
+
+## Repeatability of the live equal-revision control
+
+**The third run exceeded the CLI p95 limit.** After the [first run](#live-equal-revision-control)
+left 4.314 ms of headroom, schedule two more independent runs with
+the same application, owner, limits, workload, launcher and suite.
+Keep all three results separately. Run 1 repeats the figures above.
+Each used 100,000 tasks, four jobs, four independent windows and no
+additional full reader. Each covered all 157 planned actions, the
+expected denial and four disconnects. No error, retry or reset was
+observed. Summary and sync times include dispatch delays.
+
+| Run | Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Loop | 29951 | 1.312 | 4.027 | 6.120 | 133.416 | 8638 | 1.188 | 2.120 | 2.237 | 6.314 |
+| 1 | First | 4 | 909.309 | 1006.527 | 1006.527 | 1006.527 | 4 | 909.309 | 1006.527 | 1006.527 | 1006.527 |
+| 1 | Detail bound | 114 | 2.202 | 2.997 | 3.087 | 3.147 | 57 | 2.191 | 2.984 | 3.147 | 3.147 |
+| 1 | Equal | 92 | 6.284 | 10.624 | 11.447 | 11.447 | 48 | 6.292 | 10.624 | 11.229 | 11.229 |
+| 1 | Sparse | 20 | 9.028 | 13.805 | 14.113 | 14.113 | 12 | 9.238 | 13.805 | 13.805 | 13.805 |
+| 1 | Child CLI | 36 | 135.267 | 195.686 | 197.975 | 197.975 | 12 | 141.970 | 154.257 | 154.257 | 154.257 |
+| 2 | Loop | 30308 | 1.299 | 4.339 | 6.098 | 125.532 | 8983 | 1.171 | 2.089 | 2.241 | 6.450 |
+| 2 | First | 4 | 926.379 | 1021.454 | 1021.454 | 1021.454 | 4 | 926.379 | 1021.454 | 1021.454 | 1021.454 |
+| 2 | Detail bound | 114 | 2.171 | 3.026 | 3.690 | 4.150 | 57 | 2.130 | 2.860 | 3.417 | 3.417 |
+| 2 | Equal | 88 | 7.050 | 10.927 | 12.457 | 12.457 | 48 | 6.801 | 10.592 | 10.927 | 10.927 |
+| 2 | Sparse | 20 | 8.313 | 13.577 | 13.723 | 13.723 | 12 | 8.038 | 13.260 | 13.260 | 13.260 |
+| 2 | Child CLI | 36 | 133.149 | 180.161 | 182.307 | 182.307 | 12 | 139.387 | 163.932 | 163.932 | 163.932 |
+| 3 | Loop | 30245 | 1.335 | 4.054 | 6.093 | 123.461 | 8823 | 1.173 | 2.104 | 2.258 | 6.320 |
+| 3 | First | 4 | 913.438 | 1016.390 | 1016.390 | 1016.390 | 4 | 913.438 | 1016.390 | 1016.390 | 1016.390 |
+| 3 | Detail bound | 114 | 2.161 | 3.092 | 3.457 | 4.588 | 57 | 2.302 | 3.148 | 3.457 | 3.457 |
+| 3 | Equal | 84 | 6.860 | 11.061 | 14.101 | 14.101 | 48 | 6.783 | 11.061 | 11.432 | 11.432 |
+| 3 | Sparse | 20 | 8.768 | 13.592 | 13.629 | 13.629 | 12 | 8.741 | 13.629 | 13.629 | 13.629 |
+| 3 | Child CLI | 36 | 129.913 | 200.661 | 201.237 | 201.237 | 12 | 139.827 | 159.318 | 159.318 | 159.318 |
+
+Check each whole run and each save subset independently. Runs 1
+and 2 met all 20 latency checks. In run 3 the second slowest of
+36 child processes gave a p95 of **200.661458 ms**, above 200 ms.
+The 12 child processes overlapping writes met all three limits.
+All loop, summary, detail and sync limits held on all three runs.
+A successful scenario exit does not cover the separate CLI limit.
+
+The four slowest calls in each run are listed below. Each was an
+Init, with one successful RPC. For the two calls above 200 ms,
+more than 148 ms elapsed before the RPC and more than 41 ms after
+it. Neither call overlapped the file write.
+
+| Run | Command | Before RPC | RPC | After RPC | Total |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | init | 137.693 | 30.699 | 29.583 | 197.975 |
+| 1 | init | 137.031 | 20.824 | 37.831 | 195.686 |
+| 1 | init | 143.848 | 12.474 | 38.753 | 195.076 |
+| 1 | init | 155.872 | 6.342 | 26.808 | 189.022 |
+| 2 | init | 123.572 | 4.525 | 54.210 | 182.307 |
+| 2 | init | 142.985 | 5.344 | 31.831 | 180.161 |
+| 2 | init | 127.768 | 5.707 | 38.418 | 171.894 |
+| 2 | init | 127.993 | 5.736 | 34.260 | 167.989 |
+| 3 | init | 148.330 | 10.936 | 41.971 | 201.237 |
+| 3 | init | 151.405 | 5.738 | 43.518 | 200.661 |
+| 3 | init | 134.345 | 4.619 | 38.933 | 177.897 |
+| 3 | init | 125.539 | 5.059 | 34.889 | 165.488 |
+
+All four first summaries and all 244 pages fit inside the initial
+write each time. Each of the three sparse waves qualified on the
+first attempt. Each run placed 48 equal refreshes, 12 sparse
+refreshes and 12 Meter processes entirely inside real writes.
+
+| Run | Waves | Equal / same markers | Equal inside | Sparse inside | Meter inside | Observed / counted saves | Recovery bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3 | 92 / 124 | 48 | 12 | 12 | 9 / 8 | 81460014 |
+| 2 | 3 | 88 / 124 | 48 | 12 | 12 | 9 / 8 | 81460024 |
+| 3 | 3 | 84 / 124 | 48 | 12 | 12 | 9 / 8 | 81460024 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 294 | 3752.57 | 183.31 | 25 | 166 | 144 | 26.69 | 798.87 | 0.00 |
+| 2 | 297 | 3728.49 | 183.31 | 25 | 165 | 143 | 26.69 | 798.19 | 0.00 |
+| 3 | 297 | 3730.59 | 183.31 | 25 | 169 | 144 | 26.68 | 797.93 | 0.00 |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 299 | 53 | 1 / 0 | 5 / 0 | 0 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+| 2 | 303 | 58 | 1 / 0 | 5 / 0 | 0 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+| 3 | 302 | 59 | 1 / 0 | 5 / 0 | 0 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+All three services released their listeners and stopped normally.
+Each final file matched its recorded digest and permissions. Recovery
+found all 104,728 nodes, four completed attempts, meter 63 and the
+resumed marker. No resource limit was exceeded. This build still
+requires work on concurrent child startup.
