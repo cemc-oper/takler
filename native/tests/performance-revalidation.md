@@ -136,3 +136,32 @@ An injected fault succeeds here when the diagnostic detects the problem
 and declines qualification. The skip lists were identical. Twelve
 entries require the separate G0 runner, one parameter set was empty and
 one check is HTTP-only. This campaign makes no G0 validation claim.
+
+## Installed scenarios
+
+Follow the [private scenario launcher](../benches/candidate.md#scenario-environment)
+without sampling. Run all non-capacity IDs from the suite catalog with
+the local profile when available and offline otherwise. In separate new
+directories repeat EXE-001, DPL-003, DEP-001, QRY-001, QRY-002, QRY-003,
+SEC-003 and RCV-001 with `--client go --transport http`.
+No case required a retry.
+
+| Run | Successful reports | Service boots verified | QRY-002 s |
+| --- | ---: | ---: | ---: |
+| Offline and local Python/gRPC | 5 + 32 | 38 | 125.27 |
+| Local Go/HTTP | 8 | 9 | 124.60 |
+
+All 45 terminal reports and runner exit codes indicated success.
+Every service log, including the isolated peer and restarted processes,
+confirmed the installed 3.14 application and extensions, service API 3
+and Rust ownership. Both QRY-002 runs checked long-session expiry and
+reconnect. The four recovery cases covered normal shutdown, damage,
+a killed service with external work and periodic save failure. The
+takflow and Orvix case used local execution. No cluster deployment,
+multi-host failure or disk power loss was simulated.
+
+Before capacity measurement, the 14 wheel digests, both installations
+and all 13 pinned inputs were checked again. Inputs included the four
+workload files, suite catalog, three locks, release dependencies,
+100,000-waiter definition, two Go binaries and Orvix. No service source,
+toolchain lockfile, timeout or acceptance threshold changed.

@@ -518,3 +518,12 @@ rejections, including 1,598 fast attempts falling back for diagnostics.
 The core, serialization, checkpoint and native binding selection passed
 567 tests each with Rust selected and with the environment variable
 unset.
+
+## Frozen performance build
+
+Use the [installed pair and regression results](../tests/performance-revalidation.md)
+for the formal retest. Both original Python service entry points,
+both full test runs, both transports and all 45 non-capacity scenario
+executions passed with the recorded skips. All four interpreter versions
+passed the installation and recovery matrix. The runtime is frozen at
+`4228144252b9`. Earlier development timings remain diagnostic.
