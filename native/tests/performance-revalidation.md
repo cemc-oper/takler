@@ -404,3 +404,23 @@ found no writers to that invocation's temporary directory.
 Between the runs, the [offline latency reader](../benches/repairs.md#unrounded-latency-checks)
 gained twelve checks. The full installed native suite passed 274 tests
 including those checks. No runtime code changed.
+
+### Installed scenarios with the checkpoint repair
+
+Follow the [same scenario commands](#installed-scenarios) in fresh
+private directories. All 45 reports passed without a retry. Every
+service log, including restarted listeners and the isolated peer,
+confirmed `0.1.1.dev342+gfe51e02a5`, both installed extensions,
+service API 3 and the Rust LiveCore owner.
+
+| Profile | Reports | Verified boots | QRY-002 s |
+| --- | ---: | ---: | ---: |
+| Offline | 5 | 0 | — |
+| Local Python/gRPC | 32 | 38 | 125.29 |
+| Local Go/HTTP | 8 | 9 | 124.60 |
+
+Both long sessions expired and reconnected. The four recovery
+scenarios included damage, killed service recovery and periodic
+save failure. External execution used local jobs. Before starting
+capacity, verified the two installations, 14 wheel digests and 13
+input digests again, then enabled the original `--sample` launcher.
