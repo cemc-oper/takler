@@ -42,6 +42,18 @@ def same_revision(row):
     )
 
 
+# Frozen in acceptance.md. Each whole-run limit also applies during saves.
+_LATENCY_LIMITS_MS = {
+    "lag": {"p99": 50, "max": 250},
+    "measure-100000/summary": {"p95": 5000},
+    "planned_open": {"p95": 5000},
+    "marker_detail_bound": {"max": 200},
+    "planned_equal": {"max": 100},
+    "planned_sparse": {"max": 200},
+    "child_cli": {"p95": 200, "p99": 500, "max": 1000},
+}
+
+
 class Review:
     def __init__(self, directory):
         self.d = directory
@@ -295,6 +307,29 @@ class Review:
                         call["code"] != "OK" or bool(call.get("query_error")),
                     )
 
+    def latency_checks(self):
+        """Compare unrounded samples. Completeness and integrity need separate checks."""
+        checks = {}
+        for name, limits in _LATENCY_LIMITS_MS.items():
+            for key in (name, name + "@save"):
+                values = sorted(self.measurements.get(key, ()))
+                row = checks[key] = {"n": len(values), "limits_ms": limits.copy()}
+                if not values:
+                    row["status"] = "unmeasured"
+                    continue
+                observed = {}
+                for metric in limits:
+                    rank = {"p95": 95, "p99": 99, "max": 100}[metric]
+                    # Zero-based index of the nearest upper rank.
+                    observed[metric] = values[(len(values) * rank - 1) // 100]
+                exceeded = [k for k, limit in limits.items() if observed[k] > limit]
+                row.update(
+                    observed_ms=observed,
+                    exceeded=exceeded,
+                    status="exceeded" if exceeded else "within",
+                )
+        return checks
+
     def report(self):
         self.scheduler()
         self.resources()
@@ -310,7 +345,16 @@ class Review:
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
+    parser.add_argument(
+        "--latency-checks",
+        action="store_true",
+        help="compare unrounded timing populations with the frozen latency limits",
+    )
     args = parser.parse_args()
     if not (args.run / "report.json").is_file():
         parser.error("expected a single CAP run directory")
-    print(json.dumps(Review(args.run).report(), indent=2, sort_keys=True))
+    review = Review(args.run)
+    report = review.report()
+    if args.latency_checks:
+        report["latency_checks"] = review.latency_checks()
+    print(json.dumps(report, indent=2, sort_keys=True))

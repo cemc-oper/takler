@@ -644,3 +644,31 @@ The new regression, backup rotation and background checkpoint tests
 passed with both backend selections, 22 tests each. The eight existing
 crash-window cases also passed. A check of open process output
 descriptors found no remaining writers to that test directory.
+
+## Unrounded latency checks
+
+From the scheduler root run
+`python -B native/benches/review.py --latency-checks PRIVATE_RUN`
+on one completed CAP directory. The optional JSON section compares
+each whole interval and its possible save subset independently against
+the [original thresholds](acceptance.md). A closed interval touching
+a save boundary is included. Missing groups and empty intersections
+are `unmeasured`. The threshold checks use the unrounded nearest rank,
+including the full child process time. The existing three-decimal
+tables and the scenario verdict stay separate. A `within` result only
+describes latency for the named group. Check the original verdict,
+attempts, failures, cleanup, coverage and resources before making a
+decision.
+
+Replayed the [original joint run](joint.md#live-equal-revision-results),
+[repaired control](joint-retest.md#live-equal-revision-control) and
+[ten-cycle comparison](capacity-retest.md#cap-004-ten-cycles-with-100000-tasks).
+Every original aggregate matched. The first run exceeded the loop
+maximum in both populations, CLI p95 in both and CLI p99 overall.
+The second had no measured breach. The third left CLI overlap
+unmeasured. The [20 review checks](../tests/python/test_capacity_review.py)
+include a one-nanosecond breach hidden by the displayed precision,
+equality at every limit and a save subset that fails independently
+of its parent population. This is an offline reader. It does not
+alter the server, clock, deadlines or workload.
+All 274 installed native tests passed with this addition.

@@ -242,3 +242,61 @@ def test_long_wakeups_keep_ambiguous_and_unmatched_intervals(tmp_path):
     assert groups["stall_multiple"]["max"] == 290
     assert groups["stall_resume"]["max"] == 350
     assert groups["stall_outside"]["n"] == 1
+
+
+def test_compare_limits_before_rounding_and_keep_absent_windows(tmp_path):
+    review = Review(tmp_path)
+    review.add("lag", 0, 250_000_001)
+    report = review.report()
+    assert report["groups"]["lag"]["max"] == 250.0
+    limits = review.latency_checks()
+    assert limits["lag"]["observed_ms"]["max"] == 250.000001
+    assert limits["lag"]["exceeded"] == ["p99", "max"]
+    assert limits["lag@save"]["status"] == "unmeasured"
+    assert limits["child_cli"]["status"] == "unmeasured"
+    assert "lag@save" not in review.measurements
+
+
+def test_check_child_population_and_its_intersection_independently(tmp_path):
+    (tmp_path / "checkpoint-events.jsonl").write_text(
+        '{"start_lower_ns":0,"end_upper_ns":20}\n'
+    )
+    review = Review(tmp_path)
+    review.add("child_cli", 20, 200_000_021)
+    for _ in range(19):
+        review.add("child_cli", 21, 200_000_021)
+    # The 19th sorted time meets p95. Only the slow command touched the save.
+    checks = review.latency_checks()
+    assert checks["child_cli"]["status"] == "within"
+    assert checks["child_cli"]["n"] == 20
+    assert checks["child_cli"]["observed_ms"] == {
+        "p95": 200,
+        "p99": 200.000001,
+        "max": 200.000001,
+    }
+    assert checks["child_cli@save"]["status"] == "exceeded"
+    assert checks["child_cli@save"]["n"] == 1
+    assert checks["child_cli@save"]["exceeded"] == ["p95"]
+
+
+@pytest.mark.parametrize(
+    ("group", "metric", "threshold"),
+    [
+        ("lag", "p99", 50),
+        ("lag", "max", 250),
+        ("measure-100000/summary", "p95", 5000),
+        ("planned_open", "p95", 5000),
+        ("marker_detail_bound", "max", 200),
+        ("planned_equal", "max", 100),
+        ("planned_sparse", "max", 200),
+        ("child_cli", "p95", 200),
+        ("child_cli", "p99", 500),
+        ("child_cli", "max", 1000),
+    ],
+)
+def test_limits_are_inclusive(tmp_path, group, metric, threshold):
+    review = Review(tmp_path)
+    review.add(group, 0, threshold * 1_000_000)
+    assert metric not in review.latency_checks()[group]["exceeded"]
+    review.add(group, 0, threshold * 1_000_000 + 1)
+    assert metric in review.latency_checks()[group]["exceeded"]
