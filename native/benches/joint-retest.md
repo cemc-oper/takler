@@ -159,3 +159,34 @@ short run included a lease expiry interval. The [two-hour service
 run](capacity-retest.md#repeat-on-the-query-repair) separately checked
 expiry after settling. These local observations establish no guarantee
 for a deployment with other storage, readers or submitters.
+
+## Full stream during real child reports
+
+Supplementary protocol recorded before running this control. Keep the
+original [live equal-revision control](#live-equal-revision-control) as
+an independent measurement. Repeat the same CAP-004 invocation in a
+new private directory, adding `--full-stream` to
+[sync_control.py](sync_control.py). Keep the same installed packages,
+identity, tree, four live jobs, resource limits, observer, checkpoint
+cadence, retry policy, 15 s per RPC and all joint latency thresholds.
+Retain all runs. The full stream has a 300 s completion limit as in
+CAP-001 and no 5 s summary target.
+
+At each of the three additional writes, open a fifth authenticated
+gRPC client in a thread in the suite process. Start the four real Meter
+commands as soon as that client consumes the root. Leave it streaming
+while the regular windows refresh five times each. Require the last
+page to return after these refreshes. Check all four original worker
+attempts and prior meter values, plus the full 104,728-node completion
+proof. Include setup, page retrieval, validation, cancellation and
+close in the stream wall time. The harness checks live worker values
+and checkpoint recovery independently.
+
+Inspect each `joint-stream-*.json` alongside the original receipts,
+window and checkpoint logs. Count commands and scheduled refreshes
+wholly between the first and last page responses **and** inside the
+conservative write bounds, including all their RPCs. Report pages
+inside the write separately from complete streams. The suite's
+resource sampler includes the reader in the existing runner process.
+A single concurrent stream exercises one additional client and leaves
+other reader counts, transports and fault rates open.
