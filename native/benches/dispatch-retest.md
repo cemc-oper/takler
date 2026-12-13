@@ -247,3 +247,59 @@ The last sample had zero full leases, waiting readers or old roots.
 The service shut down normally. Verified the 81,460,069-byte checkpoint
 digest, permissions, tree shape, four completed attempts, meter 63 and
 the resumed marker.
+
+## CAP-001 halted trees
+
+All 18 reads across 1k, 10k and 100k tasks succeeded without retry.
+The five field groups and 90,000-byte wide field were verified.
+Each read matched the [previous build](checkpoint-retest.md#cap-001-halted-tree)
+in node count, RPC count and reply bytes. All six 100k reads returned
+101,051 nodes. The first summary took 934.006 ms and the first full
+stream took 11,970.205 ms. The 5 s target applies to the summary.
+Of seven observed publications, one overlapped a full stream. No
+summary overlapped a write. This scenario starts no jobs.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 19194 | 1.546 | 5.972 | 7.843 | 166.103 | 1322 | 1.060 | 2.227 | 2.411 | 2.527 |
+| 1k summary | 3 | 8.224 | 22.368 | 22.368 | 22.368 | 0 | — | — | — | — |
+| 1k full | 3 | 82.873 | 162.197 | 162.197 | 162.197 | 0 | — | — | — | — |
+| 10k summary | 3 | 64.508 | 123.188 | 123.188 | 123.188 | 0 | — | — | — | — |
+| 10k full | 3 | 733.300 | 1280.362 | 1280.362 | 1280.362 | 0 | — | — | — | — |
+| 100k summary | 3 | 919.202 | 934.006 | 934.006 | 934.006 | 0 | — | — | — | — |
+| 100k full | 3 | 6966.589 | 11970.205 | 11970.205 | 11970.205 | 1 | 6140.770 | 6140.770 | 6140.770 | 6140.770 |
+
+| Read | RPCs | Reply bytes |
+| --- | ---: | ---: |
+| 1k summary | 3 | 341421 |
+| 1k full | 27 | 2674329 |
+| 10k summary | 15 | 3404748 |
+| 10k full | 162 | 23448282 |
+| 100k summary | 150 | 34049058 |
+| 100k full | 1488 | 231184089 |
+
+| Phase | n | Median | p95 | p99 | Max | Over 250 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| setup | 139 | 1.455 | 6.355 | 7.684 | 8.867 | 0 |
+| measure-1000 | 4052 | 1.490 | 2.467 | 2.760 | 44.041 | 0 |
+| build-10000 | 417 | 3.777 | 6.693 | 11.429 | 19.283 | 0 |
+| measure-10000 | 3641 | 1.472 | 2.501 | 5.721 | 140.505 | 0 |
+| build-100000 | 4141 | 3.965 | 6.667 | 20.528 | 166.103 | 0 |
+| measure-100000 | 6804 | 1.223 | 2.556 | 6.572 | 16.908 | 0 |
+
+The highest loop delay occurred while building the large tree. It
+fell from 4,720.774 to 166.103 ms. Whole-run p99 increased from
+6.264 to 7.843 ms. No sample exceeded 250 ms. All five available
+comparisons met the limits.
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Halted | 190 | 1962.33 | 287.26 | 4 | 60 | 47 | 28.28 | — | — |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Halted | 195 | 58 | 0 / 0 | 3 / 2 | 0 / 0 | 1 / 1 | 1 / 0 | 1 / 0 | 0 / 0 |
+
+At the last sample there were two cached summaries, one query
+lease, zero predecessors and zero full leases. This scenario has
+no expiry interval. The server shut down without intervention.
