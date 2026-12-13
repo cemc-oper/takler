@@ -1,8 +1,9 @@
-"""Replay CAP-004 setup and marker writes, without running any user jobs.
+"""Replay CAP-004 or halted CAP-001 setup, without running any user jobs.
 
 Run in a fresh CPython 3.12+ process. Record aggregate timings only. The
 private input directory must contain the original monitor.json and
-backdropNNN.json definition files. No checkpoint or service is started.
+backdropNNN.json definitions, or CAP-001 input-SIZE-treeNNN.json files
+for --halted. No checkpoint or service is started.
 """
 
 import argparse
@@ -23,7 +24,9 @@ from takler.protocol.commands import (
     BeginCommand,
     Command,
     LoadCommand,
+    ReplaceCommand,
     ResumeCommand,
+    ServerHaltCommand,
     SuspendCommand,
 )
 from takler.serialization import builder
@@ -81,6 +84,8 @@ class Timings:
             LiveTree.publish,
             Reference.command,
             VersionStore._make_version,
+            VersionStore._incremental,
+            VersionStore.rebuild,
             VersionStore.flush,
             VersionStore.prepare_bulk,
             batch._snapshot,
@@ -108,7 +113,33 @@ class Timings:
         }
 
 
-async def measure(files):
+def actions(files, halted):
+    if halted:
+        yield "halt", Command.SERVER_HALT, ServerHaltCommand()
+        loaded = set()
+        for path in files:
+            name = path.stem.rsplit("-", 1)[-1]
+            data = path.read_bytes()
+            if name in loaded:
+                yield (
+                    "replace-" + path.stem,
+                    Command.REPLACE,
+                    ReplaceCommand(target_path="/" + name, flow_bytes=data),
+                )
+            else:
+                yield path.stem, Command.LOAD, LoadCommand(flow_bytes=data)
+                yield "begin-" + path.stem, Command.BEGIN, BeginCommand(flow_name=name)
+                loaded.add(name)
+        return
+    for path in files:
+        yield path.stem, Command.LOAD, LoadCommand(flow_bytes=path.read_bytes())
+    yield "begin", Command.BEGIN, BeginCommand()
+    paths = ["/monitor/marker"]
+    yield "suspend", Command.SUSPEND, SuspendCommand(node_paths=paths)
+    yield "resume", Command.RESUME, ResumeCommand(node_paths=paths)
+
+
+async def measure(files, halted=False):
     scheduler = Scheduler(Bunch())
     handlers = CommandHandlers(scheduler)
     tree = scheduler.core_backend.tree
@@ -137,14 +168,8 @@ async def measure(files):
         )
 
     try:
-        for path in files:
-            await action(
-                path.stem, Command.LOAD, LoadCommand(flow_bytes=path.read_bytes())
-            )
-        await action("begin", Command.BEGIN, BeginCommand())
-        paths = ["/monitor/marker"]
-        await action("suspend", Command.SUSPEND, SuspendCommand(node_paths=paths))
-        await action("resume", Command.RESUME, ResumeCommand(node_paths=paths))
+        for command in actions(files, halted):
+            await action(*command)
     finally:
         scheduler.query_service.close()
 
@@ -154,12 +179,21 @@ if __name__ == "__main__":
     parser.add_argument("run", type=Path)
     parser.add_argument("--flows", type=int)
     parser.add_argument("--observed", action="store_true")
+    parser.add_argument("--halted", action="store_true")
     args = parser.parse_args()
     configure(level="WARNING")
     if args.observed:
         runpy.run_path(str(Path(__file__).with_name("observe.py")))["install"]()
-    paths = [
-        args.run / "monitor.json",
-        *sorted(args.run.glob("backdrop[0-9][0-9][0-9].json")),
-    ]
-    asyncio.run(measure(paths[: args.flows]))
+    if args.halted:
+        paths = sorted(
+            args.run.glob("input-*-tree[0-9][0-9][0-9].json"),
+            key=lambda p: (int(p.stem.split("-")[1]), p.name),
+        )
+        if not paths:
+            parser.error("missing halted setup definitions")
+    else:
+        paths = [
+            args.run / "monitor.json",
+            *sorted(args.run.glob("backdrop[0-9][0-9][0-9].json")),
+        ]
+    asyncio.run(measure(paths[: args.flows], args.halted))

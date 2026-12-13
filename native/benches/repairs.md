@@ -192,3 +192,24 @@ stale owner. Custom and dirty builders still get a full host walk.
 Five of the first six tests failed before the fix. All nine now pass.
 The wider run passed 541 tests with three skips. Rust passed 85 tests,
 formatting and Clippy with warnings denied.
+
+## Publishing just the affected part of a large tree
+
+Run [writer.py](writer.py) with the original CAP-001 directory and
+`--observed --halted --flows 15`. This covers nine Loads, nine single-Flow
+Begins and all six replacements on the halted server. It omits reads
+and periodic saves. The first pass spent 10,549.309 ms in Begin and
+blocked for up to 719.559 ms on a replacement.
+
+Sliced bulk publication can now use the same change traversal as a
+synchronous flush. For a narrow Begin the new root shares all unchanged
+rows and stable indexes. Replacements rebuild the index from the new
+preorder. A collapsed journal still forces a full walk. Each changed
+shard is copied once. Cancelling a worker waits for it to release its
+fixed field source before the transaction exits. The [regressions](../tests/python/test_bulk_projection.py)
+compare every row, secret, byte charge and native state with a full
+rebuild. The larger test selection passed 1,444 tests with three skips.
+
+The repeat spent 2,388.940 ms on the nine Begins, peaking at 8.260 ms
+of lag. The five larger replacements still blocked for 389.523–443.812 ms
+before the first projection slice. These require a separate repair.

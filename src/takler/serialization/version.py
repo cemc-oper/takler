@@ -626,6 +626,15 @@ class CheckpointTransfer:
         )
 
 
+@dataclass(slots=True)
+class _Delta:
+    """Rows captured from one pin, for synchronous or sliced publication."""
+
+    updates: dict[str, tuple[FrozenNode, bytes | None]] = field(default_factory=dict)
+    removed: set[str] = field(default_factory=set)
+    structural: bool = False
+
+
 class VersionStore:
     """Publish one COW root after each complete writer transaction."""
 
@@ -996,12 +1005,21 @@ class VersionStore:
             len(old.index) >= 512
             and (
                 self._needs_rebuild
-                or self._pending.get("/")
+                or any(self._pending.values())
                 or len(self._pending) >= 512
             )
         ):
             return
         serial = self._mark_serial
+        # Narrow Begins and replacements can share the rest of the registry.
+        # A collapsed journal or widespread changes still use one preorder walk.
+        delta = (
+            _Delta()
+            if not append_only
+            and not self._needs_rebuild
+            and len(self._pending) * 2 < len(old.index)
+            else None
+        )
         rows, secrets, index = [], [], {}
         shard, private = [], []
         self._assembling = True
@@ -1025,18 +1043,28 @@ class VersionStore:
                         shard, private = list(rows.pop()), list(secrets.pop())
                 until = time.monotonic() + 0.003
                 next_poll = until + 0.009
-                for node in _walk_nodes(root):
-                    path = "/" if node is self.bunch else node.node_path
-                    if path in index:
-                        raise VersionUnavailable("invalid_structure")
-                    index[path] = len(rows), len(shard)
-                    row, secret = self._capture(node, path)
-                    shard.append(row)
-                    private.append(secret)
-                    if len(shard) == SHARD_NODES:
-                        rows.append(tuple(shard))
-                        secrets.append(tuple(private))
-                        shard, private = [], []
+                targets = (
+                    self._changed_rows(old, delta)
+                    if delta is not None
+                    else (
+                        (n, "/" if n is self.bunch else n.node_path)
+                        for n in _walk_nodes(root)
+                    )
+                )
+                for node, path in targets:
+                    if delta is not None:
+                        delta.updates[path] = self._capture(node, path)
+                    else:
+                        if path in index:
+                            raise VersionUnavailable("invalid_structure")
+                        index[path] = len(rows), len(shard)
+                        row, secret = self._capture(node, path)
+                        shard.append(row)
+                        private.append(secret)
+                        if len(shard) == SHARD_NODES:
+                            rows.append(tuple(shard))
+                            secrets.append(tuple(private))
+                            shard, private = [], []
                     if time.monotonic() >= until:
                         # sleep(0) alone may keep CPython continuously ready,
                         # starving the summary worker that reserves page bytes.
@@ -1051,15 +1079,31 @@ class VersionStore:
                 if shard:
                     rows.append(tuple(shard))
                     secrets.append(tuple(private))
+                if serial != self._mark_serial:
+                    return
                 # No callback or lookup against the live tree in the worker.
-                prepared = await asyncio.to_thread(
-                    self._make_version,
-                    tuple(rows),
-                    tuple(secrets),
-                    MappingProxyType(index),
-                    revision,
-                    metadata=self._root_metadata(),
-                )
+                metadata = self._root_metadata()
+                if delta is not None:
+                    work = asyncio.to_thread(
+                        self._merge, old, delta, revision, metadata
+                    )
+                else:
+                    work = asyncio.to_thread(
+                        self._make_version,
+                        tuple(rows),
+                        tuple(secrets),
+                        MappingProxyType(index),
+                        revision,
+                        metadata=metadata,
+                    )
+                # A copied fixed_fields context expires on exit. Keep the pin
+                # alive until the worker stops using it even on cancellation.
+                worker = asyncio.create_task(work)
+                try:
+                    prepared = await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    await asyncio.gather(worker, return_exceptions=True)
+                    raise
                 if serial == self._mark_serial:
                     self.install_prepared(prepared)
         except Exception as exc:
@@ -1125,15 +1169,20 @@ class VersionStore:
     def _incremental(self) -> StateVersion:
         old = self.current
         assert old is not None
-        updates: dict[str, tuple[FrozenNode, bytes | None]] = {}
-        removed: set[str] = set()
-        structural = False
+        delta = _Delta()
+        for node, path in self._changed_rows(old, delta):
+            delta.updates[path] = self._capture(node, path)
+        return self._merge(old, delta, self._pending_revision, self._root_metadata())
+
+    def _changed_rows(self, old: StateVersion, delta: _Delta):
+        """Yield captures on the writer and record subtree invalidations."""
+        removed = delta.removed
 
         def add_subtree(node, path):
             stack = [(node, path)]
             while stack:
                 current, current_path = stack.pop()
-                updates[current_path] = self._capture(current, current_path)
+                yield current, current_path
                 children = (
                     current.flows.values()
                     if isinstance(current, Bunch)
@@ -1155,36 +1204,36 @@ class VersionStore:
                 self.bunch if parent_path == "/" else self.bunch.find_node(parent_path)
             )
             if parent_node is not None:
-                updates[parent_path] = self._capture(parent_node, parent_path)
+                yield parent_node, parent_path
 
         for path, invalidate in tuple(self._pending.items()):
             node = self.bunch if path == "/" else self.bunch.find_node(path)
             prior = old.node(path) if path in old.index else None
             if node is None:
                 if prior is not None:
-                    structural = True
+                    delta.structural = True
                     removed.update(
                         name
                         for name in old.index
                         if name == path or name.startswith(path + "/")
                     )
-                    refresh_parent(path)
+                    yield from refresh_parent(path)
                 continue
             children = _children(node, path)
             if prior is None or prior.identity != node._version_identity:
-                structural = True
+                delta.structural = True
                 removed.update(
                     name
                     for name in old.index
                     if name == path or name.startswith(path + "/")
                 )
-                add_subtree(node, path)
+                yield from add_subtree(node, path)
                 if prior is None:
-                    refresh_parent(path)
+                    yield from refresh_parent(path)
             else:
-                updates[path] = self._capture(node, path)
+                yield node, path
                 if children != prior.children:
-                    structural = True
+                    delta.structural = True
                     old_children = set(prior.children)
                     new_children = set(children)
                     for child in old_children - new_children:
@@ -1197,7 +1246,7 @@ class VersionStore:
                         target = self.bunch.find_node(child)
                         if target is None:
                             raise VersionUnavailable("invalid_structure")
-                        add_subtree(target, child)
+                        yield from add_subtree(target, child)
                 elif invalidate:
                     # update_child can replace an object at the same path.
                     # The parent's child-name list then stays unchanged.
@@ -1207,14 +1256,20 @@ class VersionStore:
                         if target is None or previous is None:
                             raise VersionUnavailable("invalid_structure")
                         if previous.identity != target._version_identity:
-                            structural = True
+                            delta.structural = True
                             removed.update(
                                 name
                                 for name in old.index
                                 if name == child or name.startswith(child + "/")
                             )
-                            add_subtree(target, child)
-        if structural:
+                            yield from add_subtree(target, child)
+
+    def _merge(
+        self, old: StateVersion, delta: _Delta, revision, metadata
+    ) -> StateVersion:
+        updates = delta.updates
+        retained = None
+        if delta.structural:
             kept = {
                 row.path: (
                     row,
@@ -1222,7 +1277,7 @@ class VersionStore:
                 )
                 for shard_no, shard in enumerate(old.nodes)
                 for offset, row in enumerate(shard)
-                if row.path not in removed
+                if row.path not in delta.removed
             }
             kept.update(updates)
             # Preorder is stable for readers and checkpoint assembly.
@@ -1257,19 +1312,18 @@ class VersionStore:
             changed_secrets = {}
             for path, (row, secret) in updates.items():
                 shard_no, offset = old.index[path]
-                changed_nodes.setdefault(shard_no, list(rows[shard_no]))[offset] = row
-                changed_secrets.setdefault(shard_no, list(secrets[shard_no]))[
-                    offset
-                ] = secret
+                if shard_no not in changed_nodes:
+                    changed_nodes[shard_no] = list(rows[shard_no])
+                    changed_secrets[shard_no] = list(secrets[shard_no])
+                changed_nodes[shard_no][offset] = row
+                changed_secrets[shard_no][offset] = secret
             for shard_no, shard in changed_nodes.items():
                 rows[shard_no] = tuple(shard)
                 secrets[shard_no] = tuple(changed_secrets[shard_no])
             rows = tuple(rows)
             secrets = tuple(secrets)
             index = old.index
-        retained = None
-        if not structural:
-            server_state, source_address = self._root_metadata()
+            server_state, source_address = metadata
             retained = (
                 old.retained_bytes
                 + len(server_state)
@@ -1286,9 +1340,10 @@ class VersionStore:
             rows,
             secrets,
             index,
-            self._pending_revision,
+            revision,
             retained_bytes=retained,
-            updates=None if structural else updates,
+            updates=None if delta.structural else updates,
+            metadata=metadata,
         )
 
     def pin(self) -> StateVersion:
