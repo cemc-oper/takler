@@ -303,3 +303,39 @@ comparisons met the limits.
 At the last sample there were two cached summaries, one query
 lease, zero predecessors and zero full leases. This scenario has
 no expiry interval. The server shut down without intervention.
+
+## CAP-002 mixed load
+
+Four rounds over 120.0005 seconds completed 16 distinct Shell jobs,
+32 Meter updates and 64 successful child commands. Both job
+concurrency bounds were four. The two timed readers completed 59
+summaries and 59 full streams with zero failures or retries. They
+use a two-second cadence and reconnect after 30 reads. Neither
+reader overlapped the five observed writes. Both loop populations
+passed their p99 and maximum checks. Save p99 is the maximum of
+only 45 samples.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 12065 | 1.411 | 2.382 | 2.562 | 29.771 | 45 | 1.329 | 2.398 | 2.630 | 2.630 |
+| Summary | 59 | 13.457 | 27.697 | 32.658 | 32.658 | 0 | — | — | — | — |
+| Full stream | 59 | 73.709 | 95.493 | 103.168 | 103.168 | 0 | — | — | — | — |
+
+| Read | RPCs | Reply bytes |
+| --- | ---: | ---: |
+| Summary | 59 | 6630457 |
+| Full stream | 413 | 45574671 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CAP-002 | 117 | 334.82 | 3.46 | 25 | 140 | 75 | 29.93 | — | — |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CAP-002 | 121 | 33 | 0 / 0 | 20 / 20 | 0 / 0 | 1 / 1 | 1 / 0 | 0 / 0 | 0 / 0 |
+
+The short run retained 20 cached summaries and one query lease at
+the final sample with no predecessors or full leases. It includes
+no expiry phase. The service stopped normally. The original workload
+counts child outcomes. The [traced workloads](child-retest.md#method)
+measure individual CLI times separately.
