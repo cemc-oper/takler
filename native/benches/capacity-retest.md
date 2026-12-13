@@ -104,3 +104,21 @@ The final sample still had 24 summary snapshots and one query lease.
 The two-minute case ends while young views can still be valid. It has
 no separate settling period. No old root, full lease, queue entry,
 reservation or in-flight capture remained at that sample.
+
+## CAP-003 initial warmup failure
+
+The first endurance run with `4228144252b9` failed. Retain the preceding
+two results as observations on that build. The attempt lasted 61.784 s
+including startup and cleanup. It recorded two rounds, eight distinct
+job attempts and two publications. All 16 summaries succeeded. One of
+16 full reads failed in 19.518 ms, without retry. Its capabilities call
+succeeded. The first full page returned
+`resource_exhausted: state_changing` around the second round's Replace.
+The runner stopped the service and verified the closed listener.
+
+The whole loop p99 and maximum were 2.410 and 21.323 ms over 6,059
+observations. The 18 observations overlapping writes peaked at 2.092 ms.
+These durations cannot qualify a run with a failed read. There was no
+steady or settling interval. The [query repair](repairs.md#opening-a-query-during-bulk-publication)
+requires new installed evidence and a complete repeat from the first
+load.

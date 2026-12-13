@@ -527,3 +527,26 @@ both full test runs, both transports and all 45 non-capacity scenario
 executions passed with the recorded skips. All four interpreter versions
 passed the installation and recovery matrix. The runtime is frozen at
 `4228144252b9`. Earlier development timings remain diagnostic.
+
+## Opening a query during bulk publication
+
+The [failed CAP-003 warmup](capacity-retest.md#cap-003-initial-warmup-failure)
+exposed a gap in the read path. Replace can yield while the new immutable
+rows are being assembled. A first summary page can still read the previous
+published version. A first full page and both delta paths instead requested
+a private pin, which must refuse an open transaction.
+
+The [regression](../tests/python/test_bulk_projection.py) holds a real
+Replace inside its merge worker and opens a full stream, an unchanged delta
+and a changed delta in separate tests. All three returned the same
+`state_changing` error on the installed `4228144252b9` package.
+[Query pins](../../src/takler/serialization/version.py) now share the
+published version only during assembly and only when its revision still
+matches the committed change journal. A pending local edit cannot label
+an older root with a newer revision. Saving still requires a private pin.
+The first stream kept all 601 scoped nodes across the commit, including
+the last old task. The next stream saw all five replacement nodes.
+Both delta cases advanced only at commit. The four new cases and the
+affected reader, version, checkpoint and command checks passed in a
+selection of 533 tests each with Rust selected and with the default.
+No retries, waits, worker limits or request deadlines changed.

@@ -130,3 +130,138 @@ def test_cancel_while_merging_drains_worker_before_losing_pin(example, monkeypat
         assert not example.query_state_lock.locked()
 
     asyncio.run(asyncio.wait_for(scenario(), timeout=10))
+
+
+@pytest.mark.parametrize("mode", ["full", "equal", "changed"])
+def test_open_query_during_replace_reads_only_the_previous_commit(
+    example, monkeypatch, mode
+):
+    from threading import Event
+
+    from takler.protocol.query_v1 import FullSnapshotRequest, SinceRequest
+    from takler.serialization.version import VersionUnavailable
+    from tests.query_fixtures import page_request
+
+    async def scenario():
+        query = example.query_service
+        store = example.version_store
+        first = await query.page(page_request(scope_path="/first/t0"))
+        if mode == "changed":
+            example.bunch.find_node("/first/t0").suspend()
+        old = store.pin()
+        entered, release = Event(), Event()
+        merge = store._merge
+
+        def delayed(*args):
+            entered.set()
+            assert release.wait(6)
+            return merge(*args)
+
+        monkeypatch.setattr(store, "_merge", delayed)
+        replacement = ReplaceCommand(
+            target_path="/second",
+            flow_bytes=export_definition(make_flow("second", 4))
+            .model_dump_json()
+            .encode(),
+        )
+        writing = asyncio.create_task(
+            CommandHandlers(example).handle(Command.REPLACE, replacement)
+        )
+        try:
+            assert await asyncio.to_thread(entered.wait, 4)
+            assert store._assembling and store.transaction_open()
+            assert example.bunch.find_node("/second/t599") is None
+            with pytest.raises(VersionUnavailable, match="state_changing"):
+                store.pin()
+            if mode == "full":
+                request = FullSnapshotRequest(
+                    kind="full_snapshot_request", schema_version=1, scope_path="/second"
+                )
+                page = await query.full_snapshots.page(request)
+                assert page.kind == "full_snapshot_page", page
+                assert not page.complete
+                assert page.state_version == old.state_version
+            else:
+                since = SinceRequest(
+                    kind="since_request",
+                    schema_version=1,
+                    session_id=first.session_id,
+                    query_id=first.query_id,
+                    scope_path="/first/t0",
+                    field_groups=["summary"],
+                    since_revision=first.base_revision,
+                )
+                delta = await query.since(since)
+                assert delta.kind == "since", delta
+                assert delta.complete
+                assert delta.target_revision == old.state_version
+                assert delta.unchanged is (mode == "equal")
+                if mode == "changed":
+                    [operation] = delta.operations
+                    assert operation.path == "/first/t0" and operation.node.suspended
+                else:
+                    assert not delta.operations
+            assert not writing.done()
+        finally:
+            release.set()
+            assert not (await writing).flag
+        current = store.pin()
+        assert current.state_version == old.state_version + 1
+        if mode == "full":
+            while not page.complete:
+                page = await query.full_snapshots.page(
+                    request.model_copy(
+                        update={
+                            "full_snapshot_id": page.full_snapshot_id,
+                            "cursor": page.next_cursor,
+                        }
+                    )
+                )
+                assert page.state_version == old.state_version
+            assert page.total_nodes == 601 and page.nodes[-1][0] == "/second/t599"
+            latest = await query.full_snapshots.page(request)
+            assert latest.state_version == current.state_version
+            assert latest.complete and latest.total_nodes == 5
+        else:
+            after = await query.since(since)
+            assert after.target_revision == current.state_version
+            assert not after.unchanged
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=10))
+
+
+def test_public_query_never_pairs_an_unflushed_revision_with_an_older_root(example):
+    from takler.serialization.version import VersionUnavailable
+    from tests.query_fixtures import page_request
+
+    async def scenario():
+        store = example.version_store
+        tracker = example.query_changes
+        previous = store.pin()
+        tracker.begin()
+        try:
+            with pytest.raises(VersionUnavailable, match="state_changing"):
+                store.pin_query()
+        finally:
+            tracker.end()
+        example.bunch.find_node("/first/t0").suspend()
+        assert tracker.revision > previous.state_version
+        assert store.current is previous
+        request = page_request(scope_path="/first/t0")
+        pending = asyncio.create_task(
+            CommandHandlers(example).handle(
+                Command.BEGIN, BeginCommand(flow_name="second")
+            )
+        )
+        while not store._assembling:
+            assert not pending.done()
+            await asyncio.sleep(0)
+        try:
+            reply = await example.query_service.page(request)
+            assert reply.kind == "error" and reply.message == "state_changing"
+        finally:
+            assert not (await pending).flag
+        page = await example.query_service.page(request)
+        assert page.base_revision == tracker.revision and page.nodes[0].suspended
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=10))

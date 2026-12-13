@@ -594,7 +594,7 @@ class FullSnapshotService:
         selection_hash = self._selection_hash(owner, request)
         if request.full_snapshot_id is None:
             try:
-                version = self.parent.scheduler.version_store.pin()
+                version = self.parent.scheduler.version_store.pin_query()
             except VersionUnavailable as exc:
                 return _error("resource_exhausted", str(exc))
             reserve = version.retained_bytes + 4 * 1024 * 1024

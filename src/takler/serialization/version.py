@@ -1022,7 +1022,7 @@ class VersionStore:
     ) -> None:
         """Budget a large command's projection under the existing writer lock.
 
-        Only the already published root is visible to summary readers during
+        Only the already published root is visible to query readers during
         the build. A reentrant local edit invalidates the provisional copy.
         The normal transaction flush remains responsible for errors.
         """
@@ -1154,10 +1154,25 @@ class VersionStore:
                 self._refresh_root = False
                 self.note("/", False)
 
-    def pin_summary(self) -> StateVersion:
-        if self._assembling and self.ready:
-            return self.current
+    def pin_query(self) -> StateVersion:
+        """Read the last published revision while its successor is assembled.
+
+        The writer advances the query journal only after bulk assembly. Never
+        pair an older root with a newer committed journal entry, even if a
+        local edit is awaiting flush. Checkpoints continue to use pin().
+        """
+        current = self.current
+        if (
+            self._assembling
+            and current is not None
+            and self.error is None
+            and current.state_version == self._pending_revision
+        ):
+            return current
         return self.pin()
+
+    # Retain the original summary lookup for callers of the Python store.
+    pin_summary = pin_query
 
     def install_prepared(self, version: StateVersion) -> None:
         """Publish an initial detached snapshot before ending its transaction."""

@@ -682,7 +682,7 @@ class QueryService:
                 return _error("invalid_request", "cursor index out of range")
             return self._snapshot_page(snapshot_id, snapshot, index)
         try:
-            version = self.scheduler.version_store.pin_summary()
+            version = self.scheduler.version_store.pin_query()
         except VersionUnavailable as exc:
             return _error("resource_exhausted", str(exc))
         base_revision = self.scheduler.query_changes.revision
@@ -1099,7 +1099,7 @@ class QueryService:
             if request.query_id not in self._query_leases:
                 return self._reset(request, "history_expired")
             try:
-                version = self.scheduler.version_store.pin()
+                version = self.scheduler.version_store.pin_query()
             except VersionUnavailable as exc:
                 return _error("resource_exhausted", str(exc))
             if selection is None or target != self.scheduler.query_changes.revision:
@@ -1177,7 +1177,7 @@ class QueryService:
 
         batch_id = secrets.token_urlsafe(24)
         try:
-            self.scheduler.version_store.pin()
+            self.scheduler.version_store.pin_query()
         except VersionUnavailable as exc:
             return _error("resource_exhausted", str(exc))
         try:
