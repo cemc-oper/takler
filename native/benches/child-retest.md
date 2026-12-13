@@ -161,3 +161,78 @@ These times are descriptive only. The job observer did not finish
 its checks, the two-hour interval was incomplete and there was no
 settling measurement. Preserve the private directory and require a
 fresh uninterrupted run for the supplementary result.
+
+### Uninterrupted traced CAP-003
+
+Repeat the [command above](#method) with `-X faulthandler` before `-B`
+on the suite interpreter, a fresh private directory and the same wheel
+digests, tracer, service launcher, workload and cutoffs. The observer
+failure did not recur. Its cause remains open.
+
+All 240 rounds completed in 7200.0004 s including the 600 s warmup.
+The 960 real Shell jobs made 1,920 meter updates and 3,840 ordered
+calls. Each command matched the job attempt, worker and one successful
+RPC. The job observer measured four concurrent processes. No retry,
+duplicate attempt, unexpected failure or callback error was recorded.
+Both readers completed their regular queries. All 48 deliberate slow
+reads were cancelled and none reported completion. Summary counts
+include the final probe after settling. Times are milliseconds.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 733239 | 1.231 | 2.209 | 2.383 | 32.910 | 4068 | 1.158 | 2.159 | 2.341 | 28.702 |
+| Summary | 3600 | 8.652 | 16.770 | 21.740 | 36.047 | 24 | 10.333 | 16.170 | 16.522 | 16.522 |
+| Full stream | 3598 | 76.442 | 100.241 | 113.611 | 190.100 | 37 | 73.729 | 99.520 | 111.296 | 111.296 |
+| Slow reader | 48 | 2016.857 | 2023.049 | 2025.391 | 2025.391 | 5 | 2015.632 | 2020.325 | 2020.325 | 2020.325 |
+| Child CLI | 3840 | 134.099 | 180.014 | 199.317 | 248.239 | 50 | 136.174 | 194.826 | 205.849 | 205.849 |
+| Before first RPC | 3840 | 106.685 | 130.601 | 144.567 | 199.108 | 40 | 109.030 | 140.328 | 144.933 | 144.933 |
+| Child RPC | 3840 | 5.297 | 18.619 | 26.526 | 38.468 | 24 | 5.137 | 20.799 | 21.732 | 21.732 |
+| After last RPC | 3840 | 21.933 | 38.263 | 47.758 | 65.777 | 31 | 22.223 | 36.822 | 38.675 | 38.675 |
+| Init | 960 | 167.938 | 196.122 | 221.031 | 248.239 | 13 | 174.709 | 205.849 | 205.849 | 205.849 |
+| Meter 50 | 960 | 132.486 | 144.229 | 159.696 | 184.093 | 18 | 133.880 | 148.727 | 148.727 | 148.727 |
+| Meter 100 | 960 | 132.539 | 142.965 | 160.079 | 180.859 | 10 | 134.235 | 156.225 | 156.225 | 156.225 |
+| Complete | 960 | 132.348 | 142.991 | 157.115 | 172.559 | 9 | 133.383 | 147.558 | 147.558 | 147.558 |
+
+| Read | RPCs | Reply bytes |
+| --- | ---: | ---: |
+| Summary | 3600 | 404599935 |
+| Full stream | 25186 | 2781305229 |
+| Slow reader | 144 | 7506328 |
+
+Both the whole CLI population and its 50 save overlaps met the
+[frozen limits](acceptance.md#measurement-and-decision-rules).
+The first seven rounds alone had a CLI p95 of 203.680 ms. They
+remain in the full result. The save subset had 5.174 ms of p95
+headroom. Its 13 Init calls alone had a p95 of 205.849 ms. All
+38 commands taking longer than 200 ms were Init calls, one of
+them during a possible save. The slowest took 191.840 ms before
+the RPC, 18.080 ms in it and 38.319 ms after it. A command and its
+phases can have different overlap counts. These measurements
+give no guarantee for heavier concurrent starts.
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Traced CAP-003 | 7104 | 604.82 | 64.25 | 25 | 169 | 129 | 29.81 | — | — |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Traced CAP-003 | 7297 | 1926 | 1 / 0 | 28 / 1 | 1 / 0 | 1 / 1 | 2 / 0 | 1 / 0 | 1 / 0 |
+
+The observer recorded 365 periodic publications. The first and
+last steady ten-minute windows contained 581 and 588 samples.
+Their median timestamps were 1.666635 hours apart. The medians
+below use only the server process.
+
+| Measure | First | Last | Change | Limit |
+| --- | ---: | ---: | ---: | ---: |
+| RSS MiB | 262.81 | 293.81 | 18.600 MiB/h | 64 MiB/h |
+| FDs | 62 | 62 | 0 | 32 |
+| Threads | 50 | 50 | 0 | 32 |
+
+After 135 s of settling the last of 133 quiet samples was
+992.747 ms before the final probe. All tracked version, lease,
+capture and work counts were then zero. The probe accounts for
+the final snapshot and query lease. The service stopped normally
+and released the listener. Keep the [interrupted attempt](#interrupted-traced-cap-003)
+and the [unmodified endurance result](checkpoint-retest.md#cap-003-endurance)
+separate from this repeat.
