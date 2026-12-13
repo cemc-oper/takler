@@ -220,3 +220,76 @@ requests measure the refusal and cleanup. The existing 640 MiB client
 budget still applies. For this shape use `iter_full_snapshot()` through
 the completion proof. Neither the transport nor the checkpoint failed,
 and no full lease remained open.
+
+## Concurrent reads with the checkpoint repair
+
+Run [live_full.py](live_full.py) with the [same seven two-reader
+workloads](#two-readers-while-state-changes) and the [same checkpoint
+build as the fixed controls](#fixed-reads-with-the-checkpoint-repair).
+Each service held a revision 1 stream and a revision 2 assembly while
+a background checkpoint saved the suspension and the live task kept
+changing. Include the pressure, early close and cancellation checks.
+Gaps and latency values are in milliseconds.
+
+### Loop delay during the two reads
+
+| Run · fields · gap | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 · Standard · 200 | 1997 | 1.682 | 8.964 | 14.016 | 89.082 | 294 | 1.926 | 9.384 | 14.039 | 18.069 |
+| 2 · Wide · 200 | 2927 | 0.882 | 3.320 | 5.321 | 82.000 | 424 | 0.933 | 3.877 | 5.949 | 6.932 |
+| 3 · Standard · 200 | 1973 | 1.725 | 8.881 | 14.826 | 98.404 | 318 | 1.931 | 10.714 | 19.000 | 24.540 |
+| 4 · Wide · 200 | 2927 | 0.901 | 3.300 | 5.537 | 87.440 | 435 | 1.015 | 3.845 | 6.166 | 7.025 |
+| 5 · Standard · 200 | 1963 | 1.792 | 9.172 | 15.076 | 93.531 | 324 | 1.782 | 9.037 | 16.296 | 22.917 |
+| 6 · Wide · 10 | 3630 | 0.788 | 3.010 | 4.917 | 80.949 | 611 | 0.886 | 3.485 | 4.980 | 8.011 |
+| 7 · Standard · 10 | 2352 | 1.405 | 8.695 | 13.683 | 91.793 | 316 | 1.644 | 10.035 | 15.855 | 19.476 |
+
+All seven loop p99s were at most 15.076 ms overall and 19.000 ms during
+a save. The largest delay fell from 132.511 to 98.404 ms. The largest
+save delay rose from 20.536 to 24.540 ms. The [earlier file synchronization
+delays](repairs.md#separating-file-synchronization-from-loop-delay)
+did not recur. This leaves storage stalls on other runs open. The
+longest recorded generation 0 and 1 collections were 97.384 and
+0.002 ms. No generation 2 collection occurred.
+
+### Suspend and Resume while reading
+
+| Run · fields · gap | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 · Standard · 200 | 90 | 11.808 | 28.721 | 38.261 | 38.261 | 15 | 9.615 | 26.847 | 26.847 | 26.847 |
+| 2 · Wide · 200 | 126 | 7.871 | 12.591 | 16.661 | 18.982 | 21 | 6.957 | 16.661 | 18.982 | 18.982 |
+| 3 · Standard · 200 | 90 | 11.454 | 30.589 | 35.750 | 35.750 | 16 | 9.733 | 27.947 | 27.947 | 27.947 |
+| 4 · Wide · 200 | 126 | 6.949 | 12.380 | 15.313 | 15.866 | 21 | 6.950 | 14.464 | 15.866 | 15.866 |
+| 5 · Standard · 200 | 90 | 13.134 | 30.401 | 40.199 | 40.199 | 16 | 11.237 | 30.401 | 30.401 | 30.401 |
+| 6 · Wide · 10 | 1800 | 6.267 | 11.686 | 13.710 | 22.375 | 331 | 6.371 | 12.436 | 15.042 | 22.375 |
+| 7 · Standard · 10 | 860 | 10.740 | 30.820 | 37.767 | 50.099 | 122 | 10.904 | 33.778 | 43.273 | 45.882 |
+
+All 3,182 edits were applied, including 542 overlapping a write.
+The two 10 ms gap runs contributed 2,660 edits. The final scoped
+read saw the resumed state, and every restored file retained the
+earlier suspension. Each applied edit had a distinct revision.
+All 3,182 tracked predecessors were released.
+
+### Fixed views and reader budgets
+
+| Run · fields · gap | Stream s | Assembly or refusal s | Final revision | Released | Peak reserved MiB | Peak cache MiB | Peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 · Standard · 200 | 20.657 | 19.818 | 92 | 90 | 521.23 | 77.15 | 2329.38 |
+| 2 · Wide · 200 | 29.084 | 23.204 refused | 128 | 126 | 1409.01 | 192.00 | 4052.37 |
+| 3 · Standard · 200 | 20.471 | 19.635 | 92 | 90 | 521.23 | 77.15 | 2331.11 |
+| 4 · Wide · 200 | 29.095 | 23.423 refused | 128 | 126 | 1409.01 | 192.00 | 4019.01 |
+| 5 · Standard · 200 | 20.456 | 19.890 | 92 | 90 | 521.23 | 77.15 | 2331.10 |
+| 6 · Wide · 10 | 36.333 | 29.141 refused | 1802 | 1800 | 1409.01 | 192.00 | 3856.89 |
+| 7 · Standard · 10 | 24.350 | 23.959 | 862 | 860 | 521.23 | 77.15 | 2335.46 |
+
+All seven streams and four standard assemblies delivered 100,101
+nodes each. The three wide assemblies again stopped at 713 pages.
+RPC counts, reply bytes, cancellation positions, checkpoints and
+the two expected pressure errors matched the [prior runs](#overlapping-readers-and-retained-state).
+The fifth worker request and third reader lease were denied. Both
+active readers could proceed after a close and an early cancellation.
+
+Peak retention reached 1,477,456,422 of 1,610,612,736 bytes including
+the cache. The cache reached 201,323,829 bytes, 2,763 below its
+limit before rounding. The original GC thresholds were restored.
+No active reader, waiting work or pending checkpoint remained after
+drain. The cache was cleared on close.
