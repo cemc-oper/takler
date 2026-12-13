@@ -380,3 +380,95 @@ def test_append_respects_shard_boundaries_and_preorder(handler, size):
         )
 
     asyncio.run(scenario())
+
+
+async def _begin_during_save(handler, tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from takler.server.checkpoint import CheckpointManager
+
+    server = handler.scheduler
+    store = server.version_store
+    manager = CheckpointManager(server.bunch, checkpoint_file=tmp_path / "state")
+    server.checkpoint_manager = manager
+    manager.query_scheduler = server
+    assert not (await handler.handle(Command.LOAD, definition(count=650))).flag
+    previous = store.pin()
+    install = Mock(wraps=store.install_prepared)
+    monkeypatch.setattr(store, "install_prepared", install)
+    begin = asyncio.create_task(handler.handle(Command.BEGIN, BeginCommand()))
+    while not store._assembling:
+        assert not begin.done()
+        await asyncio.sleep(0)
+    return manager, previous, install, begin
+
+
+@pytest.mark.parametrize("outcome", ["saved", "failed", "recovered"])
+def test_checkpoint_outcome_joins_bulk_commit(handler, tmp_path, monkeypatch, outcome):
+    async def scenario():
+        server = handler.scheduler
+        store = server.version_store
+        manager, previous, install, begin = await _begin_during_save(
+            handler, tmp_path, monkeypatch
+        )
+        if outcome != "saved":
+            manager._record_outcome(1, False, False, "", "storage full")
+            assert server.server_status_response().status == "halted"
+        saved_at = "2026-12-13T05:42:00+00:00"
+        if outcome != "failed":
+            manager._record_outcome(2, True, True, saved_at, None)
+        assert store.pin_summary() is previous
+        assert previous.public_node("/")["server_status"]["status"] == "running"
+        assert not (await begin).flag
+        install.assert_called_once()
+        current = store.pin()
+        assert previous.state_version + 1 == current.state_version
+        assert current.state_version == server.query_changes.revision
+        assert current.state_version == current.native.revision
+        assert current.native.state("/large/t0")[0] == "queued"
+        root = current.public_node("/")["server_status"]
+        expected = "halted" if outcome == "failed" else "running"
+        assert root["status"] == expected
+        assert root.get("last_checkpoint_at") == (
+            None if outcome == "failed" else saved_at
+        )
+        assert current.checkpoint_document().runtime.server_state.status == expected
+        assert not store._pending and not store._needs_rebuild
+        assert not server.query_changes._depth and not server.query_revision % 2
+        server.query_service.close()
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=8))
+
+
+@pytest.mark.parametrize("interruption", ["cancel", "edit", "invalidate"])
+def test_checkpoint_refresh_survives_abandoned_projection(
+    handler, tmp_path, monkeypatch, interruption
+):
+    async def scenario():
+        server = handler.scheduler
+        store = server.version_store
+        manager, before, install, begin = await _begin_during_save(
+            handler, tmp_path, monkeypatch
+        )
+        manager._record_outcome(1, False, False, "", "storage full")
+        if interruption == "cancel":
+            begin.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await begin
+        else:
+            if interruption == "edit":
+                server.bunch.find_node("/large/t0").suspend()
+            else:
+                server.notify_query_change("/", invalidate=True)
+            assert not (await begin).flag
+        install.assert_not_called()
+        current = store.pin()
+        assert current.state_version == before.state_version + 1
+        assert current.native.state("/large/t0")[1] is (interruption == "edit")
+        assert current.public_node("/")["server_status"]["status"] == "halted"
+        assert not store._assembling and not store._refresh_root
+        assert not store._pending and not store._needs_rebuild
+        assert not server.query_changes._depth and not server.query_revision % 2
+        server.query_service.close()
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=8))

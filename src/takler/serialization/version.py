@@ -657,6 +657,7 @@ class VersionStore:
         self._pending_revision = state_version
         self._mark_serial = 0
         self._assembling = False
+        self._refresh_root = False
         self.rebuild(state_version=state_version)
 
     @property
@@ -664,6 +665,12 @@ class VersionStore:
         return self.current is not None and self.error is None
 
     def note(self, path: str, invalidate: bool) -> None:
+        if self._assembling and path == "/" and not invalidate:
+            # Checkpoint outcomes can arrive between projection slices.
+            # Refresh this one row and its metadata on a fresh pin at
+            # commit. Structural and descendant edits still abort the build.
+            self._refresh_root = True
+            return
         self._mark_serial += 1
         if self._needs_rebuild:
             return
@@ -1063,6 +1070,9 @@ class VersionStore:
             )
         finally:
             self._assembling = False
+            if self._refresh_root:
+                self._refresh_root = False
+                self.note("/", False)
 
     def pin_summary(self) -> StateVersion:
         if self._assembling and self.ready:

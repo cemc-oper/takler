@@ -144,3 +144,32 @@ also checks cancellation, rejected additions, attempts, claims, frozen
 rows across shard boundaries and checkpoint restoration. The development
 runs passed 425 core and Load tests, 1,422 native, server and serialization
 tests with three skips, and 85 Rust tests. Counts overlap.
+
+## Checkpoint completion during Begin
+
+Installed the P04 application and release core with the original Summary
+wheel in the isolated suite environment. The first [live sync control](sync_control.py)
+used the original observer, 11 Loads and 104,728 nodes. The first periodic
+save completed while Begin was publishing rows. Its completion callback
+raised `VersionUnavailable("state_changing")` after marking the service
+status and trying to flush the open writer. The mark invalidated the
+sliced candidate, forcing a synchronous rebuild. The worst wakeup was
+6,488.191 ms. This run fails the latency gate and exposes a callback
+failure even if all client operations return success.
+
+The service still applies checkpoint failures immediately. During an
+open transaction the enclosing writer now flushes the result. A
+non-structural change to the Bunch during bulk assembly requires one
+fresh root row and metadata at commit. A descendant edit or structural
+invalidation still discards the provisional version. The regression
+first reproduced the callback exception. Tests cover successful saves,
+failure, recovery, cancellation and intervening local edits. The last
+two cases can still require synchronous publication of mutated state.
+
+The original harness returned success on the P04 wheels. All 36 CLI
+receipts and the independent restore passed. A callback fault is not
+part of its success predicate. Keep this development attempt outside
+the frozen comparisons. Focused tests ran during the final independent
+restore, after the jobs and window checks had finished. The subsequent
+isolated checkpoint, transaction and fixed-source regression run passed
+224 tests.

@@ -517,7 +517,10 @@ class CheckpointManager:
                     self.bunch.server_state,
                 ):
                     scheduler.notify_query_change("/", "service")
-                    scheduler.version_store.flush()
+                    # A background write may finish while a bulk command is
+                    # yielding. Its enclosing transaction owns the flush.
+                    if not scheduler.version_store.transaction_open():
+                        scheduler.version_store.flush()
                 scheduler.query_revision += 1
 
     def _apply_outcome(
