@@ -286,3 +286,64 @@ Both monitors stopped normally and released the listeners. No
 worker had to be forced down. Neither monitor measures expiry after
 135 seconds of idle time. Use [CAP-003](#growth-and-expiry) for that
 check on the smaller mixed workload.
+
+## CAP-004 checkpoint probe
+
+Follow the [original extra runs](joint.md#reproduction) with the
+[frozen four-window settings](candidate.md#workloads-and-decision)
+and the same installed build. For this and subsequent controls
+verify two windows of time. The save table uses possible overlap.
+For complete containment require the entire operation and its RPCs
+to fit between the upper creation bound and the lower primary rename
+bound on the same temporary file.
+
+All 37 actions were sent with four disconnects, the expected denial
+and no retry or unexpected error. The four scheduled opens and all
+244 summary pages completed inside the intended write. All three
+marker waves qualified on the first attempt. Twelve of the 20 changed
+refreshes, including their calls, were wholly inside writes. Their
+longest scheduled delay was 15.065 ms. The four unchanged markers
+came with changed revisions. There was no equal-revision sample.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 21042 | 1.350 | 5.457 | 6.232 | 127.695 | 5708 | 1.188 | 2.110 | 2.244 | 6.090 |
+| Loop in windows | 8946 | 1.267 | 2.193 | 2.465 | 6.090 | 2858 | 1.155 | 2.083 | 2.371 | 6.090 |
+| Scheduled first summary | 4 | 924.749 | 1023.151 | 1023.151 | 1023.151 | 4 | 924.749 | 1023.151 | 1023.151 | 1023.151 |
+| Textual first paint | 1 | 1286.733 | 1286.733 | 1286.733 | 1286.733 | 1 | 1286.733 | 1286.733 | 1286.733 | 1286.733 |
+| Marker detail bound | 24 | 2.616 | 3.225 | 3.318 | 3.318 | 12 | 2.653 | 3.318 | 3.318 | 3.318 |
+| Detail RPC | 59 | 2.104 | 17.222 | 28.112 | 28.112 | 30 | 2.119 | 17.899 | 28.112 | 28.112 |
+| Unchanged marker | 4 | 6.279 | 10.612 | 10.612 | 10.612 | 0 | — | — | — | — |
+| Scheduled sparse | 20 | 9.101 | 14.360 | 15.065 | 15.065 | 12 | 9.665 | 15.065 | 15.065 | 15.065 |
+| Catch-up | 4 | 9.036 | 13.003 | 13.003 | 13.003 | 0 | — | — | — | — |
+| Expected denial | 1 | 4.740 | 4.740 | 4.740 | 4.740 | 0 | — | — | — | — |
+| Child CLI | 24 | 130.536 | 176.244 | 180.540 | 180.540 | 0 | — | — | — | — |
+| Before first RPC | 24 | 105.851 | 131.068 | 133.349 | 133.349 | 0 | — | — | — | — |
+| Child RPC | 24 | 5.307 | 13.277 | 23.209 | 23.209 | 0 | — | — | — | — |
+| After last RPC | 24 | 19.850 | 31.607 | 31.899 | 31.899 | 0 | — | — | — | — |
+
+Compared with the [original checkpoint probe](joint.md#cap-004-100k-checkpoint-probe),
+the loop maximum fell from 31,603.293 to 127.695 ms, CLI p95 from
+543.356 to 176.244 ms and p99 from 690.668 to 180.540 ms. All four
+Init, 16 Meter and four Complete commands had one successful RPC.
+None overlapped a write. The control totals include client time.
+
+| Command | Runs old / new | Total old | Total new | Median old | Median new | p95 old | p95 new |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| load | 11 / 11 | 191306.843 | 16381.052 | 19156.895 | 1528.837 | 21137.473 | 1719.344 |
+| begin | 1 / 1 | 38615.994 | 7711.085 | 38615.994 | 7711.085 | 38615.994 | 7711.085 |
+| suspend | 3 / 3 | 10029.037 | 613.624 | 3244.861 | 193.843 | 3559.376 | 226.017 |
+| resume | 3 / 3 | 9883.598 | 580.976 | 3297.850 | 195.185 | 3333.597 | 196.006 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Probe | 207 | 3723.37 | 182.53 | 25 | 164 | 142 | 26.69 | 799.13 | 0.00 |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Probe | 211 | 41 | 1 / 0 | 5 / 0 | 0 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+Six publications were observed and five counted toward the periodic
+check. The 81,460,009-byte file matched its digest and permissions.
+Recovery verified the 104,728 nodes, all four completions, meter 3
+and the unsuspended marker. The service exited normally.
