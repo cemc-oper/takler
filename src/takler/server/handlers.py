@@ -321,10 +321,12 @@ class CommandHandlers:
                     scheduler.query_revision += 1
                     scheduler.query_changes.begin()
                 try:
+                    appended = None
                     if staged is not None:
-                        loading.apply(scheduler, staged, request)
-                        return ServiceResponse()
-                    result = self._run(command, request)
+                        appended = loading.apply(scheduler, staged, request)
+                        result = ServiceResponse()
+                    else:
+                        result = self._run(command, request)
                     if inspect.isawaitable(result):
                         result = await result
                     if (
@@ -333,7 +335,7 @@ class CommandHandlers:
                         and scheduler.core_backend.name == "rust"
                     ):
                         await scheduler.version_store.prepare_bulk(
-                            scheduler.query_changes.revision + 1
+                            scheduler.query_changes.revision + 1, appended=appended
                         )
                     return result
                 finally:

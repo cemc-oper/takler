@@ -98,3 +98,36 @@ fn batch_can_reference_later_siblings_and_invalid_removal_is_atomic() {
         ["base", "b"]
     );
 }
+
+#[test]
+fn generated_load_preserves_attempts_and_registers_one_suffix() {
+    let mut e = base();
+    e.begin().unwrap();
+    assert_eq!(e.scan().unwrap(), ["/base/run"]);
+    e.commit();
+    let previous = e.pin_runtime().unwrap();
+    let holder = e.key("/base/run").unwrap();
+    let next = spec(json!({"type_id":"takler.flow","name":"next","children":[
+        {"type_id":"takler.task","name":"t","trigger":"/base/run == complete",
+         "in_limits":[{"limit_name":"l","node_path":"/base"}]}
+    ]}));
+    assert!(e.load_generated(next.clone(), "").is_err());
+    assert!(e.commit().is_none());
+    assert!(e.load_generated(next.clone(), "host-generation").unwrap());
+    let batch = e.commit().unwrap();
+    assert_eq!(batch.changes.len(), 1);
+    assert_eq!(batch.changes[0].path, "/next");
+    assert!(e.load_generated(next, "duplicate").is_err());
+    assert!(e.commit().is_none());
+    assert!(previous.node("/next").is_none());
+    let current = e.pin_runtime().unwrap();
+    let flow = &current.node("/next").unwrap().runtime;
+    let task = &current.node("/next/t").unwrap().runtime;
+    assert_eq!(task.task_generation.as_deref(), Some("host-generation"));
+    assert_eq!(
+        flow.flow_state.as_ref().unwrap().definition_generation,
+        task.task_generation
+    );
+    assert_eq!(e.lookup(holder).unwrap().execution().attempt, Some(1));
+    assert_eq!(e.usage("/base", "l").unwrap(), (1, vec!["/base/run"]));
+}

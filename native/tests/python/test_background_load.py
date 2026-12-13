@@ -208,3 +208,175 @@ def test_loop_wrapper_keeps_effects_bounded_but_target_overrides_do_not(
     assert snapshot.call_count == 2
     assert scheduler.bunch.find_node("/a/task").is_suspended()
     assert not scheduler.bunch.find_node("/b/task").is_suspended()
+
+
+def encoded(flow):
+    return LoadCommand(flow_bytes=export_definition(flow).model_dump_json().encode())
+
+
+def test_append_preserves_attempts_claims_and_frozen_views(handler):
+    from takler.serialization.checkpoint import restore_checkpoint
+
+    async def scenario():
+        s = handler.scheduler
+        tree = s.bunch._native_tree
+        first = Flow("first")
+        first.add_limit("slots", 1)
+        first.add_task("running").add_in_limit("slots")
+        assert not (await handler.handle(Command.LOAD, encoded(first))).flag
+        assert not (await handler.handle(Command.BEGIN, BeginCommand())).flag
+        task = s.bunch.find_node("/first/running")
+        task.run()
+        ticket = (task.attempt_id, task.job_password, task.definition_generation)
+        pool = task.get_flow().find_limit("slots")
+        core, ref = tree.core, task._native_ref
+        old = s.version_store.pin()
+
+        next_flow = Flow("next")
+        child = next_flow.add_task("t")
+        child.add_trigger("/first/running == complete")
+        child.add_in_limit("slots", node_path="/first")
+        child.add_meter("progress", 1, 10)
+        child.add_event("ready", True)
+        reply = await handler.handle(Command.LOAD, encoded(next_flow))
+        assert not reply.flag, reply.message
+        assert tree.core is core and task._native_ref is ref
+        assert ref.resolve() is task
+        assert ticket == (
+            task.attempt_id,
+            task.job_password,
+            task.definition_generation,
+        )
+        assert pool.node_paths == {task.node_path}
+        other = s.bunch.find_node("/next/t")
+        assert other.in_limit_manager.in_limit_list[0].limit is pool
+        assert other.definition_generation == other.get_flow().definition_generation
+        assert other.definition_generation and other.definition_generation != ticket[-1]
+        assert not other.trigger_expression.evaluate()
+        new = s.version_store.pin()
+        assert new.state_version == old.state_version + 1 == s.query_changes.revision
+        assert new.native.revision == new.state_version
+        assert new.node(task.node_path) is old.node(task.node_path)
+        assert "/next/t" in new.index and "/next" not in old.index
+        restored = restore_checkpoint(new.checkpoint_document())
+        assert restored.find_node("/first/running").attempt_id == task.attempt_id
+        assert (
+            restored.find_node("/next/t").definition_generation
+            == other.definition_generation
+        )
+        assert not (
+            await handler.handle(Command.BEGIN, BeginCommand(flow_name="next"))
+        ).flag
+        assert not core.ready(other._native_ref.index)
+        task.complete()
+        assert other.trigger_expression.evaluate() and core.ready(
+            other._native_ref.index
+        )
+        other.run()
+        assert pool.node_paths == {"/next/t"}
+        assert old.native.state(task.node_path)[0] == "submitted"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", ["duplicate", "claim", "trigger", "syntax"])
+def test_append_rejection_leaves_no_handles_or_journal(handler, failure):
+    async def scenario():
+        s = handler.scheduler
+        assert not (await handler.handle(Command.LOAD, definition())).flag
+        tree = s.bunch._native_tree
+        old = s.version_store.pin()
+        before = tree.serial, tuple(tree.nodes), len(tree.components)
+        candidate = Flow("large" if failure == "duplicate" else "invalid")
+        task = candidate.add_task("bad")
+        if failure == "claim":
+            task.add_in_limit("missing", "/large")
+        if failure == "trigger":
+            task.add_trigger("/missing == complete")
+        if failure == "syntax":
+            task.add_trigger("/// ???", parse=False)
+        result = await handler.handle(Command.LOAD, encoded(candidate))
+        assert result.flag == (14 if failure == "duplicate" else 15)
+        assert s.version_store.pin() is old
+        assert before == (tree.serial, tuple(tree.nodes), len(tree.components))
+        assert list(s.bunch.flows) == ["large"]
+        assert not tree.core.commit()
+        assert not (await handler.handle(Command.LOAD, encoded(Flow("invalid")))).flag
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_staged_append_allows_live_mutation_and_drains_on_cancel(
+    handler, monkeypatch, cancel
+):
+    entered, release = Event(), Event()
+    original = loading._addition
+
+    def blocked(*args):
+        stage = original(*args)
+        entered.set()
+        assert release.wait(5)
+        return stage
+
+    async def scenario():
+        s = handler.scheduler
+        assert not (await handler.handle(Command.LOAD, definition())).flag
+        previous = s.version_store.pin()
+        monkeypatch.setattr(loading, "_addition", blocked)
+        pending = asyncio.create_task(
+            handler.handle(Command.LOAD, encoded(Flow("later")))
+        )
+        try:
+            assert await asyncio.to_thread(entered.wait, 3)
+            assert not s.query_state_lock.locked()
+            assert s.bunch.find_flow("later") is None
+            if cancel:
+                pending.cancel()
+                await asyncio.sleep(0)
+                assert not pending.done()
+            else:
+                reply = await handler.handle(
+                    Command.SUSPEND, SuspendCommand(node_paths=["/large/source"])
+                )
+                assert not reply.flag
+        finally:
+            release.set()
+        if cancel:
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+            assert s.version_store.pin() is previous and "later" not in s.bunch.flows
+        else:
+            assert not (await pending).flag
+            current = s.version_store.pin()
+            assert "later" in s.bunch.flows
+            assert current.native.state("/large/source")[1] is True
+            assert not previous.native.state("/large/source")[1]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("size", [1, 254, 255, 510, 620])
+def test_append_respects_shard_boundaries_and_preorder(handler, size):
+    async def scenario():
+        s = handler.scheduler
+        assert not (await handler.handle(Command.LOAD, definition(count=size))).flag
+        old = s.version_store.pin()
+        flow = Flow("new")
+        for i in range(265):
+            flow.add_task(f"added{i}")
+        assert not (await handler.handle(Command.LOAD, encoded(flow))).flag
+        version = s.version_store.pin()
+        assert version.node("/").children == ("/large", "/new")
+        assert tuple(version.index) == (
+            "/",
+            *(node.node_path for node in s.bunch._native_tree.nodes),
+        )
+        assert all(version.node(p) is old.node(p) for p in old.index if p != "/")
+        assert [row.path for row in version.iter_nodes()] == list(version.index)
+        assert all(
+            len(rows) == len(private)
+            for rows, private in zip(version.nodes, version.secrets, strict=True)
+        )
+
+    asyncio.run(scenario())

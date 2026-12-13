@@ -966,22 +966,32 @@ class VersionStore:
                 else getattr(exc, "code", "capture_failed")
             )
 
-    async def prepare_bulk(self, revision: int) -> None:
+    async def prepare_bulk(
+        self, revision: int, *, appended: Flow | None = None
+    ) -> None:
         """Budget a large command's projection under the existing writer lock.
 
         Only the already published root is visible to summary readers during
         the build. A reentrant local edit invalidates the provisional copy.
         The normal transaction flush remains responsible for errors.
         """
-        if (
-            self.native_version is None
-            or not self.ready
-            or not (
+        if self.native_version is None or not self.ready:
+            return
+        old = self.current
+        append_only = (
+            appended is not None
+            and not self._needs_rebuild
+            and self._pending == {appended.node_path: True}
+            and old.node("/").children + (appended.node_path,)
+            == _children(self.bunch, "/")
+        )
+        if not append_only and not (
+            len(old.index) >= 512
+            and (
                 self._needs_rebuild
                 or self._pending.get("/")
                 or len(self._pending) >= 512
             )
-            or len(self.current.index) < 512
         ):
             return
         serial = self._mark_serial
@@ -994,9 +1004,21 @@ class VersionStore:
                 fixed_fields(self._tree),
                 _snapshot_type_checks(),
             ):
+                root = self.bunch
+                if append_only:
+                    # A new last Flow preserves every old preorder index.
+                    # Copy only the root and the final partial shard.
+                    root = appended
+                    rows, secrets = list(old.nodes), list(old.secrets)
+                    index = dict(old.index)
+                    row, secret = self._capture(self.bunch, "/")
+                    rows[0] = (row,) + rows[0][1:]
+                    secrets[0] = (secret,) + secrets[0][1:]
+                    if len(rows[-1]) < SHARD_NODES:
+                        shard, private = list(rows.pop()), list(secrets.pop())
                 until = time.monotonic() + 0.003
                 next_poll = until + 0.009
-                for node in _walk_nodes(self.bunch):
+                for node in _walk_nodes(root):
                     path = "/" if node is self.bunch else node.node_path
                     if path in index:
                         raise VersionUnavailable("invalid_structure")

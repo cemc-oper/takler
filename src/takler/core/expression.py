@@ -38,7 +38,9 @@ class Expression:
         if name != "ast" or owner is None:
             raise AttributeError(name)
         ast = parse_trigger(self.expression_str)
-        ast.set_parent_node(owner)
+        # Loaded definitions can reference another Flow by absolute path.
+        # Ordinary Python builders still bind within their own Flow.
+        ast.set_parent_node(owner, bunch=owner.get_bunch())
         self.ast = ast
         del self._validated_owner
         return ast

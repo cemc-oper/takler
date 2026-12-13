@@ -40,6 +40,30 @@ impl Engine {
         self.load_many(vec![flow])
     }
 
+    /// Attach a previously unstarted host definition without renumbering
+    /// the existing arena. Pending local references need the regular rebuild
+    /// so they can be rebound against the new Flow.
+    pub fn load_generated(&mut self, flow: Spec, generation: &str) -> Result<bool, Error> {
+        if generation.is_empty() {
+            return Err(Error::State("missing definition generation"));
+        }
+        if self.nodes.iter().any(|n| n.unresolved) || self.incomplete_claims {
+            return Ok(false);
+        }
+        let start = self.nodes.len();
+        self.load(flow)?;
+        // load() validates the entire suffix before exposing any of it.
+        // All new task attempts share the definition identity of this flow.
+        for node in &mut self.nodes[start..] {
+            if let Some(state) = &mut node.runtime.flow_state {
+                state.definition_generation = Some(generation.to_owned());
+            } else if node.kind().is_task() {
+                node.runtime.task_generation = Some(generation.to_owned());
+            }
+        }
+        Ok(true)
+    }
+
     /// Stage construction first so later flows can satisfy earlier references.
     /// The caller holds the only mutable borrow. On error discard the whole tail.
     pub fn load_many(&mut self, flows: Vec<Spec>) -> Result<(), Error> {

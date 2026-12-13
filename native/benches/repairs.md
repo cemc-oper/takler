@@ -116,3 +116,31 @@ all five child receipts including failures, request data, attempt IDs
 and metadata. They also check configuration equivalence, rejected inputs
 and lazy imports. The wider client, server, protocol, packaging, docs,
 server logging and entry point run passed 2,590 tests with one skip.
+
+## Appending built-in definitions
+
+The service now constructs a detached Flow on the bounded Load worker.
+Rust validates the new suffix against the current tree before publishing
+it. Prior slots, attempts and reservations stay in place. The writer
+checks external limit references and the registry offset. Projection
+copies the root and the final partial shard, reuses unchanged frozen
+rows, and builds a new public version from the same committed state.
+Extensions, local root pool slots, unresolved prior claims, conflicting
+layouts and older bindings retain the general registration path.
+
+With the release-mode extension, all 11 original definitions in
+`writer.py --observed` loaded in 17,242.785 ms of handler time. The
+second took 1,509.883 ms. The ten additions ranged from 1,067.644 to
+1,786.012 ms. The final tree had 104,728 nodes. The worst lag during
+Load was 118.520 ms. Begin took 7,615.837 ms including 7,481.734 ms
+in bulk publication, with 91.445 ms peak lag. Suspend and Resume took
+8.301 and 4.850 ms and made no full copies. This isolated diagnostic
+has no jobs or concurrent saves. Writers can still queue behind Begin.
+
+One regression initially exposed missing cross-flow references on first
+access to a Python trigger AST. Absolute references in a native import
+now resolve against the attached Bunch. The [regression suite](../tests/python/test_background_load.py)
+also checks cancellation, rejected additions, attempts, claims, frozen
+rows across shard boundaries and checkpoint restoration. The development
+runs passed 425 core and Load tests, 1,422 native, server and serialization
+tests with three skips, and 85 Rust tests. Counts overlap.

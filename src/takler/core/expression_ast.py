@@ -18,7 +18,7 @@ T = TypeVar("T")
 
 @dataclass
 class AstBase:
-    def set_parent_node(self, node: "Node"): ...
+    def set_parent_node(self, node: "Node", *, bunch=None): ...
 
     def value(self) -> T:
         raise NotImplementedError("AstBase.value is not implemented")
@@ -32,9 +32,9 @@ class AstRoot(AstBase):
     left: Optional[AstBase] = None
     right: Optional[AstBase] = None
 
-    def set_parent_node(self, node: "Node"):
-        self.left.set_parent_node(node)
-        self.right.set_parent_node(node)
+    def set_parent_node(self, node: "Node", *, bunch=None):
+        self.left.set_parent_node(node, bunch=bunch)
+        self.right.set_parent_node(node, bunch=bunch)
 
 
 @dataclass
@@ -91,8 +91,10 @@ class AstNodePath(AstBase):
     parent_node: "Optional[Node]" = None
     _reference_node: "Optional[Node]" = None
 
-    def set_parent_node(self, node: "Node"):
+    def set_parent_node(self, node: "Node", *, bunch=None):
         self.parent_node = node
+        if bunch is not None and self.node_path.startswith("/"):
+            self._reference_node = bunch.find_node(self.node_path)
         ref_node = self.get_reference_node()
         if ref_node is None:
             raise NodeNotFoundError(
@@ -126,8 +128,8 @@ class AstVariablePath(AstBase):
     variable_name: str
     _node_variable: Optional = None
 
-    def set_parent_node(self, node: "Node"):
-        self.node.set_parent_node(node)
+    def set_parent_node(self, node: "Node", *, bunch=None):
+        self.node.set_parent_node(node, bunch=bunch)
 
         node_variable = self.get_variable()
         if node_variable is None:

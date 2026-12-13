@@ -184,6 +184,46 @@ impl LiveCore {
         })
     }
 
+    /// The worker encodes just the new built-in Flow. Older handles, live
+    /// attempts, reservations and cursors still name the same arena slots.
+    fn append(
+        &self,
+        py: Python<'_>,
+        raw: &[u8],
+        generation: &str,
+        offset: usize,
+        count: usize,
+    ) -> PyResult<bool> {
+        py.detach(|| {
+            let flow: takler_core::Spec = serde_json::from_slice(raw)
+                .map_err(|_| pyo3::exceptions::PyValueError::new_err("invalid private flow"))?;
+            let mut stack = vec![&flow];
+            let mut size = 0;
+            while let Some(node) = stack.pop() {
+                size += 1;
+                stack.extend(&node.children);
+            }
+            if size != count {
+                return Err(exception(Error::State("invalid registration size")));
+            }
+            let s = &mut *self.state()?;
+            if s.keys.len() != offset || s.engine.preparing() {
+                return Err(exception(Error::State("stale registration")));
+            }
+            if !s
+                .engine
+                .load_generated(flow, generation)
+                .map_err(exception)?
+            {
+                return Ok(false);
+            }
+            s.keys.extend(s.engine.preorder_keys().skip(offset));
+            s.calls += 1;
+            s.input_bytes += raw.len() as u64;
+            Ok(true)
+        })
+    }
+
     fn audit_recovery(
         &self,
         py: Python<'_>,
