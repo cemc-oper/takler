@@ -353,3 +353,48 @@ of 176 samples observed one summary lease and two summary snapshots,
 no old roots or full leases and no outstanding captures or reservations.
 The process exited normally and released the listener. This workload
 has no settling interval, so use the endurance test to check expiry.
+
+## Separating file synchronization from loop delay
+
+Two exploratory wide concurrent reads recorded 1,212.805 and 1,105.054
+ms of lag during a real checkpoint. In the second interval the process
+used about 27 ms of CPU and the single available loop stack was in
+`select`. Both are breaches. The following probes help interpret
+them without removing either observation.
+
+A diagnostic added a separate interpreter waking every 10 ms and timed
+the actual file and directory fsync calls. Four further wide repeats at
+200 ms between edits saw maximum lag of 206.569, 193.184, 176.818 and
+186.145 ms. A fifth at 10 ms completed 1,802 edits with 199.037 ms peak
+lag. The separate interpreter saw no wakeup over 35 ms in any of these
+runs. The first 282,483,599-byte file sync in each took between 960.826
+and 1,581.142 ms in its own process. One of the foreground log writes
+overlapped a 108.232 ms loop delay. During that delay the scheduler
+thread was in the console sink's write and its Linux wait channel was
+`do_get_write_access`. An earlier launch of the diagnostic stopped
+before starting a service because the interpreter lacked `memfd_create`.
+The repeat used a private temporary shared-memory file.
+
+The [storage control](writeback.py) appends 128-byte records to a second
+file on the same ext4 volume while a worker synchronizes 270 MiB. Run
+`python -B -m native.benches.writeback --intervals 0 16 16 0 0 16`.
+The first case uses one final sync. The second adds intermediate syncs.
+Each entry below is a separate trial in milliseconds.
+
+| Sync interval | Total | Longest sync | Longest concurrent append |
+| --- | ---: | ---: | ---: |
+| Final only | 879.499 | 800.588 | 5.010 |
+| 16 MiB | 1,643.870 | 117.059 | 1.375 |
+| 16 MiB | 1,838.705 | 150.937 | 2.013 |
+| Final only | 1,708.863 | 1,629.585 | 3.631 |
+| Final only | 1,574.283 | 1,488.104 | 2.186 |
+| 16 MiB | 1,819.296 | 142.042 | 2.343 |
+
+Four additional final-only trials with `--lead-ms 4100 --cadence-ms 200`
+peaked at 75.792 ms per append. The earlier anonymous-file probes saw
+up to 2,921.582 ms of sync time. None reproduced the second-long loop
+delays in a separate writer. Extra syncs increased median elapsed time
+in the named-file comparison and the effect on service latency remains
+unproved. Keep the durable publication and logging policies unchanged.
+The [four regression cases](../tests/python/test_writeback_bench.py)
+check partial, exact and unsplit sync boundaries and failure cleanup.
