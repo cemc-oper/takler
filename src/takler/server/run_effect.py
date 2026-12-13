@@ -218,9 +218,17 @@ def controlled_native(scheduler, target, operation):
         VersionStore,
         _SCHEDULER,
     ):
-        if {name: _stamp(value) for name, value in _methods(cls).items()} != _CLASSES[
-            cls
-        ]:
+        actual = {name: _stamp(value) for name, value in _methods(cls).items()}
+        expected = _CLASSES[cls]
+        if cls is _SCHEDULER:
+            # These synchronous controls never dispatch the async run loop.
+            # Wrapping that lifecycle entry point cannot change their effects.
+            # Keep the full fingerprint for RUN, which can invoke user hooks.
+            actual.pop("run", None)
+            expected = {k: v for k, v in expected.items() if k != "run"}
+            if not vars(scheduler).keys().isdisjoint(expected):
+                return None
+        if actual != expected:
             return None
     if not _plain(scheduler.bunch, Bunch) or not _builtin_registry(
         scheduler.version_store.registry

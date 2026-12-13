@@ -65,3 +65,21 @@ export TAKLER_CORE_BACKEND=rust NO_PROXY=localhost,127.0.0.1
 "$PY" -B native/benches/writer.py "$CAP_004_DIR" --flows 2
 "$PY" -B native/benches/child_startup.py
 ```
+
+## Control effects
+
+Repeated the observed two-flow diagnostic after narrowing the native
+effect check to exclude only the asynchronous scheduler entry point.
+The full RUN proof remains unchanged. Overrides of scheduler target
+lookup and per-task methods still cause the snapshot fallback.
+
+| Command | Wall ms | Max lag ms | Whole-tree effect copies |
+| --- | ---: | ---: | ---: |
+| Begin all | 1,288.711 | 13.710 | 0 |
+| Suspend marker | 5.599 | 1.975 | 0 |
+| Resume marker | 4.243 | 1.468 | 0 |
+
+The second Load still blocked for 17,496.409 ms. The control change
+does not address expression import or version assembly. The [native
+regressions](../tests/python/test_background_load.py) and scheduler
+batch, RUN effect and Begin tests passed 108 cases.

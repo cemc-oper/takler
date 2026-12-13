@@ -168,3 +168,43 @@ def test_builtin_controls_use_native_effects_and_overrides_keep_snapshots(
     monkeypatch.setattr(task, "suspend", lambda: None)
     assert effect(scheduler.run_command_suspend, suspend) == "none"
     assert calls.call_count == 2
+
+
+def test_loop_wrapper_keeps_effects_bounded_but_target_overrides_do_not(
+    handler, monkeypatch
+):
+    from unittest.mock import Mock
+
+    from takler.protocol.commands import ResumeCommand
+    from takler.server import batch
+
+    scheduler = handler.scheduler
+    for name in ("a", "b"):
+        scheduler.bunch.add_flow(name).add_task("task")
+    scheduler.bunch._native_tree.flush()
+    snapshot = Mock(wraps=batch._snapshot)
+    monkeypatch.setattr(batch, "_snapshot", snapshot)
+    original = Scheduler.run
+
+    async def measured(self):
+        return await original(self)
+
+    monkeypatch.setattr(Scheduler, "run", measured)
+    begin = scheduler.run_command_begin(BeginCommand())
+    assert [r.effect for r in begin.results] == ["applied", "applied"]
+    suspend = SuspendCommand(node_paths=["/b/task", "/b/task"])
+    held = scheduler.run_command_suspend(suspend)
+    assert [r.effect for r in held.results] == ["applied", "none"]
+    resume = ResumeCommand(node_paths=["/b/task"])
+    assert scheduler.run_command_resume(resume).results[0].effect == "applied"
+    snapshot.assert_not_called()
+
+    # An instance override of target lookup can change another object.
+    monkeypatch.setattr(
+        scheduler, "_find_node_or_raise", lambda _: scheduler.bunch.find_node("/a/task")
+    )
+    result = scheduler.run_command_suspend(SuspendCommand(node_paths=["/b/task"]))
+    assert result.results[0].effect == "applied"
+    assert snapshot.call_count == 2
+    assert scheduler.bunch.find_node("/a/task").is_suspended()
+    assert not scheduler.bunch.find_node("/b/task").is_suspended()
