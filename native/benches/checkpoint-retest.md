@@ -1,0 +1,81 @@
+# M12 service retest with checkpoint worker cleanup
+
+Use the [verified application](../tests/performance-revalidation.md#checkpoint-process-lifetime-repair)
+and [exact artifacts](checkpoint-repair.sha256). These results cover
+`0.1.1.dev342+gfe51e02a5` on Linux x86-64 under WSL2 with CPython
+3.14.3, gRPC and the Rust service API 3 owner. Python still starts
+the server and Python remains the default scheduler. The
+[query repair results](capacity-retest.md#repeat-on-the-query-repair)
+and [original service results](service-capacity.md) use earlier wheels.
+
+## Method
+
+Follow the same [commands](service-capacity.md#reproduction),
+[observation procedure](capacity-retest.md#method) and
+[frozen limits](acceptance.md). Run one workload at a time in
+fresh, private directories. Independently verify each report,
+service owner, listener closure, process exit, attempts, resources
+and [unrounded limits](repairs.md#unrounded-latency-checks).
+Include loading, startup and shutdown samples from the 10 ms grid.
+
+Unless marked otherwise, times are milliseconds. Use midpoint medians
+and nearest upper ranks. Save columns are subsets with possible overlap
+between the lower bound on temporary creation and the upper bound on
+primary rename. A dash means no observations. Timing a call that fits
+entirely within a write needs separate evidence. Retained objects
+are sampled once a second with weak references. Tables give peak / final counts.
+The sampled RSS and artifact sizes are maxima for all owned processes
+and files. Free memory and disk are minima. Disk and swap observations
+come from monitor runs.
+
+## CAP-001 halted tree
+
+All 18 reads succeeded with no retry or RPC failure. The seven
+observed publications overlapped one 100k summary and two 100k
+full streams. All six requests at that size returned 101,051 nodes
+apiece. The first summary took 953.357 ms and the first full stream
+10,868.558 ms. The 5,000 ms summary target excludes full streams.
+The three sizes retained the five field groups and the 90,000-byte
+wide field. Counts and traffic matched the [previous run](capacity-retest.md#cap-001).
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 19018 | 1.407 | 5.829 | 8.000 | 179.697 | 1206 | 0.946 | 2.075 | 2.209 | 3.446 |
+| 1k summary | 3 | 5.852 | 17.894 | 17.894 | 17.894 | 0 | — | — | — | — |
+| 1k full | 3 | 64.300 | 119.260 | 119.260 | 119.260 | 0 | — | — | — | — |
+| 10k summary | 3 | 51.393 | 120.405 | 120.405 | 120.405 | 0 | — | — | — | — |
+| 10k full | 3 | 606.906 | 1027.469 | 1027.469 | 1027.469 | 0 | — | — | — | — |
+| 100k summary | 3 | 593.597 | 953.357 | 953.357 | 953.357 | 1 | 517.016 | 517.016 | 517.016 | 517.016 |
+| 100k full | 3 | 6669.891 | 10868.558 | 10868.558 | 10868.558 | 2 | 6520.492 | 6669.891 | 6669.891 | 6669.891 |
+
+| Read | RPCs | Reply bytes |
+| --- | ---: | ---: |
+| 1k summary | 3 | 341421 |
+| 1k full | 27 | 2674329 |
+| 10k summary | 15 | 3404748 |
+| 10k full | 162 | 23448282 |
+| 100k summary | 150 | 34049058 |
+| 100k full | 1488 | 231184089 |
+
+| Phase | n | Median | p95 | p99 | Max | Over 250 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| setup | 127 | 1.370 | 6.549 | 11.088 | 15.514 | 0 |
+| measure-1000 | 4033 | 1.370 | 2.278 | 2.949 | 32.315 | 0 |
+| build-10000 | 404 | 3.567 | 6.360 | 15.305 | 20.789 | 0 |
+| measure-10000 | 3630 | 1.288 | 2.247 | 2.570 | 9.260 | 0 |
+| build-100000 | 4222 | 3.864 | 6.362 | 23.416 | 179.697 | 0 |
+| measure-100000 | 6602 | 1.095 | 2.352 | 6.438 | 15.293 | 0 |
+
+The largest delay during the run fell from 4,720.774 to 179.697 ms.
+Whole-run p99 went from 6.264 to 8.000 ms and the largest build's p99
+rose from 6.345 to 23.416 ms. No tick crossed 250 ms. Both loop
+populations and both measured summary populations met their limits.
+This halted load ran no jobs.
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CAP-001 | 190 | 1911.41 | 287.23 | 4 | 60 | 47 | 28.37 | — | — |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CAP-001 | 193 | 57 | 1 / 0 | 2 / 1 | 0 / 0 | 1 / 1 | 1 / 0 | 1 / 0 | 0 / 0 |
