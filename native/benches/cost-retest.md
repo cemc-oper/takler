@@ -86,3 +86,123 @@ stable difference in end-to-end launch time.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | python | 2.10 | 1.00 | 18.83 | 0.75 | — | 7.23 | 1.04 | 1.75 | 32.76 | 33.68 | 5.12 |
 | rust | 1.62 | 0.51 | 17.92 | 0.82 | 0.102 | 6.99 | 1.81 | 1.59 | 33.32 | 34.10 | 3.98 |
+
+## Paired 100k scheduling
+
+Follow [the earlier fixture, scan order and measurement boundaries](service-costs.md#scheduling)
+with [schedule.py](schedule.py) on the same installed CPython 3.14
+host. Compare the original Python reference, both current backends
+with strict import, both with the local builder, and an offline release
+core. The generated 11,383,773-byte fixture was byte-identical to the
+previous one with SHA-256
+`c52127e30aba06abf8af993c95a3f855d59ba873c4d2f90c020a8be6b340a7d3`.
+Each of 100,000 waiters depends on an active source and uses the
+same 1,000-token pool.
+
+### Cold setup
+
+Times in seconds. Binding is inside build. Begin and registration are
+inside setup. Total adds build, setup and warmup once each. All are
+single observations. GNU time records the high-water RSS. Each
+standalone process loaded the fixture independently. Its parse took
+51.14–55.47 ms, and tree construction and binding took 106.66–114.00 ms.
+
+| Path | Build | Binding | Begin | Registration | Setup | Warmup | Total | Peak RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | 207.212 | 200.230 | 0.977 | — | 15.259 | 0.860 | 223.330 | 1201044 |
+| Strict Python | 13.757 | 6.658 | 1.512 | — | 13.787 | 0.936 | 28.480 | 876872 |
+| Strict Rust | 13.582 | 6.575 | 1.526 | 1.796 | 9.210 | 0.007 | 22.799 | 1283892 |
+| Local Python | 4.332 | — | 1.540 | — | 13.924 | 9.115 | 27.371 | 788112 |
+| Local Rust | 4.364 | — | 1.687 | 2.297 | 9.787 | 0.030 | 14.181 | 1193932 |
+
+On the Rust host strict build, setup and warmup fell from 226.35 s
+to 22.80 s. Binding fell from 208.318 s to 6.575 s. The original
+Python reference still spent 200.230 s binding. The same-branch
+Python backend benefits both on strict import and on first use of
+locally built expressions. Local Rust setup including build and warmup
+moved from 14.02 s to 14.18 s. The strict and local Rust registries
+each held 300,207 components, with 24,064,975 and 24,453,987 bytes
+of registration data respectively.
+
+### Scan, hook and publication
+
+All 45 hosted trials, 18 additional profiled trials and nine standalone
+trials verified their admission counts, order, attempts and limit
+holders. Every hosted trial used a sequential child forked from the warm
+single-threaded process. It checked the queued remainder and committed
+views. No live server was forked. A zero release leaves waiters unchanged.
+Each cell has three observations. Times are milliseconds. Scan includes
+the task hook. Total sums report, scan and publish per observation.
+
+| Path | Released | Report | Scan | Scan max | Hook | Publish | Total | Total max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | 0 | — | 868.39 | 881.08 | — | 0.55 | 868.98 | 881.63 |
+| Original | 10 | 0.0612 | 858.83 | 865.01 | 0.035 | 3.95 | 863.10 | 868.85 |
+| Original | 1000 | 0.0753 | 964.49 | 978.82 | 3.433 | 193.85 | 1158.40 | 1174.66 |
+| Strict Python | 0 | — | 973.40 | 974.33 | — | 0.51 | 973.93 | 974.84 |
+| Strict Python | 10 | 0.0635 | 962.67 | 1012.20 | 0.034 | 3.96 | 966.70 | 1016.40 |
+| Strict Python | 1000 | 0.0744 | 1067.83 | 1124.86 | 3.406 | 176.03 | 1240.30 | 1317.34 |
+| Strict Rust | 0 | — | 7.41 | 11.46 | — | 0.74 | 8.15 | 12.55 |
+| Strict Rust | 10 | 0.1360 | 8.31 | 10.09 | 0.075 | 4.69 | 13.99 | 14.77 |
+| Strict Rust | 1000 | 0.1391 | 177.04 | 194.70 | 6.126 | 181.29 | 355.81 | 380.93 |
+| Local Python | 0 | — | 969.00 | 971.60 | — | 0.49 | 969.49 | 972.19 |
+| Local Python | 10 | 0.0667 | 983.67 | 1011.48 | 0.034 | 3.42 | 987.16 | 1015.02 |
+| Local Python | 1000 | 0.0845 | 1099.04 | 1120.37 | 3.370 | 179.85 | 1278.98 | 1312.42 |
+| Local Rust | 0 | — | 5.80 | 6.53 | — | 0.68 | 6.47 | 7.41 |
+| Local Rust | 10 | 0.1410 | 8.15 | 8.60 | 0.074 | 4.90 | 13.04 | 13.64 |
+| Local Rust | 1000 | 0.1392 | 165.21 | 177.76 | 6.122 | 181.38 | 349.89 | 358.09 |
+| Standalone | 0 | — | 6.51 | 6.63 | — | — | — | — |
+| Standalone | 10 | 0.0011 | 6.87 | 7.23 | — | — | — | — |
+| Standalone | 1000 | 0.0009 | 7.40 | 7.74 | — | — | — | — |
+
+With the local Python API the Rust scan medians at 0, 10 and 1,000
+admissions were 5.80, 8.15 and 165.21 ms versus 969.00, 983.67 and
+1,099.04 ms on the same-branch Python owner. Publication at 1,000
+admissions still cost 181.38 ms on Rust. Strict candidate Python scans
+were roughly 11–12% slower than the original reference in this set of
+three per cell. The [offline executable](../crates/takler-core/examples/admission.rs)
+omits Python, I/O and service publication. Its times cannot establish
+application throughput.
+
+The profiled trials below include per-call timers and use the same
+256-visit budget. The count includes service calls. The byte counters
+use the [binding study definitions](binding.md). Visit time is part
+of all calls, which in turn are part of the timed scan.
+
+| Path | Released | Visits | Calls | Input bytes | Output bytes | Visit | All calls | Timed scan |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Strict Rust | 0 | 392 | 790 | 0 | 5105 | 5.61 | 5.72 | 6.34 |
+| Strict Rust | 10 | 401 | 1188 | 2522 | 7249 | 5.88 | 6.54 | 9.17 |
+| Strict Rust | 1000 | 1388 | 40782 | 255786 | 223844 | 7.89 | 51.85 | 213.43 |
+| Local Rust | 0 | 392 | 790 | 0 | 5105 | 7.13 | 7.29 | 8.25 |
+| Local Rust | 10 | 401 | 1188 | 2522 | 7249 | 5.62 | 6.27 | 8.99 |
+| Local Rust | 1000 | 1388 | 40782 | 255786 | 223844 | 8.19 | 51.00 | 208.10 |
+
+### Single-Flow service loop
+
+**Failed on the query repair.** Running
+`TAKLER_CORE_BACKEND=rust "$NEW_PY" -B native/benches/service_loop.py --size 100000`
+with the [original driver](service_loop.py) measured the command
+handlers on the 100,102-node Flow fixture. This diagnostic uses a
+relative 5 ms heartbeat and 40 ms root query pauses. The absolute
+10 ms grids in the capacity measurements remain separate.
+
+| Phase | Wall | Ticks | Lag p99 | Lag max | Queries | Read p99 | Read max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| load | 17450.13 | 1590 | 12.545 | 141.539 | 395 | 0.356 | 2.516 |
+| begin | 11360.43 | 562 | 9.404 | 3755.080 | 164 | 0.398 | 83.512 |
+| scan | — | 13 | 2.101 | 2.101 | 2 | 10.986 | 10.986 |
+
+Begin reached 3,755.080 ms of loop delay, well above 250 ms and the
+[earlier 111.704 ms](service-costs.md). The first four scans used 393,
+392, 392 and 392 batches and took 13.37, 9.03, 9.51 and 15.29 ms.
+Peak RSS was 1,561,044 KiB. The handler and state assertions passed.
+The latency failure requires separate investigation even after the
+five service scenarios passed.
+
+The [reader lifetime check](retention.py) with `--nodes 3000 --cycles 4`
+passed on the same wheel. Each cycle held two older versions with
+two full readers, then one after cancellation, then zero on idle expiry.
+No query lease, capture, summary snapshot or reservation survived
+expiry. The cache cleared on close. This diagnostic shortens the
+expiry timers to one second.
