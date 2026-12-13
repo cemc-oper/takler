@@ -1,0 +1,121 @@
+"""Cross-check traced child commands against the original mixed-service waves."""
+
+import json
+
+import pytest
+
+from native.benches.mixed_receipts import verify
+
+
+def record(directory, name, rows):
+    (directory / name).write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+
+@pytest.fixture
+def receipts(tmp_path):
+    attempts = list("abcd")
+    keys = [f"load.worker{i}.{name}" for i, name in enumerate(attempts)]
+    record(
+        tmp_path,
+        "report.json",
+        [
+            {
+                "result": "passed",
+                "checks": {
+                    "rounds": 1,
+                    "jobs": len(attempts),
+                    "child_successes": dict.fromkeys(keys, 4),
+                    "outcomes": dict.fromkeys(keys, "success"),
+                    "real_meter_reports": 8,
+                    "synthetic_child_reports": 0,
+                },
+            }
+        ],
+    )
+    record(tmp_path, "rounds.jsonl", [{"jobs": 4, "attempts": attempts, "round": 0}])
+    result = []
+    for offset, (name, value) in enumerate(
+        [("init", None), ("meter", 50), ("meter", 100), ("complete", None)]
+    ):
+        t = offset * 10
+        for i, attempt in enumerate(attempts):
+            rpc = {
+                "method": "RunCommand" + name.capitalize(),
+                "start_ns": t + 1,
+                "end_ns": t + 5,
+                "code": "OK",
+            }
+            receipt = {
+                "attempt": attempt,
+                "path": f"/load/worker{i}",
+                "start_ns": t,
+                "end_ns": t + 7,
+                "returncode": 0,
+                "rpcs": [rpc],
+                "command": name,
+            }
+            if value is not None:
+                receipt["meter_value"] = value
+            result.append(receipt)
+    return result
+
+
+def test_match_interleaved_receipts(tmp_path, receipts):
+    record(tmp_path, "child-receipts.jsonl", receipts)
+    assert verify(tmp_path) == {"jobs": 4, "receipts": 16}
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "attempt",
+        "worker",
+        "missing",
+        "duplicate",
+        "meter",
+        "retry",
+        "method",
+        "rpc",
+        "time",
+        "exit",
+        "overlap",
+        "outcome",
+        "report",
+    ],
+)
+def test_no_credit_for_inconsistent_receipts(tmp_path, receipts, fault):
+    row = receipts[4]
+    rpc = row["rpcs"][0]
+    if fault == "attempt":
+        row["attempt"] = "unknown"
+    elif fault == "worker":
+        row["path"] = "/load/worker1"
+    elif fault == "missing":
+        receipts.pop()
+    elif fault == "duplicate":
+        receipts.append(row)
+    elif fault == "meter":
+        row["meter_value"] = 100
+    elif fault == "retry":
+        row["rpcs"].append(rpc)
+    elif fault == "method":
+        rpc["method"] = "RunCommandComplete"
+    elif fault == "rpc":
+        rpc["code"] = "CANCELLED"
+    elif fault == "time":
+        rpc["end_ns"] = row["end_ns"] + 1
+    elif fault == "overlap":
+        row["start_ns"] = 6
+    elif fault in {"report", "outcome"}:
+        report = json.loads((tmp_path / "report.json").read_bytes())
+        checks = report["checks"]
+        if fault == "report":
+            checks["child_successes"]["load.worker0.a"] = 3
+        else:
+            checks["outcomes"]["load.worker0.a"] = "failure"
+        record(tmp_path, "report.json", [report])
+    elif fault == "exit":
+        row["returncode"] = 1
+    record(tmp_path, "child-receipts.jsonl", receipts)
+    with pytest.raises(AssertionError):
+        verify(tmp_path)
