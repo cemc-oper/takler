@@ -614,3 +614,33 @@ cases on the installed package. Both now use native change evidence.
 Replacing the target lookup still forces two copies and records the
 actual changed node. All 74 selected control, projection, replacement
 and effect tests passed with Rust enabled.
+
+## Checkpoint worker after a service crash
+
+The [installed runs](../tests/performance-revalidation.md#application-runs-with-the-scheduling-observer-repair)
+exposed a process leak after a successful asynchronous checkpoint
+followed by a forced server exit. The idle encoder and resource tracker
+still occupied 53,560 and 15,616 KiB of RSS after 212 seconds. The
+parent can no longer close the pool and the worker retains a writer
+to its own input queue. A successful restore did not detect this leak.
+
+The [new regression](../tests/python/test_checkpoint_lifetime.py)
+starts a server-side checkpoint manager in an isolated process group,
+saves a real tree, kills only the owner and waits for EOF on the pipe
+inherited by the worker and the tracker. The first test draft skipped
+because the interpreter lacked process descriptor functions. The pipe
+check reproduced a timeout at five seconds against the installed wheel.
+It also verifies the saved tree and cleans up the group on failure.
+
+The [encoder initializer](../../src/takler/server/checkpoint.py) now
+starts one daemon thread per worker. It blocks on the multiprocessing
+parent sentinel without polling. On parent death the worker exits,
+including when idle. Only the parent can publish a prepared file.
+Normal pool shutdown, plugin encoding in a thread, checkpoint ordering
+and all budgets remain unchanged. A crash may still leave an unpublished
+temporary file.
+
+The new regression, backup rotation and background checkpoint tests
+passed with both backend selections, 22 tests each. The eight existing
+crash-window cases also passed. A check of open process output
+descriptors found no remaining writers to that test directory.

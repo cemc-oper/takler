@@ -86,6 +86,21 @@ MAX_CHECKPOINT_OUTPUT_BYTES = 768 * 1024 * 1024
 MAX_BACKGROUND_SECONDS = 120
 
 
+def _watch_checkpoint_owner() -> None:
+    """Stop a spawned encoder even if a crashed server cannot close its pool."""
+    owner = multiprocessing.parent_process()
+    if owner is None:
+        raise RuntimeError("checkpoint worker requires a parent process")
+
+    def wait_for_exit() -> None:
+        # An idle pool worker holds both ends of its queue. The parent's
+        # sentinel still closes on SIGKILL. Only the parent can publish.
+        owner.join()
+        os._exit(1)
+
+    threading.Thread(target=wait_for_exit, daemon=True).start()
+
+
 def _prepare_fixed_version(
     version: StateVersion,
     saved_at: str,
@@ -660,6 +675,7 @@ class CheckpointManager:
                         self._background_pool = ProcessPoolExecutor(
                             max_workers=1,
                             mp_context=multiprocessing.get_context("spawn"),
+                            initializer=_watch_checkpoint_owner,
                         )
                     preparation = asyncio.get_running_loop().run_in_executor(
                         self._background_pool,

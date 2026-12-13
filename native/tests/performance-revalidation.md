@@ -298,3 +298,29 @@ ran with the final application or against the unchanged workspace.
   emitted a Uvicorn lifespan cancellation in all six processes. The
   previous matrix logged this in five of six reference processes.
   Neither selection of the repaired scheduler emitted that traceback.
+
+### Application runs with the scheduling observer repair
+
+Each invocation reported 4,349 passes, 14 skips and 45 warnings. Verified
+the same skip list as before, the four direct job records and all 16
+fault results per run. The fault cases kept the 27 second deadline.
+
+| Selection | Elapsed s | Longest fault s | Missing final s | Exit |
+| --- | ---: | ---: | ---: | ---: |
+| Rust | 645.62 | 18.991 | 18.893 | 0 |
+| Default Python | 579.26 | 15.775 | 15.775 | Unrecorded |
+| Default Python repeat | 575.93 | 15.477 | 15.376 | 0 |
+
+The terminal was interrupted after the first default summary. The
+individual test results survived but the shell receipt did not. The
+repeat ran to completion. In both default invocations the deliberate
+server kill in the [concurrent checkpoint case](../../tests/integration/test_crash_windows.py)
+left an idle pool worker and its resource tracker behind. The repeat
+showed both processes blocked for over three minutes even after pytest
+printed its summary. The abrupt kill path is independent of the
+backend preference because this fixture clears the backend variable.
+The missing exit receipt has no established cause.
+
+The [unmodified single-Flow probe](../benches/scan-retest.md#single-flow-service-loop)
+passed three times. Repeat subsequent scenarios and capacity checks
+on the [checkpoint worker repair](../benches/repairs.md#checkpoint-worker-after-a-service-crash).
