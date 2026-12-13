@@ -517,3 +517,33 @@ Functional checks ran concurrently with part of the matrix.
 The 3.11 crash gap of 2,531.129 ms was larger than the earlier
 908.289 ms. The fixture is a recovery check. It establishes no
 recovery time or loss bound for a deployment.
+
+### Full application repeats with the CLI repair
+
+Use the [same installed command](#installed-application). The first
+Rust-selected run had one failure, 4,406 passes, 14 skips and
+45 warnings in 644.61 s. The crash helper failed to decode the
+checkpoint command **before** the test damaged its primary file.
+The reader used the existence of the file as a barrier. A deterministic
+[regression test](../../tests/integration/test_crash_windows.py)
+made the empty file visible before writing its content and reproduced
+the race.
+
+The [helper](../../tests/integration/helpers/crash_server.py) now
+closes a temporary file before replacing the command or reply in
+the same directory. The reader checks the operation on the reply.
+Both targeted runs passed nine tests each, including the new regression.
+The helper still clears the parent's Takler settings, so that specific
+subprocess uses the default owner in both runs. The damaged snapshot
+and recovery checks, deadlines and installed wheels are unchanged.
+
+| Selection | Failed | Passed | Skipped | Warnings | Elapsed s | Longest fault s | Missing final s | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust first | 1 | 4,406 | 14 | 45 | 644.61 | 19.178 | 18.733 | 1 |
+| Rust repeat | 0 | 4,408 | 14 | 45 | 643.91 | 18.715 | 18.600 | 0 |
+| Default Python | 0 | 4,408 | 14 | 45 | 575.49 | 15.871 | 15.432 | 0 |
+
+All three runs produced the four direct job records and the expected
+16 fault outcomes within 27 seconds. The skips match the previous
+campaign, including the twelve that need G0. After each successful
+exit no process retained the test directory as its output destination.
