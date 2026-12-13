@@ -29,6 +29,19 @@ def stats(values):
     }
 
 
+def same_revision(row):
+    """Only count successful deltas with evidence of an unchanged watermark."""
+    calls = [c for c in row.get("rpcs", []) if c["method"] == "ReadSince"]
+    return (
+        row["result"] == "ok"
+        and row.get("marker_changed") is False
+        and row.get("previous_revision") is not None
+        and row.get("revision") == row["previous_revision"]
+        and bool(calls)
+        and all(c["code"] == "OK" and not c.get("query_error") for c in calls)
+    )
+
+
 class Review:
     def __init__(self, directory):
         self.d = directory
@@ -44,6 +57,7 @@ class Review:
             self.starts.append(start)
             self.ends.append(max(end, self.ends[-1] if self.ends else end))
         self.output = {"publications": len(times), "units": "ms"}
+        self.windows = list(rows(directory, "windows.jsonl"))
 
     def add(self, name, start, end, failed=False, retries=0):
         duration = max(0, end - start) / 1e6
@@ -57,15 +71,50 @@ class Review:
     def scheduler(self):
         roots = []
         phases = [(r["mono_ns"], r["phase"]) for r in rows(self.d, "resources.jsonl")]
+        controls = []
+        for event in rows(self.d, "events.jsonl"):
+            if event.get("kind") not in {"monitor_setup_command", "marker_write"}:
+                continue
+            name = event["command"]
+            if name not in {"load", "begin", "suspend", "resume"}:
+                continue
+            start, end = event["start_ns"], event["end_ns"]
+            controls.append((name, start, end))
+            self.add("command_" + name, start, end, not event.get("success", True))
         times = [t for t, _ in phases]
         settle = next((t for t, phase in phases if phase == "settle"), None)
         check = next(rows(self.d, "after-settle.queries.jsonl"), None)
+        sent = [w for w in self.windows if w["start_ns"] is not None]
+        first = min((w["start_ns"] for w in sent), default=0)
+        last = max((w["end_ns"] for w in sent), default=-1)
         by_phase = defaultdict(list)
         for f in sorted(self.d.glob("observed-*.lag")):
             with f.open() as lines:
                 for line in lines:
                     target, actual = map(int, line.split())
                     self.add("lag", target, actual)
+                    # Classify long ticks once by closed interval intersection.
+                    # This identifies a time window, not the responsible callback.
+                    if controls and actual - target > 250_000_000:
+                        matches = [
+                            name
+                            for name, a, b in controls
+                            if target <= b and a <= actual
+                        ]
+                        label = (
+                            "multiple"
+                            if len(matches) > 1
+                            else next(iter(matches), "outside")
+                        )
+                        self.add("stall_" + label, target, actual)
+                    if sent:
+                        if target < first:
+                            window = "before_monitor"
+                        elif target <= last:
+                            window = "monitor_lag"
+                        else:
+                            window = "after_monitor"
+                        self.add(window, target, actual)
                     if phases:
                         index = max(0, bisect_right(times, target) - 1)
                         by_phase[phases[index][1]].append(max(0, actual - target) / 1e6)
@@ -160,32 +209,84 @@ class Review:
             for key in ("rpc_calls", "reply_bytes"):
                 traffic[name][key] += row[key]
         self.output["query_totals"] = traffic
+
+    def commands(self):
         for row in rows(self.d, "child-receipts.jsonl"):
-            self.add(
-                "child_cli", row["start_ns"], row["end_ns"], row["returncode"] != 0
-            )
-            for call in row["rpcs"]:
+            calls = row["rpcs"]
+            start, end = row["start_ns"], row["end_ns"]
+            failed = row["returncode"] != 0
+            self.add("child_cli", start, end, failed, max(0, len(calls) - 1))
+            if calls:
+                first, last = calls[0]["start_ns"], calls[-1]["end_ns"]
+                if not start <= first <= last <= end:
+                    raise ValueError("inconsistent child timing")
+                self.add("before_rpc", start, first, failed)
+                self.add("after_rpc", last, end, failed)
+            for call in calls:
                 self.add(
                     "child_rpc", call["start_ns"], call["end_ns"], call["code"] != "OK"
                 )
-        for row in rows(self.d, "windows.jsonl"):
+
+    def monitors(self):
+        ledger = Counter()
+        self.output["windows"] = ledger
+        for row in self.windows:
+            ledger["planned"] += 1
             phase = row["phase"]
             if phase.startswith("steady-"):
                 phase = "steady"
+            elif phase.startswith("unchanged-"):
+                phase = "unchanged"
             start = row["start_ns"]
-            if row["expected_failure"]:
-                self.add(
-                    "expected_denial", start, row["end_ns"], row["result"] != "failed"
-                )
+            if start is None:
+                ledger["unsent"] += 1
                 continue
-            if row["action"] == "disconnect":
+            ledger["retries"] += row.get("retries", 0)
+            ledger["resets"] += int(bool(row.get("reset_reason")))
+            if row["expected_failure"]:
+                failed = row["result"] != "failed" or (
+                    row.get("error_code") != "permission_denied"
+                )
+                self.add("expected_denial", start, row["end_ns"], failed)
+                ledger["expected_denials"] += int(not failed)
+                ledger["failures"] += int(failed)
                 continue
             failed = row["result"] != "ok"
-            ready = row.get("summary_ready_ns") or row["end_ns"]
-            self.add(phase, start, ready, failed, row.get("retries", 0))
+            ledger["failures"] += int(failed)
+            if row["action"] == "disconnect":
+                ledger["disconnects"] += 1
+                continue
+            # Charge the entire failed operation even if it had a partial view.
+            ready = row["end_ns"] if failed else row["summary_ready_ns"]
+            retries = row.get("retries", 0)
+            self.add(phase, start, ready, failed, retries)
+            if row["action"] == "open":
+                self.add("planned_open", row["planned_ns"], ready, failed, retries)
+            elif row["action"] == "refresh":
+                if phase == "unchanged":
+                    self.add(
+                        "planned_unchanged", row["planned_ns"], ready, failed, retries
+                    )
+                    if same_revision(row):
+                        self.add("same_revision", start, ready, failed, retries)
+                        self.add(
+                            "planned_equal", row["planned_ns"], ready, failed, retries
+                        )
+                    else:
+                        ledger["unchanged_without_equal_revision"] += 1
+                elif row.get("marker_changed") or failed:
+                    self.add("sparse", start, ready, failed, retries)
+                    self.add(
+                        "planned_sparse", row["planned_ns"], ready, failed, retries
+                    )
+            # For a headless window the marker read begins just after the
+            # root becomes ready. Include validation and any process handoff.
+            view = row.get("view_ready_ns")
+            if view is not None and not row.get("screen_ready_ns") and not failed:
+                self.add("marker_detail_bound", view, row["end_ns"])
             if row.get("screen_ready_ns"):
                 self.add(phase + "-screen", start, row["screen_ready_ns"])
-            for call in row["rpcs"]:
+            for call in row.get("rpcs", []):
                 if call["method"] == "ReadDetail":
                     self.add(
                         "detail_rpc",
@@ -198,6 +299,8 @@ class Review:
         self.scheduler()
         self.resources()
         self.queries()
+        self.commands()
+        self.monitors()
         self.output["groups"] = {
             k: {**stats(v), **self.counts[k]} for k, v in self.measurements.items()
         }

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from native.benches.review import Review, stats
+from native.benches.review import Review, same_revision, stats
 
 
 def test_rank_and_closed_overlap(tmp_path):
@@ -39,6 +39,7 @@ def test_one_blocked_tick_and_expected_denial(tmp_path):
                 end_ns=2,
                 result="failed",
                 expected_failure=True,
+                error_code="permission_denied",
             )
         )
     )
@@ -117,3 +118,127 @@ def test_endurance_reports_pre_probe_state_and_actual_rpc_retries(tmp_path):
     assert version["final_query_leases"] == 1
     assert report["groups"]["summary"]["retries"] == 1
     assert report["query_rpc"]["page_request"]["calls"] == 1
+
+
+def test_monitor_keeps_failed_attempts_distinct_from_unchanged_state(tmp_path):
+    def row(phase, **kw):
+        data = dict(
+            phase=phase,
+            action="refresh",
+            planned_ns=10,
+            start_ns=20,
+            end_ns=100,
+            summary_ready_ns=55,
+            view_ready_ns=80,
+            expected_failure=False,
+            result="ok",
+            revision=9,
+            previous_revision=9,
+            marker_changed=False,
+            rpcs=[],
+        )
+        return data | kw
+
+    windows = [
+        row("cold-open", action="open", result="failed", retries=2),
+        row("unchanged-61-writing-1", rpcs=[dict(method="ReadSince", code="OK")]),
+        row("unchanged", revision=10, screen_ready_ns=90),
+        row("steady-3", marker_changed=True, revision=11),
+        row("checkpoint-sync-1", start_ns=None, end_ns=None, result="not_sent"),
+        row(
+            "scope-denial", expected_failure=True, result="failed", error_code="timeout"
+        ),
+    ]
+    (tmp_path / "windows.jsonl").write_text(
+        "".join(json.dumps(w) + "\n" for w in windows)
+    )
+    (tmp_path / "checkpoint-events.jsonl").write_text(
+        json.dumps(dict(start_lower_ns=91, end_upper_ns=110)) + "\n"
+    )
+    (tmp_path / "observed-3.lag").write_text("10 12\n20 22\n100 101\n102 111\n")
+    (tmp_path / "observed-3.roots").touch()
+    report = Review(tmp_path).report()
+    assert report["groups"]["before_monitor"]["n"] == 1
+    assert report["groups"]["monitor_lag"]["n"] == 2
+    assert report["groups"]["after_monitor"]["n"] == 1
+    assert report["windows"]["failures"] == 2
+    assert report["windows"]["unsent"] == 1
+    assert report["windows"]["unchanged_without_equal_revision"] == 1
+    assert report["groups"]["planned_open@save"]["retries"] == 2
+    assert report["groups"]["cold-open@save"]["failures"] == 1
+    assert report["groups"]["marker_detail_bound@save"]["n"] == 2
+    assert report["groups"]["same_revision"]["n"] == 1
+    assert report["groups"]["planned_equal"]["n"] == 1
+    assert report["groups"]["sparse"]["n"] == 1
+    assert report["groups"]["planned_sparse"]["n"] == 1
+    assert report["groups"]["planned_unchanged"]["n"] == 2
+    assert "unchanged@save" not in report["groups"]
+
+
+def test_cli_and_rpc_have_separate_overlap_windows(tmp_path):
+    data = dict(
+        start_ns=0,
+        end_ns=400_000_000,
+        returncode=0,
+        rpcs=[
+            dict(start_ns=300_000_000, end_ns=305_000_000, code="UNAVAILABLE"),
+            dict(start_ns=310_000_000, end_ns=325_000_000, code="OK"),
+        ],
+    )
+    (tmp_path / "child-receipts.jsonl").write_text(json.dumps(data) + "\n")
+    (tmp_path / "checkpoint-events.jsonl").write_text(
+        json.dumps(dict(start_lower_ns=1, end_upper_ns=1000)) + "\n"
+    )
+    groups = Review(tmp_path).report()["groups"]
+    assert groups["child_cli@save"]["max"] == 400
+    assert groups["child_cli"]["retries"] == 1
+    assert groups["before_rpc@save"]["max"] == 300
+    assert groups["after_rpc"]["max"] == 75
+    assert groups["child_rpc"]["failures"] == 1
+    assert "child_rpc@save" not in groups
+
+
+def test_equal_revision_needs_successful_delta_calls_and_unchanged_marker():
+    call = dict(method="ReadSince", code="OK")
+    row = dict(
+        result="ok", previous_revision=0, revision=0, marker_changed=False, rpcs=[call]
+    )
+    assert same_revision(row)
+    for change in [
+        dict(rpcs=[]),
+        dict(rpcs=[call, call | dict(query_error="invalid_request")]),
+        dict(rpcs=[call | dict(method="ReadPage")]),
+        dict(previous_revision=None, revision=None),
+        dict(result="failed"),
+        dict(marker_changed=True),
+    ]:
+        assert not same_revision(row | change)
+
+
+def test_long_wakeups_keep_ambiguous_and_unmatched_intervals(tmp_path):
+    events = [
+        dict(
+            kind="monitor_setup_command", command="load", start_ns=0, end_ns=300_000_000
+        ),
+        dict(
+            kind="marker_write",
+            command="resume",
+            start_ns=270_000_000,
+            end_ns=600_000_000,
+        ),
+    ]
+    (tmp_path / "events.jsonl").write_text(
+        "".join(json.dumps(e) + "\n" for e in events)
+    )
+    (tmp_path / "observed-7.lag").write_text(
+        "0 260000000\n270000000 560000000\n600000000 950000000\n"
+        "960000000 1250000000\n1260000000 1510000000\n"
+    )
+    (tmp_path / "observed-7.roots").touch()
+    groups = Review(tmp_path).report()["groups"]
+    assert groups["lag"]["n"] == 5
+    assert groups["command_load"]["max"] == 300
+    assert groups["stall_load"]["max"] == 260
+    assert groups["stall_multiple"]["max"] == 290
+    assert groups["stall_resume"]["max"] == 350
+    assert groups["stall_outside"]["n"] == 1
