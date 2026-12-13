@@ -1,0 +1,131 @@
+# M12 service retest with the CLI repair
+
+Run the [frozen CLI build](../tests/performance-revalidation.md#cli-startup-repair)
+`0.1.1.dev364+g568599757` with the [verified artifacts](dispatch-repair.sha256).
+The Python API still starts the service. All measured starts here
+selected Rust service API 3 on CPython 3.14.3, Linux x86-64 under WSL2.
+The [installation checks](../tests/performance-revalidation.md#installed-scenarios-with-the-cli-repair)
+preceded the timed runs. The suite already had bytecode in its environment.
+[Missing bytecode](cli-contention.md#frozen-cli-installation) remains a risk.
+
+## Method
+
+Follow the [same procedure](checkpoint-retest.md#method), including
+the original [commands](service-capacity.md#reproduction) and
+[frozen thresholds](acceptance.md). Use a separate private directory
+per run, one workload at a time. Verify the installed owner, all
+attempts, retries, errors, listener closure, resources and process exit.
+Use [unrounded comparisons](repairs.md#unrounded-latency-checks).
+
+All times below are milliseconds unless labeled otherwise. Use midpoint
+medians and nearest upper ranks. Each Save population is the subset
+that could overlap a file write. A dash means unmeasured. Report
+confirmed containment separately. Loop measurements include loading
+and shutdown. Resource tables give peak usage, minimum availability
+and maximum swap growth. Retention tables report sampled peak / final
+counts before shutdown. The observer holds weak references and samples
+once a second. It cannot detect every transient reference.
+
+## Three live equal-revision runs
+
+The [previous third run](checkpoint-retest.md#repeatability-of-the-live-equal-revision-control)
+missed the 200 ms CLI p95 threshold by 0.661458 ms. Repeat the
+[additional live protocol](joint.md#additional-live-equal-revision-protocol)
+three times with fresh services and four real Shell jobs per service.
+All three reports passed. Each passed 20 comparisons including the
+additional individual detail RPC checks. No required population in
+this control was empty.
+
+| Run | Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Loop | 31837 | 1.424 | 4.123 | 6.251 | 121.269 | 10158 | 1.352 | 3.419 | 6.009 | 114.922 |
+| 1 | First | 4 | 948.323 | 1064.698 | 1064.698 | 1064.698 | 4 | 948.323 | 1064.698 | 1064.698 | 1064.698 |
+| 1 | Detail bound | 114 | 2.250 | 3.967 | 4.694 | 4.784 | 57 | 2.242 | 3.303 | 3.667 | 3.667 |
+| 1 | Detail RPC | 267 | 1.832 | 3.365 | 12.540 | 14.173 | 134 | 1.845 | 2.845 | 7.363 | 12.540 |
+| 1 | Equal | 84 | 6.986 | 10.833 | 12.238 | 12.238 | 48 | 7.081 | 10.762 | 11.111 | 11.111 |
+| 1 | Sparse | 20 | 9.509 | 13.383 | 13.493 | 13.493 | 12 | 9.420 | 13.493 | 13.493 | 13.493 |
+| 1 | Child CLI | 36 | 111.435 | 155.327 | 156.252 | 156.252 | 12 | 112.618 | 127.635 | 127.635 | 127.635 |
+| 1 | Child RPC | 36 | 5.275 | 11.173 | 14.763 | 14.763 | 12 | 5.208 | 7.561 | 7.561 | 7.561 |
+| 2 | Loop | 31433 | 1.410 | 4.131 | 6.286 | 124.979 | 9875 | 1.317 | 3.560 | 5.924 | 103.342 |
+| 2 | First | 4 | 935.462 | 1027.362 | 1027.362 | 1027.362 | 4 | 935.462 | 1027.362 | 1027.362 | 1027.362 |
+| 2 | Detail bound | 114 | 2.212 | 2.867 | 3.102 | 3.296 | 57 | 2.238 | 3.036 | 3.296 | 3.296 |
+| 2 | Detail RPC | 268 | 1.810 | 3.256 | 10.381 | 11.476 | 135 | 1.876 | 2.845 | 11.276 | 11.476 |
+| 2 | Equal | 85 | 6.890 | 10.599 | 11.808 | 11.808 | 48 | 6.515 | 10.565 | 10.825 | 10.825 |
+| 2 | Sparse | 20 | 8.729 | 13.422 | 16.156 | 16.156 | 12 | 8.979 | 13.422 | 13.422 | 13.422 |
+| 2 | Child CLI | 36 | 112.703 | 164.783 | 167.636 | 167.636 | 12 | 118.255 | 127.612 | 127.612 | 127.612 |
+| 2 | Child RPC | 36 | 5.527 | 17.895 | 21.276 | 21.276 | 12 | 5.249 | 8.068 | 8.068 | 8.068 |
+| 3 | Loop | 31529 | 1.407 | 3.938 | 6.264 | 144.250 | 9889 | 1.310 | 3.168 | 5.990 | 90.179 |
+| 3 | First | 4 | 933.100 | 1048.665 | 1048.665 | 1048.665 | 4 | 933.100 | 1048.665 | 1048.665 | 1048.665 |
+| 3 | Detail bound | 114 | 2.374 | 3.077 | 3.988 | 4.106 | 57 | 2.445 | 3.077 | 3.376 | 3.376 |
+| 3 | Detail RPC | 267 | 1.920 | 3.239 | 7.947 | 13.675 | 134 | 2.031 | 3.187 | 7.947 | 13.675 |
+| 3 | Equal | 85 | 7.131 | 11.575 | 14.167 | 14.167 | 48 | 7.174 | 11.905 | 14.167 | 14.167 |
+| 3 | Sparse | 20 | 9.704 | 14.955 | 15.090 | 15.090 | 12 | 10.524 | 14.955 | 14.955 | 14.955 |
+| 3 | Child CLI | 36 | 113.206 | 144.655 | 147.711 | 147.711 | 12 | 115.981 | 131.247 | 131.247 | 131.247 |
+| 3 | Child RPC | 36 | 5.420 | 17.029 | 18.466 | 18.466 | 12 | 5.420 | 8.142 | 8.142 | 8.142 |
+
+The [original run](joint.md#live-equal-revision-results) had a loop
+maximum of 33,357.499 ms overall and 21,285.192 ms in the save subset.
+The worst maxima over these three runs were 144.250 and 114.922 ms.
+The worst CLI p95 was 164.783 ms overall and 131.247 ms during possible
+saves, down from 596.838 and 479.265 ms. The slowest four calls in
+each run were Init. The pre-RPC column includes interpreter startup.
+
+| Run | Command | Before RPC | RPC | After RPC | Total |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | init | 115.061 | 14.763 | 26.428 | 156.252 |
+| 1 | init | 115.997 | 11.133 | 28.196 | 155.327 |
+| 1 | init | 118.237 | 7.767 | 24.303 | 150.307 |
+| 1 | init | 110.958 | 11.173 | 27.712 | 149.843 |
+| 2 | init | 122.007 | 21.276 | 24.354 | 167.636 |
+| 2 | init | 122.408 | 17.895 | 24.480 | 164.783 |
+| 2 | init | 107.737 | 15.928 | 25.997 | 149.662 |
+| 2 | init | 106.973 | 5.516 | 20.144 | 132.633 |
+| 3 | init | 109.777 | 11.108 | 26.826 | 147.711 |
+| 3 | init | 101.588 | 18.466 | 24.600 | 144.655 |
+| 3 | init | 112.679 | 4.585 | 23.345 | 140.610 |
+| 3 | init | 99.890 | 12.110 | 25.581 | 137.581 |
+
+Each run completed all 157 window operations, four disconnects and
+one expected denial. No calls required a retry, reset or rebuild.
+All four scheduled opens and their 244 pages fit inside the first
+write. Of 124 unchanged markers per run only those with the same
+revision count as Equal. Each of the three extra waves put 16 equal
+reads, four changed reads and four Meter calls fully inside writes.
+Only the 12 extra Meter calls were in the CLI save population.
+Each process made exactly one successful RPC.
+
+| Run | Waves | Equal / same markers | Equal inside | Sparse inside | Meter inside | Observed / counted saves | Recovery bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3 | 84 / 124 | 48 | 12 | 12 | 10 / 8 | 81460012 |
+| 2 | 3 | 85 / 124 | 48 | 12 | 12 | 10 / 8 | 81460009 |
+| 3 | 3 | 85 / 124 | 48 | 12 | 12 | 10 / 8 | 81460023 |
+
+The following wall times include client startup. Compare the original
+run with the **first** repeat. Begin still takes seconds to finish
+while the event loop serves other work.
+
+| Command | Runs old / new | Total old | Total new | Median old | Median new | p95 old | p95 new |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| load | 11 / 11 | 192040.370 | 16997.786 | 19238.315 | 1580.806 | 21297.565 | 1740.020 |
+| begin | 1 / 1 | 40538.263 | 7907.145 | 40538.263 | 7907.145 | 40538.263 | 7907.145 |
+| suspend | 3 / 3 | 10452.418 | 559.353 | 3403.021 | 185.692 | 3698.256 | 190.460 |
+| resume | 3 / 3 | 10302.494 | 555.180 | 3437.509 | 186.212 | 3473.843 | 187.731 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 312 | 3754.30 | 261.08 | 25 | 167 | 144 | 26.65 | 796.95 | 0.00 |
+| 2 | 308 | 3714.69 | 183.56 | 25 | 162 | 129 | 26.68 | 796.69 | 0.00 |
+| 3 | 309 | 3762.19 | 183.56 | 25 | 169 | 144 | 26.64 | 796.44 | 0.00 |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 318 | 63 | 1 / 0 | 5 / 0 | 3 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 3 / 0 |
+| 2 | 314 | 61 | 1 / 0 | 5 / 0 | 0 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+| 3 | 315 | 57 | 1 / 0 | 5 / 0 | 1 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 1 / 0 |
+
+The four query leases at the last sample had no retained old root,
+summary snapshot or active capture. All three services closed their
+listeners and exited normally within the resource limits. Verified
+each final checkpoint against the recorded digest and mode 0600.
+Recovery found 104,728 nodes including 100,000 tasks, four completed
+attempts, meter 63 and the resumed marker.
