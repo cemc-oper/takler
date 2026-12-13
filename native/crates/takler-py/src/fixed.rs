@@ -37,6 +37,35 @@ pub(super) struct Fixed {
 }
 
 impl Fixed {
+    fn public_rows(&self, labels: Vec<Label>) -> PyResult<Vec<takler_core::PublicRecord>> {
+        let mut rows = Vec::with_capacity(labels.len());
+        for (path, type_id, root) in labels {
+            if path == "/" {
+                let raw = root.ok_or_else(|| PyValueError::new_err("missing root"))?;
+                let node: SummaryNode = serde_json::from_slice(&raw).map_err(crate::invalid)?;
+                if node.path != path || node.node_kind != "bunch" || node.type_id != type_id {
+                    return Err(PyValueError::new_err("invalid root"));
+                }
+                rows.push(record(node, None)?);
+            } else {
+                if root.is_some() {
+                    return Err(PyValueError::new_err("unexpected host summary"));
+                }
+                let row = self
+                    .root
+                    .node(&path)
+                    .ok_or_else(|| PyValueError::new_err("unbound summary path"))?;
+                let generation = row
+                    .runtime
+                    .flow_state
+                    .as_ref()
+                    .and_then(|f| f.definition_generation.clone());
+                rows.push(record(summary(row, type_id), generation)?);
+            }
+        }
+        Ok(rows)
+    }
+
     fn field(&self, index: usize, name: &str, pos: usize) -> Result<Value, Error> {
         let invalid = || Error::State("invalid fixed field");
         if index == self.count {
@@ -111,36 +140,43 @@ impl Fixed {
         previous: Option<&PublicVersion>,
     ) -> PyResult<PublicVersion> {
         py.detach(|| {
-            let mut rows = Vec::with_capacity(labels.len());
-            for (path, type_id, root) in labels {
-                if path == "/" {
-                    let raw = root.ok_or_else(|| PyValueError::new_err("missing root"))?;
-                    let node: SummaryNode = serde_json::from_slice(&raw).map_err(crate::invalid)?;
-                    if node.path != path || node.node_kind != "bunch" || node.type_id != type_id {
-                        return Err(PyValueError::new_err("invalid root"));
-                    }
-                    rows.push(record(node, None)?);
-                } else {
-                    if root.is_some() {
-                        return Err(PyValueError::new_err("unexpected host summary"));
-                    }
-                    let row = self
-                        .root
-                        .node(&path)
-                        .ok_or_else(|| PyValueError::new_err("unbound summary path"))?;
-                    let generation = row
-                        .runtime
-                        .flow_state
-                        .as_ref()
-                        .and_then(|f| f.definition_generation.clone());
-                    rows.push(record(summary(row, type_id), generation)?);
-                }
-            }
+            let rows = self.public_rows(labels)?;
             let view = match previous {
                 None => ReadVersion::new(revision, rows),
                 Some(prior) => prior.view.update(revision, rows),
             }
             .map_err(PyValueError::new_err)?;
+            Ok(PublicVersion { view })
+        })
+    }
+
+    /// Project an isolated suffix without exporting old host labels.
+    fn append_public(
+        &self,
+        py: Python<'_>,
+        revision: u64,
+        labels: Vec<Label>,
+        previous: &PublicVersion,
+    ) -> PyResult<PublicVersion> {
+        py.detach(|| {
+            let first = self
+                .count
+                .checked_sub(labels.len().saturating_sub(1))
+                .ok_or_else(|| PyValueError::new_err("invalid suffix size"))?;
+            for (i, (path, _, _)) in labels.iter().skip(1).enumerate() {
+                if self
+                    .root
+                    .node_at(first + i)
+                    .is_none_or(|n| n.path.as_ref() != path)
+                {
+                    return Err(PyValueError::new_err("invalid suffix order"));
+                }
+            }
+            let rows = self.public_rows(labels)?;
+            let view = previous
+                .view
+                .append_flow(revision, rows, self.count + 1)
+                .map_err(PyValueError::new_err)?;
             Ok(PublicVersion { view })
         })
     }

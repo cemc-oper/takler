@@ -1,5 +1,5 @@
 //! Immutable preorder index for service readers. Private execution data never
-//! enters the public record type. Structural changes rebuild the index.
+//! enters the public record type. Pure additions can share earlier rows.
 use std::{collections::HashMap, sync::Arc};
 
 const SHARD: usize = 256;
@@ -45,10 +45,53 @@ impl ReadVersion {
         if rows.first().is_none_or(|r| r.path.as_ref() != "/") {
             return Err("missing root");
         }
-        let mut index = HashMap::with_capacity(rows.len());
-        let mut shards: Vec<Arc<Vec<Arc<PublicRecord>>>> = Vec::new();
-        let mut retained = 0;
-        for (i, row) in rows.into_iter().enumerate() {
+        let mut result = Self {
+            revision,
+            changed: 0,
+            index: Arc::new(HashMap::with_capacity(rows.len())),
+            shards: Vec::new(),
+            retained: 0,
+        };
+        result.extend(rows.into_iter())?;
+        Ok(result)
+    }
+
+    /// The writer established that no earlier slot changed. Replace the
+    /// Bunch row and append just the preorder of its new final Flow.
+    pub fn append_flow(
+        &self,
+        revision: u64,
+        rows: Vec<PublicRecord>,
+        expected_len: usize,
+    ) -> Result<Self, &'static str> {
+        let mut rows = rows.into_iter();
+        let root = rows.next().ok_or("missing root")?;
+        if root.path.as_ref() != "/" || self.index.len() + rows.len() != expected_len {
+            return Err("invalid append size or root");
+        }
+        let path = &rows.as_slice().first().ok_or("empty append")?.path;
+        if path
+            .rsplit_once('/')
+            .is_none_or(|(parent, name)| !parent.is_empty() || name.is_empty())
+        {
+            return Err("invalid append root");
+        }
+        let prefix = format!("{path}/");
+        if !rows.as_slice()[1..]
+            .iter()
+            .all(|r| r.path.starts_with(&prefix))
+        {
+            return Err("invalid append subtree");
+        }
+        let mut result = self.update(revision, vec![root])?;
+        result.extend(rows)?;
+        Ok(result)
+    }
+
+    fn extend(&mut self, rows: impl Iterator<Item = PublicRecord>) -> Result<(), &'static str> {
+        let index = Arc::make_mut(&mut self.index);
+        for row in rows {
+            let i = index.len();
             if i > 0 {
                 let parent = row.path.rsplit_once('/').ok_or("invalid path")?.0;
                 if !index.contains_key(if parent.is_empty() { "/" } else { parent }) {
@@ -58,19 +101,14 @@ impl ReadVersion {
             if index.insert(row.path.clone(), i).is_some() {
                 return Err("duplicate path");
             }
-            retained += row.bytes();
-            if i % SHARD == 0 {
-                shards.push(Arc::new(Vec::new()));
+            self.retained += row.bytes();
+            self.changed += 1;
+            if i.is_multiple_of(SHARD) {
+                self.shards.push(Arc::new(Vec::new()));
             }
-            Arc::make_mut(&mut shards[i / SHARD]).push(Arc::new(row));
+            Arc::make_mut(&mut self.shards[i / SHARD]).push(Arc::new(row));
         }
-        Ok(Self {
-            revision,
-            changed: index.len(),
-            index: Arc::new(index),
-            shards,
-            retained,
-        })
+        Ok(())
     }
 
     pub fn update(&self, revision: u64, rows: Vec<PublicRecord>) -> Result<Self, &'static str> {
@@ -127,6 +165,44 @@ mod tests {
             submission_unknown: false,
             flow_generation: None,
         }
+    }
+
+    #[test]
+    fn appended_flow_matches_rebuild_and_isolates_failed_updates() {
+        let mut input = vec![row("/")];
+        input.extend((0..SHARD).map(|i| row(&format!("/f{i}"))));
+        let prior = ReadVersion::new(7, input.clone()).unwrap();
+        input[0].summary = b"updated".as_slice().into();
+        let mut extra = vec![input[0].clone(), row("/extra")];
+        extra.extend((0..SHARD).map(|i| row(&format!("/extra/t{i}"))));
+        input.extend_from_slice(&extra[1..]);
+        let after = prior.append_flow(8, extra.clone(), input.len()).unwrap();
+        let rebuilt = ReadVersion::new(8, input).unwrap();
+        assert!(after.iter().eq(rebuilt.iter()));
+        assert_eq!(after.changed, extra.len());
+        assert_eq!(after.retained, rebuilt.retained);
+        assert!(std::ptr::eq(
+            prior.at(SHARD).unwrap(),
+            after.at(SHARD).unwrap()
+        ));
+        assert!(prior.get("/extra").is_none());
+        assert!(prior.at(0).unwrap().summary.is_empty());
+        assert!(prior.append_flow(8, extra, 1).is_err());
+        for paths in [
+            ["/", "/f0", "/f0/t"],
+            ["/", "/new", "/new/g/t"],
+            ["/", "/new", "/other"],
+            ["/", "/new", "/new"],
+            ["/f0", "/new", "/new/t"],
+            ["/", "/f0/t", "/f0/t/n"],
+        ] {
+            assert!(
+                prior
+                    .append_flow(8, paths.map(row).to_vec(), SHARD + 3)
+                    .is_err()
+            );
+        }
+        assert!(prior.get("/new").is_none());
     }
 
     #[test]

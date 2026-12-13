@@ -357,11 +357,20 @@ def test_staged_append_allows_live_mutation_and_drains_on_cancel(
 
 
 @pytest.mark.parametrize("size", [1, 254, 255, 510, 620])
-def test_append_respects_shard_boundaries_and_preorder(handler, size):
+def test_append_respects_shard_boundaries_and_preorder(handler, size, monkeypatch):
     async def scenario():
         s = handler.scheduler
         assert not (await handler.handle(Command.LOAD, definition(count=size))).flag
-        old = s.version_store.pin()
+        store = s.version_store
+        old = store.pin()
+        projected = []
+        original = store._label
+
+        def label(row):
+            projected.append(row.path)
+            return original(row)
+
+        monkeypatch.setattr(store, "_label", label)
         flow = Flow("new")
         for i in range(265):
             flow.add_task(f"added{i}")
@@ -374,10 +383,64 @@ def test_append_respects_shard_boundaries_and_preorder(handler, size):
         )
         assert all(version.node(p) is old.node(p) for p in old.index if p != "/")
         assert [row.path for row in version.iter_nodes()] == list(version.index)
+        assert projected == ["/", "/new", *(f"/new/added{i}" for i in range(265))]
+        assert version.native.changed in {266, 267}
+        assert old.native.revision < version.native.revision
+        with pytest.raises(KeyError):
+            old.native.state("/new")
+        store.rebuild(state_version=version.state_version)
+        rebuilt = store.pin()
+        assert rebuilt.retained_bytes == version.retained_bytes
+        assert rebuilt.native.retained == version.native.retained
+        assert rebuilt.native.upserts(list(version.index)) == version.native.upserts(
+            list(version.index)
+        )
+        assert rebuilt.nodes == version.nodes and rebuilt.secrets == version.secrets
         assert all(
             len(rows) == len(private)
             for rows, private in zip(version.nodes, version.secrets, strict=True)
         )
+
+    asyncio.run(scenario())
+
+
+def test_older_fixed_reader_falls_back_and_new_one_rejects_bad_order(
+    handler, monkeypatch
+):
+    from takler.serialization import version
+
+    class EarlierFixed:
+        def __init__(self, source):
+            self.source = source
+
+        def __getattr__(self, name):
+            if name == "append_public":
+                raise AttributeError(name)
+            return getattr(self.source, name)
+
+    async def scenario():
+        server = handler.scheduler
+        store = server.version_store
+        assert not (await handler.handle(Command.LOAD, definition())).flag
+        old = store.pin()
+        original = version.reader
+        monkeypatch.setattr(
+            version, "reader", lambda core: EarlierFixed(original(core))
+        )
+        flow = Flow("extra")
+        flow.add_task("t")
+        assert not (await handler.handle(Command.LOAD, encoded(flow))).flag
+        new = store.pin()
+        assert new.native.changed == len(new.index)
+        source = server.core_backend.tree.core.pin()
+        labels = [store._label(new.node(p)) for p in ("/", "/extra", "/extra/t")]
+        generated = source.append_public(new.state_version, labels, old.native)
+        assert generated.retained == new.native.retained
+        assert generated.upserts(list(new.index)) == new.native.upserts(list(new.index))
+        labels[1:] = reversed(labels[1:])
+        with pytest.raises(ValueError, match="suffix order"):
+            source.append_public(new.state_version, labels, old.native)
+        assert store.pin() is new
 
     asyncio.run(scenario())
 

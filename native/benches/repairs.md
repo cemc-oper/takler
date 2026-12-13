@@ -265,3 +265,28 @@ and Clippy with warnings denied.
 
 Six individual Loads still exceeded 50 ms of lag on the repeat.
 The last public version build took 129.719 ms on the worker.
+
+## Extending the public version
+
+On an isolated append the writer supplies the refreshed Bunch summary and
+the labels of the added Flow. The fixed Rust reader checks slot order and
+subtree membership. A new public version shares earlier records, with
+an independent path index. Retained bytes include the updated metadata,
+root and suffix, and the new public charge replaces the previous charge.
+This changes neither the memory limit nor the exposed schema. Earlier
+API 3 wheels without the additional method still rebuild the projection.
+
+On the same 56-file diagnostic, 50 Loads took 22,548.269 ms in total.
+The last version build took 11.284 ms. Its label list excludes the
+old Flows. The median of the maximum lags per Load was 20.225 ms and
+the worst remained 141.279 ms. Six Loads saw a generation 1 collection
+over 50 ms. No process-wide collection setting changed for this repair.
+
+The [boundary tests](../tests/python/test_background_load.py) compare
+every public upsert and generation, the private rows, secrets and
+retention charges to a fresh build. They also cover a simulated older
+reader and rejected slot order. The [core tests](../crates/takler-core/src/version.rs)
+check sharing and reject invalid sizes, duplicate paths and invalid
+subtrees. The workspace passed 88 Rust tests and the selected Python
+serialization and writer suite passed 136 tests. Formatting, Ruff and
+Clippy passed.

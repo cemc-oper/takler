@@ -876,6 +876,29 @@ class VersionStore:
             row.summary if row.path == "/" else None,
         )
 
+    @staticmethod
+    def _append_cost(old, rows, secrets, metadata):
+        # The Bunch and the new suffix are the only new rows. The previous
+        # native charge is replaced by _make_version after projection.
+        retained = (
+            old.retained_bytes
+            + len(metadata[0])
+            - len(old.server_state)
+            + len(metadata[1])
+            - len(old.source_address)
+            - _row_bytes(old.nodes[0][0], old.secrets[0][0])
+            + _row_bytes(rows[0][0], secrets[0][0])
+        )
+        candidates = [rows[0][0]]
+        start, offset = divmod(len(old.index), SHARD_NODES)
+        for i in range(start, len(rows)):
+            for j in range(offset, len(rows[i])):
+                row = rows[i][j]
+                retained += _row_bytes(row, secrets[i][j])
+                candidates.append(row)
+            offset = 0
+        return retained, candidates
+
     def _make_version(
         self,
         rows: tuple[tuple[FrozenNode, ...], ...],
@@ -885,11 +908,20 @@ class VersionStore:
         retained_bytes: int | None = None,
         updates=None,
         metadata=None,
+        appended_from: StateVersion | None = None,
     ) -> StateVersion:
         server_state, source_address = (
             metadata if metadata is not None else self._root_metadata()
         )
         retained = retained_bytes
+        extension = None
+        if appended_from is not None and appended_from.native is not None:
+            # API 3 wheels predating append_public rebuild the public index.
+            extension = getattr(reader(self._tree.core), "append_public", None)
+            if extension is not None:
+                retained, candidates = self._append_cost(
+                    appended_from, rows, secrets, (server_state, source_address)
+                )
         if retained is None:
             retained = len(server_state) + len(source_address)
             for shard, private in zip(rows, secrets, strict=True):
@@ -900,7 +932,10 @@ class VersionStore:
         native = None
         if self.native_version is not None:
             previous = self.current.native if updates is not None else None
-            if previous is not None:
+            if extension is not None:
+                previous = appended_from.native
+                retained -= previous.retained
+            elif previous is not None:
                 retained -= previous.retained
                 candidates = [
                     row
@@ -914,8 +949,8 @@ class VersionStore:
             # Custom rows without a validated projection still support
             # private checkpoints and retain the original query validation.
             if all(row.summary_encoding is not None for row in candidates):
-                source = reader(self._tree.core)
-                native = source.public(
+                project = extension or reader(self._tree.core).public
+                native = project(
                     state_version, [self._label(row) for row in candidates], previous
                 )
                 retained += native.retained
@@ -1095,6 +1130,7 @@ class VersionStore:
                         MappingProxyType(index),
                         revision,
                         metadata=metadata,
+                        appended_from=old if append_only else None,
                     )
                 # A copied fixed_fields context expires on exit. Keep the pin
                 # alive until the worker stops using it even on cancellation.
