@@ -24,6 +24,7 @@ def install():
         last = None
         timer = None
         service = scheduler.query_service
+        full = service.full_snapshots
         with (
             (home / f"{name}.lag").open("x") as lag,
             (home / f"{name}.roots").open("x") as roots,
@@ -43,7 +44,9 @@ def install():
                         live[id(version)] = version
                     current = int(version is not None)
                     roots.write(
-                        f"{t} {sampled} {len(live) - current} {len(service._snapshots)} {len(service._captures)}\n"
+                        f"{t} {sampled} {len(live) - current} {len(service._snapshots)} "
+                        f"{len(service._captures)} {len(service._query_leases)} "
+                        f"{len(full._leases)} {full._waiting} {service._reserved}\n"
                     )
                     roots.flush()
                     last = t

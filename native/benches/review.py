@@ -58,6 +58,8 @@ class Review:
         roots = []
         phases = [(r["mono_ns"], r["phase"]) for r in rows(self.d, "resources.jsonl")]
         times = [t for t, _ in phases]
+        settle = next((t for t, phase in phases if phase == "settle"), None)
+        check = next(rows(self.d, "after-settle.queries.jsonl"), None)
         by_phase = defaultdict(list)
         for f in sorted(self.d.glob("observed-*.lag")):
             with f.open() as lines:
@@ -70,18 +72,25 @@ class Review:
             with f.with_suffix(".roots").open() as lines:
                 samples = [tuple(map(int, r.split())) for r in lines]
             if samples:
-                roots.append(
-                    dict(
-                        samples=len(samples),
-                        seen=samples[-1][1],
-                        peak_predecessors=max(s[2] for s in samples),
-                        final_predecessors=samples[-1][2],
-                        peak_snapshots=max(s[3] for s in samples),
-                        final_snapshots=samples[-1][3],
-                        peak_captures=max(s[4] for s in samples),
-                        final_captures=samples[-1][4],
-                    )
-                )
+                names = ("predecessors", "snapshots", "captures")
+                # Earlier runs recorded only the three root counters.
+                if len(samples[0]) == 9:
+                    names += ("query_leases", "full_leases", "full_waiting", "reserved")
+                if any(len(s) != len(names) + 2 for s in samples):
+                    raise ValueError("inconsistent root samples")
+                root = dict(samples=len(samples), seen=samples[-1][1])
+                for index, name in enumerate(names, start=2):
+                    root["peak_" + name] = max(s[index] for s in samples)
+                    root["final_" + name] = samples[-1][index]
+                # The final validation read creates a fresh lease. Inspect
+                # the last quiet sample before it, without counting shutdown.
+                if settle is not None and check is not None:
+                    quiet = [s for s in samples if settle <= s[0] < check["start_ns"]]
+                    if quiet:
+                        root["settled"] = dict(zip(names, quiet[-1][2:], strict=True))
+                        root["quiet_samples"] = len(quiet)
+                        root["quiet_lead_ms"] = (check["start_ns"] - quiet[-1][0]) / 1e6
+                roots.append(root)
         self.output["versions"] = roots
         self.output["lag_by_phase"] = {
             phase: {**stats(costs), "over_250ms": sum(cost > 250 for cost in costs)}
@@ -106,6 +115,15 @@ class Review:
                 ]
             },
         }
+        host = list(rows(self.d, "host-resources.jsonl"))
+        if host:
+            self.output["host"] = {
+                "samples": len(host),
+                "min_available_bytes": min(r["available_bytes"] for r in host),
+                "min_disk_free_bytes": min(r["disk_free_bytes"] for r in host),
+                "peak_swap_growth_bytes": max(r["swap_used_bytes"] for r in host)
+                - host[0]["swap_used_bytes"],
+            }
         self.output["phase_medians"] = {
             phase: [
                 median(r[key] for r in resources if r["phase"] == phase)
@@ -117,10 +135,28 @@ class Review:
 
     def queries(self):
         traffic = defaultdict(Counter)
+        rpc = defaultdict(Counter)
+        retries = Counter()
+        for call in rows(self.d, "*.rpc.jsonl"):
+            counts = rpc[call["kind"]]
+            counts["calls"] += 1
+            counts["errors"] += int(call["result"] != "ok")
+            counts["retries"] += call["retries"]
+            retries[call["operation"]] += call["retries"]
+        self.output["query_rpc"] = rpc
         for row in rows(self.d, "*.queries.jsonl"):
             group = row["phase"] + "/" if row["phase"].startswith("measure-") else ""
             name = group + row["mode"]
-            self.add(name, row["start_ns"], row["end_ns"], row["result"] != "ok")
+            self.add(
+                name,
+                row["start_ns"],
+                row["end_ns"],
+                row["result"] != "ok",
+                retries[row["id"]],
+            )
+            if row.get("cancelled"):
+                traffic[name]["cancelled"] += 1
+                traffic[name]["cancelled_complete"] += int(row.get("complete", False))
             for key in ("rpc_calls", "reply_bytes"):
                 traffic[name][key] += row[key]
         self.output["query_totals"] = traffic
