@@ -547,3 +547,22 @@ All three runs produced the four direct job records and the expected
 16 fault outcomes within 27 seconds. The skips match the previous
 campaign, including the twelve that need G0. After each successful
 exit no process retained the test directory as its output destination.
+
+### Installed scenarios with the CLI repair
+
+The [unchanged cases](#installed-scenarios) produced 45 successful
+reports without a second attempt. Checked every service log for
+`0.1.1.dev364+g568599757`, both installed extensions, API 3 and
+`owner rust takler_core_native.LiveCore`. All 47 starts matched.
+
+| Profile | Reports | Verified boots | QRY-002 s |
+| --- | ---: | ---: | ---: |
+| Offline | 5 | 0 | — |
+| Local Python/gRPC | 32 | 38 | 125.85 |
+| Local Go/HTTP | 8 | 9 | 125.94 |
+
+Both long sessions expired and reconnected. Before starting the
+capacity workloads, rechecked all 14 artifacts, 130 application
+source files, 135 installed files in each environment and 13 frozen
+inputs. Switched the private launcher to the same `--sample` mode
+used for the earlier capacity runs.
