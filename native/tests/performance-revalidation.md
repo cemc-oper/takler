@@ -492,3 +492,28 @@ HTTP-only skip. Across 18 live combinations the receivers decoded
 48 native pages and 24 Python pages with zero fallback. Three lifespan
 cancellations occurred after the reference server's stop message.
 Neither current selection produced a traceback.
+
+### Installation and recovery with the CLI repair
+
+Repeat [installation and recovery](#installation-and-recovery).
+The last two columns give gaps in milliseconds between the durable
+capture and the unsaved receipt on separate local failure fixtures.
+
+| CPython | Installation | Rollback | Bidirectional | Crash gap | Failed save gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3.11.15 | 16 | 20 | 6 | 2531.129 | 873.969 |
+| 3.12.3 | 16 | 20 | 6 | 922.353 | 970.562 |
+| 3.13.12 | 16 | 20 | 6 | 817.069 | 899.431 |
+| 3.14.3 | 16 | 20 | 6 | 1063.266 | 1048.293 |
+
+All 64 installation checks and 104 handoffs had the expected outcomes.
+The 16 missing or incompatible Core selections were rejected before
+accepting writes. Each of the 28 real Shell jobs used one unique
+attempt. Twenty-four completed and four fixtures refused recovery
+with both files damaged. All 168 saved files and copies retained
+mode 0600. These times describe the potential loss of recent
+updates on the injected failure paths.
+Functional checks ran concurrently with part of the matrix.
+The 3.11 crash gap of 2,531.129 ms was larger than the earlier
+908.289 ms. The fixture is a recovery check. It establishes no
+recovery time or loss bound for a deployment.
