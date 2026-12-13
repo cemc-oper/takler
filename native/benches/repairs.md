@@ -568,3 +568,12 @@ of five fresh runs with `fb6b59234e73`. All four direct concurrency
 cases also passed in 12 fresh runs. With both socket regressions added,
 the installed native selection passed 232 tests. These barrier tests
 establish ordering and consistency. They do not measure latency.
+
+## Capacity after the query repair
+
+The [repeat on the installed pair](capacity-retest.md#repeat-on-the-query-repair)
+passed all five workload checks including the full two-hour run.
+The 100k halted build and ten-cycle monitor had whole-run loop maxima
+of 170.634 and 133.306 ms. The latter had 52 successful child commands
+at 182.955 ms p95, with none overlapping a save. The earlier failed
+warmup and the revised run are reported separately.

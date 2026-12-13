@@ -271,3 +271,89 @@ changed. The headless detail bound includes validation and handoff
 after the view was ready. First paint is the actual screen time
 from opening the Textual window. Only the loop has a measured save
 population in this small run.
+
+### CAP-004 ten cycles with 100,000 tasks
+
+All 65 scheduled actions ran, including four disconnects and an expected
+denial. There were no retries, resets, missed windows or unexpected
+errors. The monitor observed 23 publications, of which 21 qualified
+after loading and before recovery. Restore verified the 81,459,927-byte
+checkpoint, 11 Flows, 4,716 containers, 100,000 tasks, the suspended
+marker, four completed attempts and meter 10.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 69817 | 1.312 | 2.269 | 5.747 | 133.306 | 21981 | 1.225 | 2.153 | 4.894 | 95.551 |
+| Loop in windows | 60558 | 1.296 | 2.194 | 2.344 | 8.520 | 19297 | 1.208 | 2.102 | 2.203 | 2.766 |
+| Scheduled first summary | 4 | 1570.837 | 1609.804 | 1609.804 | 1609.804 | 0 | — | — | — | — |
+| Textual first paint | 1 | 1248.553 | 1248.553 | 1248.553 | 1248.553 | 0 | — | — | — | — |
+| Marker detail bound | 45 | 2.482 | 4.332 | 14.711 | 14.711 | 0 | — | — | — | — |
+| Scheduled equal | 4 | 8.689 | 10.898 | 10.898 | 10.898 | 0 | — | — | — | — |
+| Scheduled sparse | 48 | 9.372 | 13.702 | 15.196 | 15.196 | 0 | — | — | — | — |
+| Expected denial | 1 | 6.876 | 6.876 | 6.876 | 6.876 | 0 | — | — | — | — |
+| Child CLI | 52 | 128.539 | 182.955 | 189.393 | 189.393 | 0 | — | — | — | — |
+| Before first RPC | 52 | 102.777 | 136.027 | 144.067 | 144.067 | 0 | — | — | — | — |
+| Child RPC | 52 | 5.046 | 8.076 | 12.798 | 12.798 | 0 | — | — | — | — |
+| After last RPC | 52 | 19.460 | 34.509 | 39.088 | 39.088 | 0 | — | — | — | — |
+
+All 52 child commands succeeded with exactly one gRPC call each. The
+CLI p95 fell from 478.823 to 182.955 ms and the maximum from 616.146
+to 189.393 ms. The loop maximum fell from 31,580.700 to 133.306 ms
+overall and from 3,153.250 to 8.520 ms between the first and last
+window operations. The whole-run p99 rose from 2.326 to 5.747 ms.
+Scheduled first summary p95 rose from 1,424.475 to 1,609.804 ms.
+Both remain within the original limits. No CLI or measured window
+read intersected a save. Those subsets remain unmeasured here.
+
+The following control totals sum the original command intervals from
+`events.jsonl`, including the client. The comparison uses the
+[previous ten-cycle run](joint.md#cap-004-100k-with-ten-steady-cycles).
+A long command can yield to the loop throughout its execution.
+Control durations do not measure loop stalls or child CLI latency.
+
+| Control | Count | Old total s | New total s | Old max ms | New median ms | New p95 / p99 / max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| load | 11 | 192.511 | 16.552 | 21189.646 | 1570.930 | 1695.143 |
+| begin | 1 | 38.165 | 8.041 | 38164.807 | 8041.259 | 8041.259 |
+| suspend | 7 | 23.372 | 1.362 | 3530.395 | 194.569 | 204.120 |
+| resume | 6 | 19.850 | 1.150 | 3576.916 | 189.243 | 203.135 |
+
+## Resource and retention checks on the corrected pair
+
+All five corrected runs passed their original scenario checks and
+released the listening port after a normal exit. No server log recorded
+a traceback, callback exception or error. The tables use sampled
+owned-process peaks, available memory and disk minima, and increases
+in swap use from the first monitor sample. Owned RSS can include shared
+pages multiple times. All five met the [resource gates](acceptance.md).
+Only the monitors measure disk and swap here.
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 001 | 194 | 1946.48 | 287.23 | 4 | 60 | 46 | 28.34 | — | — |
+| 002 | 117 | 325.67 | 3.44 | 24 | 137 | 74 | 29.98 | — | — |
+| 003 | 7117 | 543.24 | 61.99 | 25 | 146 | 107 | 29.84 | — | — |
+| 004 small | 21 | 321.68 | 0.01 | 11 | 103 | 76 | 29.97 | 800.88 | 0.00 |
+| 004 100k | 688 | 3541.02 | 185.51 | 22 | 138 | 98 | 26.81 | 800.62 | 0.00 |
+
+The [observer](observe.py) used two files per service, an absolute
+timer and weak references, including 22,248,211 bytes of observation
+files in CAP-003. Its time and storage are charged to the run.
+Seen counts sampled root identities. Peak / last pairs follow.
+The worker counter includes executing and waiting work. One-second
+snapshots may miss short-lived roots and peaks. Recent query leases
+can survive the last live sample. Only the settled sample from
+CAP-003 tests their natural expiry before the final probe.
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 001 | 198 | 60 | 1 / 0 | 2 / 1 | 0 / 0 | 1 / 1 | 1 / 0 | 1 / 0 | 0 / 0 |
+| 002 | 120 | 32 | 1 / 0 | 24 / 24 | 1 / 0 | 1 / 1 | 1 / 0 | 1 / 0 | 1 / 0 |
+| 003 | 7296 | 1899 | 1 / 0 | 27 / 1 | 1 / 0 | 1 / 1 | 2 / 0 | 1 / 0 | 1 / 0 |
+| 004 small | 22 | 9 | 0 / 0 | 17 / 17 | 0 / 0 | 8 / 8 | 0 / 0 | 0 / 0 | 0 / 0 |
+| 004 100k | 696 | 126 | 1 / 0 | 5 / 0 | 0 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+The first CAP-003 failure remains in the campaign record. Five
+successful repeats do not fill the missing read and child overlap
+populations in the ten-cycle monitor. These require the separate
+[checkpoint probes](candidate.md#workloads-and-decision).
