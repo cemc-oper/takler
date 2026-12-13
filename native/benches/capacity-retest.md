@@ -184,3 +184,58 @@ and 420 full RPCs. Loop lag met both thresholds. The save subset has
 only 49 observations, so its p99 equals its maximum. The final sample
 included 24 summary snapshots and one query lease. Individual CLI
 timings are unavailable in the unmodified CAP-002 and CAP-003 runs.
+
+### CAP-003
+
+One uninterrupted run covered 7,200.0003 s of mixed traffic, including
+600 s of warmup. The final probe began 7,335.093 s after the work
+started. The 240 rounds produced 960 distinct Shell attempts and 1,920
+meter updates, with all 3,840 child commands successful. The service
+published 365 checkpoints through settling. Both process concurrency
+bounds were four.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 733237 | 1.215 | 2.178 | 2.331 | 31.121 | 3963 | 1.165 | 2.147 | 2.311 | 30.897 |
+| Summary | 3600 | 7.499 | 14.965 | 21.973 | 40.311 | 22 | 7.472 | 19.634 | 19.854 | 19.854 |
+| Full stream | 3599 | 77.284 | 101.442 | 114.166 | 155.228 | 37 | 78.311 | 100.108 | 101.801 | 101.801 |
+| Slow cancellation | 48 | 2018.921 | 2024.269 | 2032.027 | 2032.027 | 5 | 2019.649 | 2023.404 | 2023.404 | 2023.404 |
+
+Both normal readers completed 3,599 reads apiece. The 3,600th summary
+is the final probe after settling. The 48 slow readers cancelled after
+the configured two-second pause without claiming completion. All
+normal reads and intentional cancellations had zero failed or retried
+RPCs. No reader saw `state_changing`. There were no loop delays over
+250 ms, including during saves. The largest lag was 31.121 ms in warmup.
+
+| Read | RPCs | Reply bytes |
+| --- | ---: | ---: |
+| summary | 3600 | 404605531 |
+| full | 25193 | 2779770208 |
+| slow | 144 | 7506328 |
+
+| Phase | n | Median | p95 | p99 | Max | Over 250 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| settle | 13696 | 1.283 | 2.194 | 2.327 | 4.364 | 0 |
+| setup | 129 | 1.426 | 6.249 | 9.266 | 11.953 | 0 |
+| steady | 659502 | 1.211 | 2.176 | 2.329 | 30.529 | 0 |
+| warmup | 59910 | 1.234 | 2.191 | 2.351 | 31.121 | 0 |
+
+The first and last 600 s windows within the steady phase contained
+581 and 588 samples, with median timestamps 1.666698 h apart.
+Recomputed the medians and slope from raw one-second resource samples.
+
+| Measure | First | Last | Change | Limit |
+| --- | ---: | ---: | ---: | ---: |
+| Owned RSS MiB | 266.348 | 296.473 | +18.075 MiB/h | 64 MiB/h |
+| FDs | 62 | 62 | 0 | 32 |
+| Threads | 50 | 50 | 0 | 32 |
+
+There were 134 quiet samples after entering the 135 s settling
+interval and before the last query. The last one, 419.260 ms before
+that probe, showed zero predecessors, summary snapshots, query and
+full leases, in-flight captures, waiters and reservations.
+The final summary created a new snapshot and lease. Shutdown returned
+zero with the port released and no forced cleanup. These sampled
+observations support two hours of this load. Longer retention is
+unmeasured.
