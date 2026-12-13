@@ -39,7 +39,7 @@ def test_large_snapshot_gc_setting_is_restored_on_release(monkeypatch):
             first = await service.page(request)
             second = await service.page(request)
             assert not first.complete and not second.complete
-            assert current[0] == (2000, 1000, 0)
+            assert current[0] == (16_000, 1000, 0)
 
             cancelled = await service.cancel(
                 CancelFullSnapshotRequest(
@@ -50,7 +50,7 @@ def test_large_snapshot_gc_setting_is_restored_on_release(monkeypatch):
                 )
             )
             assert cancelled.cancelled
-            assert current[0] == (2000, 1000, 0)
+            assert current[0] == (16_000, 1000, 0)
             service.close()
             assert current[0] == (2000, 10, 0)
 
@@ -91,6 +91,33 @@ def test_large_snapshot_gc_setting_is_restored_on_release(monkeypatch):
             service.close()
 
     asyncio.run(run())
+
+
+def test_incremental_gc_respects_disabled_and_explicit_settings(monkeypatch):
+    current = [(0, 10, 0)]
+    monkeypatch.setattr(snapshot_module, "_has_incremental_gc", lambda: True)
+    monkeypatch.setattr(snapshot_module.gc, "isenabled", lambda: True)
+    monkeypatch.setattr(snapshot_module.gc, "get_threshold", lambda: current[0])
+    monkeypatch.setattr(
+        snapshot_module.gc,
+        "set_threshold",
+        lambda *values: current.__setitem__(0, values),
+    )
+    for settings in [(0, 10, 0), (2000, 2000, 0)]:
+        current[0] = settings
+        assert not snapshot_module._acquire_large_snapshot_gc()
+        assert current[0] == settings
+
+    current[0] = (24_000, 10, 30)
+    assert snapshot_module._acquire_large_snapshot_gc()
+    try:
+        assert current[0] == (24_000, 1000, 30)
+    finally:
+        snapshot_module._release_large_snapshot_gc()
+    assert current[0] == (24_000, 10, 30)
+    monkeypatch.setattr(snapshot_module, "_has_incremental_gc", lambda: False)
+    assert not snapshot_module._acquire_large_snapshot_gc()
+    assert current[0] == (24_000, 10, 30)
 
 
 def test_full_snapshot_keeps_one_version_across_pages_and_cancellation():

@@ -398,3 +398,35 @@ in the named-file comparison and the effect on service latency remains
 unproved. Keep the durable publication and logging policies unchanged.
 The [four regression cases](../tests/python/test_writeback_bench.py)
 check partial, exact and unsplit sync boundaries and failure cleanup.
+
+## Reducing automatic collections between large pages
+
+Two of three standard development trials exceeded the supplemental
+250 ms loop limit. The maxima were 254.721, 103.400 and 258.413 ms.
+The third interval overlapped a 265.442 ms generation 1 collection in
+CPython 3.14.3. The first trial had no collection trace.
+One wide trial that suppressed only the explicit young collections
+failed to improve the tail. Its longest automatic collection coincided
+with 246.732 ms of lag. Retain the per-page young collection.
+
+On CPython 3.14.0 through 3.14.4, for streams selecting at least 50,000
+paths, the [existing GC adjustment](../../src/takler/server/full_snapshot.py)
+also leaves space for 16,000 net allocations between automatic scans.
+The allocation threshold and old-generation setting are process-wide.
+The change applies to both state owners during large reads. Disabled
+automatic GC, larger allocation thresholds and an already high old
+threshold are respected. The last large reader releases the adjustment
+on completion, cancellation, expiry or shutdown. A later setting chosen
+by the application takes precedence. No byte, lease or time limit changed.
+
+An initial 100,000-task control with the proposed setting recorded
+92.882 ms maximum lag for standard fields and 186.127 ms for wide fields.
+The corresponding peak RSS values were 2,320.59 and 4,021.27 MiB through
+recovery in the host process. The [lifecycle tests](../../tests/integration/server/test_full_snapshot.py)
+and focused snapshot, transport, client and instrumentation checks
+passed 84 cases.
+
+In the non-injected repeats, all three standard maxima were under
+92 ms and the two wide maxima were under 192 ms. The longest observed
+generation 1 collection during the active checks was 0.002 ms.
+Generation 0 work still accounted for about 190 ms on the wide tree.

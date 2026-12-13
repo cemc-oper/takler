@@ -53,6 +53,7 @@ MAX_FIELD_BYTES = 16 * 1024 * 1024
 BLOB_THRESHOLD = 32_768
 CHUNK_BYTES = 65_536
 GC_TUNE_MIN_PATHS = 50_000
+GC_TUNE_ALLOCATIONS = 16_000
 GC_TUNE_OLD_SCAN = 1000
 
 _gc_tune_lock = threading.Lock()
@@ -70,7 +71,7 @@ def _has_incremental_gc() -> bool:
 
 
 def _acquire_large_snapshot_gc() -> bool:
-    """Use smaller old-generation scan steps while a large stream is active."""
+    """Limit automatic scans between explicit young collections on large pages."""
     global _gc_tune_users, _gc_tune_previous, _gc_tune_applied
     if not _has_incremental_gc() or not gc.isenabled():
         return False
@@ -79,9 +80,12 @@ def _acquire_large_snapshot_gc() -> bool:
             _gc_tune_users += 1
             return True
         previous = gc.get_threshold()
-        if previous[1] >= GC_TUNE_OLD_SCAN:
+        if previous[0] == 0 or previous[1] >= GC_TUNE_OLD_SCAN:
             return False
-        applied = (previous[0], GC_TUNE_OLD_SCAN, previous[2])
+        # Building and decoding a page in one interpreter can trigger several
+        # incremental scans before the worker's next young collection. Leave
+        # room for both readers without lowering a larger host threshold.
+        applied = (max(previous[0], GC_TUNE_ALLOCATIONS), GC_TUNE_OLD_SCAN, previous[2])
         gc.set_threshold(*applied)
         _gc_tune_previous = previous
         _gc_tune_applied = applied
