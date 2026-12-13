@@ -185,3 +185,65 @@ All 24 commands ran once with matching identity and a successful RPC.
 The service stopped normally. The 81,460,021-byte file passed digest
 and permission checks. Recovery verified the 104,728 nodes, four
 completed attempts, meter 3 and the resumed marker.
+
+## Full streams during saves and job updates
+
+Use the [fifth reader](joint-retest.md#full-stream-during-real-child-reports)
+with `--full-stream`. Three complete streams fit inside three
+checkpoint writes. Each verified a stable view of 104,728 nodes,
+all four worker identities, the prior Meter values and the completion
+proof. All 389 RPCs per stream succeeded, including capability and
+cancellation. All 12 extra Meter calls and 60 scheduled refreshes,
+including their RPCs, fit inside the write and between the first
+and last full page replies.
+
+| Meter | Prior | Write ms | Stream ms | Pages inside / all | Commands | Refreshes | Record bytes | Reply bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 61 | 3 | 10479.037 | 9706.313 | 387 / 387 | 4 | 20 | 60261763 | 60627695 |
+| 62 | 61 | 10321.869 | 6114.719 | 387 / 387 | 4 | 20 | 60261773 | 60627705 |
+| 63 | 62 | 9922.962 | 6255.794 | 387 / 387 | 4 | 20 | 60261771 | 60627703 |
+
+All 157 operations completed, including four disconnects and one
+expected denial. No retry, reset or unexpected failure occurred.
+All four scheduled opens with their 244 pages fit inside the initial
+write. Three changed waves qualified on three attempts. Twelve of
+20 changed refreshes and 48 of 84 equal-revision refreshes completed
+inside writes. The other 40 unchanged markers had a newer revision.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 31431 | 1.376 | 4.869 | 6.303 | 138.407 | 9743 | 1.235 | 5.092 | 6.218 | 82.841 |
+| Loop in windows | 18434 | 1.290 | 2.342 | 5.652 | 7.610 | 6255 | 1.166 | 4.233 | 6.134 | 7.610 |
+| Scheduled first summary | 4 | 919.857 | 1027.059 | 1027.059 | 1027.059 | 4 | 919.857 | 1027.059 | 1027.059 | 1027.059 |
+| Textual first paint | 1 | 1350.707 | 1350.707 | 1350.707 | 1350.707 | 1 | 1350.707 | 1350.707 | 1350.707 | 1350.707 |
+| Marker detail bound | 114 | 2.486 | 4.581 | 6.237 | 8.137 | 57 | 2.766 | 5.837 | 8.137 | 8.137 |
+| Detail RPC | 268 | 1.813 | 3.755 | 11.085 | 14.389 | 135 | 1.805 | 4.576 | 11.085 | 12.734 |
+| Unchanged marker | 124 | 7.400 | 23.627 | 26.792 | 27.354 | 60 | 8.386 | 25.513 | 27.354 | 27.354 |
+| Scheduled equal | 84 | 7.214 | 25.039 | 27.354 | 27.354 | 48 | 8.386 | 26.252 | 27.354 | 27.354 |
+| Scheduled sparse | 20 | 10.169 | 96.618 | 101.159 | 101.159 | 12 | 10.934 | 101.159 | 101.159 | 101.159 |
+| Catch-up | 4 | 8.529 | 12.728 | 12.728 | 12.728 | 0 | — | — | — | — |
+| Expected denial | 1 | 7.929 | 7.929 | 7.929 | 7.929 | 0 | — | — | — | — |
+| Child CLI | 36 | 111.537 | 147.807 | 153.314 | 153.314 | 12 | 125.173 | 138.021 | 138.021 | 138.021 |
+| Before first RPC | 36 | 88.667 | 109.954 | 110.055 | 110.055 | 12 | 101.768 | 109.954 | 109.954 | 109.954 |
+| Child RPC | 36 | 5.200 | 15.681 | 22.488 | 22.488 | 12 | 4.887 | 11.656 | 11.656 | 11.656 |
+| After last RPC | 36 | 17.485 | 25.607 | 28.509 | 28.509 | 12 | 18.795 | 21.246 | 21.246 | 21.246 |
+
+All 20 measured latency checks passed. Sparse refresh reached
+101.159 ms, compared with a worst 16.156 ms across the three
+[controls without the full stream](#three-live-equal-revision-runs).
+The limit is 200 ms. This comparison alone cannot isolate the
+reader's contribution. The longest full stream took 9.706 seconds.
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full | 307 | 3752.40 | 183.84 | 24 | 167 | 148 | 26.64 | 795.92 | 0.00 |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full | 314 | 60 | 1 / 0 | 5 / 0 | 0 / 0 | 5 / 4 | 1 / 0 | 1 / 0 | 0 / 0 |
+
+Eight of ten observed publications counted toward the periodic check.
+The last sample had zero full leases, waiting readers or old roots.
+The service shut down normally. Verified the 81,460,069-byte checkpoint
+digest, permissions, tree shape, four completed attempts, meter 63 and
+the resumed marker.
