@@ -1,3 +1,4 @@
+import re
 from typing import Optional
 
 from lark import Lark, Transformer
@@ -213,6 +214,18 @@ trigger_parser: Lark = Lark(
 )
 
 
+# The checkpoint reader and strict imports share one grammar and transformer.
+# This is a dispatch hint, never validation. In particular a keyword embedded
+# in a path can have another tokenization with the original Earley parser.
+_lalr = Lark(trigger_parser.source_grammar, start="expression", parser="lalr")
+_comparison = re.compile(r"[\w./:]+[ \t]*(?:==|[<>]=?)[ \t]*\w+", re.ASCII)
+_keyword = re.compile("and|or|eq", re.ASCII | re.IGNORECASE)
+
+
+def _parse_lalr(text: str) -> AstRoot:
+    return ExpressionTransformer().transform(_lalr.parse(text))
+
+
 def _position_of(exc: BaseException, attribute_name: str) -> Optional[int]:
     """
     Read a position attribute reported by the underlying parser.
@@ -249,6 +262,20 @@ def parse_trigger(trigger_text: str) -> AstRoot:
         the underlying parser as ``line`` / ``column`` (``None`` when the
         underlying parser reports no position).
     """
+    if (
+        isinstance(trigger_text, str)
+        and _comparison.fullmatch(trigger_text)
+        and not _keyword.search(trigger_text)
+    ):
+        try:
+            return _parse_lalr(trigger_text)
+        except LarkError:
+            # Keep the same exception class, cause and input position.
+            pass
+    return _parse_general(trigger_text)
+
+
+def _parse_general(trigger_text: str) -> AstRoot:
     try:
         tree = trigger_parser.parse(trigger_text)
         expression_ast = ExpressionTransformer().transform(tree)

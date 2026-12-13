@@ -12,18 +12,13 @@ from posixpath import dirname, normpath
 from typing import Any, Annotated, Literal
 from uuid import UUID
 
-from lark import Lark
 from pydantic import Field, field_validator, model_validator
 
 from takler.core import Bunch, Flow, NodeStatus, Task
 from takler.core.bunch import ServerState
 from takler.core.calendar import Calendar
 from takler.core.expression_ast import AstNodePath, AstRoot, AstVariablePath
-from takler.core.expression_parser import (
-    ExpressionTransformer,
-    parse_trigger,
-    trigger_parser,
-)
+from takler.core.expression_parser import _parse_general, _parse_lalr
 from takler.core.state import State
 from takler.schema.definition import (
     DefinitionError,
@@ -73,9 +68,6 @@ _TASK_FIELDS = {
 }
 _FLOW_FIELDS = {"begun", "calendar", "definition_generation"}
 _ROOT_FIELDS = {"root_attributes"}
-_CHECKPOINT_TRIGGER_PARSER = Lark(
-    trigger_parser.source_grammar, start="expression", parser="lalr"
-)
 
 
 def _path(node) -> str:
@@ -85,10 +77,10 @@ def _path(node) -> str:
 def _parse_checkpoint_expression(text):
     """Parse frequent snapshot expressions quickly, preserving the full parser fallback."""
     try:
-        return ExpressionTransformer().transform(_CHECKPOINT_TRIGGER_PARSER.parse(text))
+        return _parse_lalr(text)
     except Exception:
         try:
-            return parse_trigger(text)
+            return _parse_general(text)
         except Exception:
             raise DefinitionError("expression_syntax") from None
 

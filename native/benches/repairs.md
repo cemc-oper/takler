@@ -486,3 +486,35 @@ before recovery across the five trials. Each trial ended with no leases,
 waiters or worker reservations and dropped the cache on close. A separate
 [retention run](retention.py) using `--nodes 3000 --cycles 4` verified that
 abandoned leases expire on the shortened timers and release their roots.
+
+## Strict import before Rust registration
+
+The [original strict admission trial](service-costs.md#cold-costs)
+spent 208.318 of its 216.093 build seconds on eager Python binding.
+The serialized Bunch API constructs Python ASTs before a scheduler can
+select Rust. Its cost is separate from the staged service Load.
+
+Reuse the LALR parser from checkpoint validation for simple symbolic
+comparisons. It uses the same Lark grammar and the same transformer.
+A lexical hint only selects the parser. Ambiguous keyword operators,
+complex inputs and parse errors use the original general parser and
+its diagnostics. Each call still builds an independent AST. Strict
+binding and reference checks run before returning the candidate.
+
+On a fresh 3,000-waiter input built by [schedule.py](schedule.py),
+binding fell from 5.288 to 0.197 seconds and construction from 5.492 to
+0.391 seconds. On the original 11,383,773-byte 100,000-waiter input,
+binding took 6.775 seconds inside a 13.826 second build. Setup took
+9.150 seconds including 1.886 seconds of registration. Warmup took
+7.071 ms. Releases of 0, 10 and 1,000 tasks preserved order, attempts,
+claims and the read version. Peak RSS was 1,283,456 KiB. These are
+single cold observations on the development host.
+
+The [property and regression tests](../../tests/unit/core/expression/test_literal_comparisons.py)
+compare AST types, token positions, ambiguous cases, independent objects
+and syntax error details. A separate seeded comparison of 12,000 inputs
+against the general parser matched all 4,946 accepted ASTs and all 7,054
+rejections, including 1,598 fast attempts falling back for diagnostics.
+The core, serialization, checkpoint and native binding selection passed
+567 tests each with Rust selected and with the environment variable
+unset.
