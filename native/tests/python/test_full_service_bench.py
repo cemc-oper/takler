@@ -44,3 +44,42 @@ def test_stable_revision_excludes_initial_load(monkeypatch, tmp_path):
     assert operations.count("service_update") <= 1
     assert operations.count("same_revision") + operations.count("service_update") == 10
     assert all(not row["inside"] or row["overlap"] for row in result["timings"])
+
+
+@pytest.mark.parametrize(
+    "wide,reduce_budget", [(False, False), (True, False), (True, True)]
+)
+def test_full_readers_pin_different_versions_and_release_capacity(
+    monkeypatch, tmp_path, wide, reduce_budget
+):
+    from native.benches.live_full import exercise as live
+
+    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+    if reduce_budget:
+        # Allow the final single-node read but reject whole-tree assembly.
+        monkeypatch.setattr(full_snapshot, "MAX_ASSEMBLED_BYTES", 64 * 1024)
+    import gc
+
+    previous = list(gc.callbacks)
+    result = asyncio.run(live(500, wide, tmp_path))
+    assert gc.callbacks == previous
+    assert set(result["collections"]) == {0, 1, 2}
+    assert result["stream"]["nodes"] == 502
+    assert result["stream"]["read_revision"] < result["final_revision"]
+    if reduce_budget:
+        assert result["assembly"]["outcome"] == "assembly_limit"
+        assert "nodes" not in result["assembly"]
+    else:
+        assert result["assembly"]["nodes"] == 502
+        assert result["stream"]["read_revision"] < result["assembly"]["read_revision"]
+    assert result["selection_pressure"] == {
+        "workers": 2,
+        "queued": 2,
+        "error": "full snapshot worker limit",
+    }
+    assert result["owner_limit"] == "full snapshot retention limit"
+    assert result["closed"]["outcome"] == "closed_after_first_node"
+    assert 0 < result["nodes_before_cancellation"] < 502
+    assert result["control_calls"]["CancelFullSnapshot"] == 2
+    assert result["released_versions"] == result["writes"]["n"] >= 2
+    assert result["checkpoint_bytes"] > 0

@@ -430,3 +430,59 @@ In the non-injected repeats, all three standard maxima were under
 92 ms and the two wide maxima were under 192 ms. The longest observed
 generation 1 collection during the active checks was 0.002 ms.
 Generation 0 work still accounted for about 190 ms on the wide tree.
+
+## Concurrent full readers on a changing version
+
+Run `TAKLER_CORE_BACKEND=rust python -B -m native.benches.live_full`
+for standard fields and add `--wide` for the unique 2,048-character
+parameters. Use a fresh process per trial. [The driver](live_full.py)
+holds two real gRPC readers at the first page of different revisions.
+The stream sees the final task unsuspended at revision 1.
+The assembler pins its suspended state at revision 2. The task has
+status complete throughout. A checkpoint of the suspended state starts
+before both readers continue. Real Suspend and Resume calls then run
+with a 200 ms pause between responses and the next command. The final
+scoped read must see the resumed task. The restored checkpoint must
+still contain the suspended state. Read barriers and contention
+distinguish this exercise from the [fixed controls](full_service.py).
+
+Before the two live reads, the driver holds two real path selections
+in workers and two in line, then checks that a fifth RPC is refused.
+It separately checks refusal of a third lease for the same owner.
+One client closes after a single node. Another cancels after its first
+page, at 296 standard or 82 wide nodes. Both slots must be usable again.
+
+These five consecutive development runs used the repair at
+`58dd98b2d42a`. The observer covers queue pressure through the final
+scoped read and a 50 ms drain. Its save window extends from the last
+absence check through completion of the matching publication.
+Synchronous fixture construction, independent restore and shutdown
+are outside the loop interval. The high-water mark includes recovery
+in the host process and excludes the checkpointer process.
+
+| Fields | Edits / in save | Loop n / in save | p99 ms | Max ms | Save p99 ms | Save max ms | Host RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | 90 / 15 | 1,910 / 293 | 15.245 | 89.526 | 18.793 | 22.875 | 2,320.71 |
+| Wide | 126 / 23 | 2,917 / 472 | 5.149 | 182.061 | 4.858 | 6.521 | 4,019.44 |
+| Standard | 92 / 15 | 1,957 / 314 | 15.018 | 87.300 | 15.018 | 21.472 | 2,318.48 |
+| Wide | 122 / 22 | 2,843 / 457 | 4.899 | 190.999 | 4.322 | 6.621 | 4,012.86 |
+| Standard | 90 / 17 | 1,926 / 340 | 12.830 | 91.646 | 13.037 | 21.369 | 2,321.75 |
+
+Five streams and three standard assemblies verified 100,101 nodes each.
+The former used 307 standard or 1,134 wide page calls and received
+47,866,139 or 255,223,113 JSON bytes. The standard assemblies took 307
+page calls and received 47,866,138 bytes. Both wide assemblies hit the
+client's existing 640 MiB expanded-record budget after 713 pages and
+160,570,463 bytes. Each attempt also made one capability call and one
+cancellation. No transport retry was needed. Keep using the public
+`iter_full_snapshot` API through its completion record for this wide
+shape. The two refusals count as incomplete assemblies.
+
+All five files restored, at 74,783,599 or 282,483,599 bytes by shape.
+The sampled high for reserved leases plus cache was 1,477,456,422 bytes
+against 1,610,612,736. The largest cache charge was 201,323,829 against
+201,326,592 bytes. Weak references to all 520 superseded versions cleared
+before recovery across the five trials. Each trial ended with no leases,
+waiters or worker reservations and dropped the cache on close. A separate
+[retention run](retention.py) using `--nodes 3000 --cycles 4` verified that
+abandoned leases expire on the shortened timers and release their roots.

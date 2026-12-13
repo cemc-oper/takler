@@ -50,7 +50,7 @@ class Wire:
         return call
 
 
-def full(query, mode, size, wide):
+def full(query, mode, size, wide, *, last_suspended=False):
     expected = 1 + (size + 999) // 1000 + size
     paths = {f"/flow{i // 1000:03d}/task{i % 1000:04d}": i for i in (0, size - 1)}
     try:
@@ -85,6 +85,7 @@ def full(query, mode, size, wide):
     for path, index in paths.items():
         row = endpoints[path]
         assert row["summary"]["status"] == "complete"
+        assert row["summary"]["suspended"] is (last_suspended and index == size - 1)
         params = row["groups"]["parameters"]["user"]
         values = [p["value"] for p in params if p["name"] == "PAYLOAD"]
         assert values == ([wide_value(index)] if wide else [])
