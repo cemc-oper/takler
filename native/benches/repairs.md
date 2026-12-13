@@ -173,3 +173,22 @@ the frozen comparisons. Focused tests ran during the final independent
 restore, after the jobs and window checks had finished. The subsequent
 isolated checkpoint, transaction and fixed-source regression run passed
 224 tests.
+
+## File ownership on Shell launch
+
+The P04 run also had four 193–255 ms stalls starting just after Begin.
+Three Init receipts took over 200 ms. Overall CLI p95 was 241.365 ms,
+including an RPC p95 of 102.949 ms. Every native submission discarded
+the artifact index, so the next conflict check read three path fields
+on every task. A requeue regression also reproduced a stale conflict
+after a native reset removed the old task's references.
+
+The [new tests](../tests/python/test_native_artifacts.py) distinguish
+tasks with actual file references from 600 unrelated waiters. A single
+native scan returns positions of possible owners. Python resolves paths,
+checks other owners and rechecks symlinks. Clean built-in submissions
+reuse the index. Requeue, rollback or a layout change cannot leave a
+stale owner. Custom and dirty builders still get a full host walk.
+Five of the first six tests failed before the fix. All nine now pass.
+The wider run passed 541 tests with three skips. Rust passed 85 tests,
+formatting and Clippy with warnings denied.

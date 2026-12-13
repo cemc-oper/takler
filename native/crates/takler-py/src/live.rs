@@ -322,6 +322,24 @@ impl LiveCore {
             .map_err(exception)
     }
 
+    /// Return only registry positions. Path resolution and symlink ownership
+    /// stay on the host. Do not assume node keys equal Python list indexes.
+    fn artifact_owners(&self) -> PyResult<Vec<usize>> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        let mut owners = Vec::new();
+        for (i, key) in s.keys.iter().copied().enumerate() {
+            let runtime = s.engine.lookup(key).map_err(exception)?.runtime();
+            if runtime.execution.details.as_deref().is_some_and(|d| {
+                d.job_path.is_some() || d.jobout_path.is_some() || d.orvix_info_path.is_some()
+            }) {
+                owners.push(i);
+            }
+        }
+        s.output_bytes += std::mem::size_of_val(owners.as_slice()) as u64;
+        Ok(owners)
+    }
+
     fn commit(&self) -> PyResult<Changes> {
         let s = &mut *self.state()?;
         s.calls += 1;

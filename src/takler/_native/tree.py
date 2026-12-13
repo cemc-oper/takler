@@ -77,7 +77,8 @@ class Reference:
         try:
             # The private fields already contain the provisional attempt.
             # All Python calls below run without an outstanding Rust borrow.
-            if tree.bunch._artifact_path_index is not None:
+            index = tree.bunch._artifact_path_index
+            if index is not None and not index.matches(task):
                 tree.bunch._artifact_path_index = None
             task.update_generated_parameters()
             task._run_identity_prepared = True
@@ -106,6 +107,8 @@ class Reference:
             # An inline completion may already have settled this ticket and
             # started another task. Never cancel a different preparation.
             core.release(self.index, serial, rollback)
+            if rollback:
+                tree.bunch._artifact_path_index = None
             tree.publish()
 
     def report(self, kind, detail=""):
@@ -253,6 +256,7 @@ class LiveTree:
         self.components = staged
         self.nodes = layout.nodes
         self.calendar_hooks = layout.calendar_hooks
+        self.builtin_artifacts = layout.builtin_artifacts
         self.core = plan.core
         self.serial += 1
         self.quarantined = self.dirty = False
@@ -265,15 +269,46 @@ class LiveTree:
         self.owner.target = weakref.ref(self)
         self.nodes, self.components = candidate.nodes, candidate.components
         self.calendar_hooks = candidate.calendar_hooks
+        self.builtin_artifacts = candidate.builtin_artifacts
         self.serial += 1
         candidate.closed = True
         candidate.nodes, candidate.components = [], []
         candidate.core = candidate.bunch = None
 
+    def artifact_owners(self):
+        """Return a sparse view for an exact built-in registration, else walk."""
+        if (
+            self.closed
+            or self.dirty
+            or not self.builtin_artifacts
+            or self.bunch.children
+            or not hasattr(self.core, "artifact_owners")
+        ):
+            return None
+        return [self.nodes[i] for i in self.core.artifact_owners()]
+
+    def _check_artifacts(self, changes):
+        index = self.bunch._artifact_path_index
+        if index is None:
+            return
+        # Rust can clear a whole attempt without going through Task.__setattr__.
+        # Keep normal host edits and receipts incremental. Rebuild lazily
+        # after any reset that changed file ownership or registry layout.
+        for path, groups, invalidate in changes:
+            if invalidate or ("artifacts" in groups and not self.builtin_artifacts):
+                self.bunch._artifact_path_index = None
+                return
+            if "artifacts" in groups:
+                task = self.bunch.find_node(path)
+                if isinstance(task, hooks.Task) and not index.matches(task):
+                    self.bunch._artifact_path_index = None
+                    return
+
     def publish(self):
         changes = self.core.commit()
         if changes:
             self.serial += 1
+            self._check_artifacts(changes)
         tracker = getattr(self.bunch, "_query_tracker", None)
         if tracker is None or not changes:
             return

@@ -144,7 +144,13 @@ def _addition(document, registry, offset, owner):
         flow.ensure_definition_generation()
         generation = flow.definition_generation
         layout = Layout(Bunch(), {flow.name: flow})
-        if layout.flat or layout.hooks or layout.calendar_hooks or layout.deferred:
+        if (
+            not layout.builtin_artifacts
+            or layout.flat
+            or layout.hooks
+            or layout.calendar_hooks
+            or layout.deferred
+        ):
             return None
         raw = json.dumps(
             layout.definition["root"]["flows"][0],
