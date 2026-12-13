@@ -82,3 +82,54 @@ and 25 processes. Free RAM stayed above 29 GiB. Among 120 version
 samples the last still had 24 summary snapshots and one query lease.
 It had no predecessor, full lease, in-flight capture or reserved work.
 The server exited normally and released its listener.
+
+## Repeats with the checkpoint repair
+
+Use the [installed checkpoint repair](../tests/performance-revalidation.md#checkpoint-process-lifetime-repair)
+and [verified digests](checkpoint-repair.sha256) with the [same tracer](#method).
+The [unmodified mixed workloads](checkpoint-retest.md#cap-002-mixed-load)
+remain separate. Apply the [unrounded timing checks](repairs.md#unrounded-latency-checks)
+to the whole CLI population and the possible save subset. Each command
+type is also shown for diagnosis.
+
+### Traced CAP-002
+
+In 120.0009 s the four rounds ran 16 Shell jobs. Each attempt made
+one Init, Meter 50, Meter 100 and Complete call in order. All 64
+commands completed with one successful RPC each. Two concurrent
+readers completed 120 reads in total with no errors or retries.
+Five saves overlapped two summaries, three full streams and one
+Meter 100 process. The one overlapping command met the latency
+limit. That single sample cannot characterize tail behavior.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 12059 | 1.257 | 2.235 | 2.423 | 28.420 | 54 | 0.928 | 2.235 | 28.420 | 28.420 |
+| Summary | 60 | 11.434 | 27.250 | 34.588 | 34.588 | 2 | 21.707 | 34.588 | 34.588 | 34.588 |
+| Full stream | 60 | 69.264 | 96.888 | 106.040 | 106.040 | 3 | 61.706 | 84.500 | 84.500 | 84.500 |
+| Child CLI | 64 | 136.054 | 184.716 | 192.144 | 192.144 | 1 | 130.434 | 130.434 | 130.434 | 130.434 |
+| Before first RPC | 64 | 108.247 | 130.682 | 144.607 | 144.607 | 1 | 105.530 | 105.530 | 105.530 | 105.530 |
+| Child RPC | 64 | 5.036 | 16.366 | 30.285 | 30.285 | 1 | 4.369 | 4.369 | 4.369 | 4.369 |
+| After last RPC | 64 | 23.120 | 40.516 | 46.438 | 46.438 | 1 | 20.535 | 20.535 | 20.535 | 20.535 |
+| Init | 16 | 165.321 | 192.144 | 192.144 | 192.144 | 0 | — | — | — | — |
+| Meter 50 | 16 | 132.466 | 141.223 | 141.223 | 141.223 | 0 | — | — | — | — |
+| Meter 100 | 16 | 132.651 | 142.152 | 142.152 | 142.152 | 1 | 130.434 | 130.434 | 130.434 | 130.434 |
+| Complete | 16 | 142.951 | 185.541 | 185.541 | 185.541 | 0 | — | — | — | — |
+
+| Read | RPCs | Reply bytes |
+| --- | ---: | ---: |
+| Summary | 60 | 6743111 |
+| Full stream | 420 | 46369632 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Traced CAP-002 | 118 | 354.98 | 3.47 | 25 | 141 | 75 | 29.96 | — | — |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Traced CAP-002 | 120 | 33 | 1 / 0 | 23 / 23 | 1 / 0 | 1 / 1 | 1 / 0 | 1 / 0 | 1 / 0 |
+
+Loop and CLI limits held in both populations. RSS and artifact
+peaks, process counts and available memory passed their limits.
+The server stopped and released the listener. This short run has
+no 135-second settling interval.
