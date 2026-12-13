@@ -168,3 +168,61 @@ interval fell from 32.526 to 21.651 ms and the setup interval from
 Median wall time fell from 135.724 to 106.645 ms. A separate run
 without a connection file gave 105.820 ms. Retest the full workloads
 on a fresh frozen installation.
+
+## Frozen CLI installation
+
+Use [the same wheels as the service](dispatch-repair.sha256) in a
+separate virtual environment and [repeat the two cache states](#isolate-interpreter-work).
+All 288 calls made exactly one successful RPC.
+
+| Condition | CLI median | p95 | p99 | Max | Before p95 | RPC p95 | After p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Empty 1 | 262.877 | 294.127 | 297.271 | 297.271 | 261.828 | 21.219 | 39.714 |
+| Empty 2 | 255.221 | 284.357 | 289.046 | 289.046 | 255.028 | 25.296 | 33.569 |
+| Empty 3 | 260.902 | 279.147 | 279.783 | 279.783 | 239.621 | 25.761 | 38.567 |
+| Cached 1 | 149.110 | 196.511 | 206.202 | 206.202 | 132.824 | 30.088 | 52.352 |
+| Cached 2 | 157.238 | 457.004 | 464.595 | 464.595 | 326.594 | 29.225 | 88.162 |
+| Cached 3 | 140.746 | 154.511 | 161.622 | 161.622 | 118.857 | 29.618 | 33.372 |
+| Cached 4 | 139.776 | 157.860 | 161.105 | 161.105 | 103.848 | 33.469 | 35.527 |
+| Cached 5 | 134.858 | 149.598 | 150.820 | 150.820 | 105.890 | 34.318 | 30.954 |
+
+The median cached batch p95 was 157.860 ms. The second cached
+batch reached 457.004 ms. Its pre-RPC p95 alone was 326.594 ms.
+A documentation commit ran during the diagnostic series. The
+available samples cannot attribute the delay to one cause.
+All three empty-cache batches exceeded 200 ms.
+
+With cached bytecode, the [serial diagnostic](child_startup.py)
+measured a median of 108.833 ms over 18 invocations with a connection
+file and 108.186 ms over 18 without. In the first case gRPC import
+alone took 44.612 ms by median. The other imports and client setup
+took 21.494 ms and 6.974 ms respectively.
+
+### Repeat with cached bytecode
+
+Kept the same installation and repeated the cached command ten times
+with no other test or checkout activity initiated during the runs.
+Every batch completed all 36 calls and passed the attempt and RPC
+checks. Batch p95 was between 149.954 and 197.959 ms. The earlier
+outlier remains unexplained.
+
+| Batch | CLI median | p95 | p99 | Max | Before p95 | RPC p95 | After p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 148.405 | 166.588 | 167.113 | 167.113 | 120.195 | 32.146 | 41.238 |
+| 2 | 144.105 | 197.959 | 198.871 | 198.871 | 134.984 | 31.108 | 55.433 |
+| 3 | 143.470 | 160.157 | 166.449 | 166.449 | 116.805 | 26.780 | 38.819 |
+| 4 | 137.216 | 153.224 | 157.512 | 157.512 | 107.909 | 31.838 | 30.476 |
+| 5 | 145.525 | 163.493 | 164.441 | 164.441 | 109.516 | 32.904 | 40.120 |
+| 6 | 137.287 | 153.131 | 154.959 | 154.959 | 102.674 | 33.764 | 29.699 |
+| 7 | 137.506 | 151.747 | 158.738 | 158.738 | 110.980 | 34.150 | 30.994 |
+| 8 | 136.155 | 152.472 | 156.416 | 156.416 | 117.103 | 30.485 | 30.328 |
+| 9 | 136.294 | 149.954 | 153.744 | 153.744 | 109.922 | 29.542 | 29.948 |
+| 10 | 139.305 | 156.692 | 159.711 | 159.711 | 114.735 | 30.750 | 31.796 |
+
+For deployments that suppress bytecode writes, precompile the **installed**
+packages using the target interpreter as shown above and recheck actual
+job scripts under load. A read-only fresh installation with no package
+cache has no passing four-way result here. The service measurements use
+the existing suite environment after functional checks. The suite
+already had bytecode for Takler, gRPC and protobuf. The explicit
+`compileall` step ran only in the diagnostic environment.
