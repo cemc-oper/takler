@@ -206,3 +206,54 @@ two full readers, then one after cancellation, then zero on idle expiry.
 No query lease, capture, summary snapshot or reservation survived
 expiry. The cache cleared on close. This diagnostic shortens the
 expiry timers to one second.
+
+## Startup from a fresh Python process
+
+The larger startup interval in the [small gRPC diagnostic](#live-grpc-queries-and-saves)
+warrants timing from interpreter launch. Compare the matching 3.14
+[earlier M12 wheels](revised.sha256) with the [query repair](query-repair.sha256).
+Both hosts had the same other installed package versions. Verified
+all 131 and 134 installed Python and native files against their respective
+wheel sets. From the scheduler checkout, run
+`"$NEW_PY" -IB native/benches/entry_startup.py "$EARLIER_PY" "$NEW_PY"`.
+The [driver](entry_startup.py) rotates the order of eight cases across
+eight passes. It leaves the default unset for Python and requests Rust
+explicitly. Each interpreter creates the same Python server.
+
+- In a local script, add a Flow and begin it before starting the server.
+  The first client summary must already include the original Flow.
+- When starting empty, check that the first summary contains only the
+  root, then build, export, Load and Begin the same Flow by client.
+  The next summary must match the local tree. The one queued task is
+  deliberately gated. Both paths verify the expected object identity
+  and a successful final checkpoint in a fresh temporary directory.
+
+All 64 fresh processes passed. Times are milliseconds. Imports, Bound,
+First and Flow visible are cumulative from the parent immediately
+before process creation. Imports includes interpreter and loop setup.
+Construct reports the interval from imports through server construction.
+Setup covers the same start through the bound listener, including
+construction. First ends at the first complete summary. Flow visible
+includes remote definition and Begin only when starting empty. Eight
+observations per cell give median and maximum, also p95 and p99 at the
+maximum. No timing limit is assigned to this extra comparison.
+
+| Start | Host | Build | Imports | Construct | Setup | Bound | First | First max | Flow visible | Flow max |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| local | python | Earlier | 704.51 | 21.54 | 43.10 | 748.54 | 781.00 | 828.97 | 781.00 | 828.98 |
+| local | python | Repair | 528.48 | 160.90 | 183.61 | 713.32 | 756.69 | 791.96 | 756.70 | 791.96 |
+| local | rust | Earlier | 692.74 | 27.56 | 48.48 | 739.62 | 771.94 | 797.68 | 771.95 | 797.69 |
+| local | rust | Repair | 536.43 | 172.03 | 195.18 | 730.22 | 764.56 | 857.39 | 764.56 | 857.40 |
+| empty | python | Earlier | 692.42 | 20.51 | 42.84 | 734.28 | 765.39 | 811.79 | 778.20 | 821.53 |
+| empty | python | Repair | 540.68 | 164.22 | 185.09 | 729.10 | 765.83 | 797.11 | 777.06 | 813.49 |
+| empty | rust | Earlier | 685.31 | 28.38 | 48.37 | 735.06 | 772.29 | 907.92 | 795.05 | 926.93 |
+| empty | rust | Repair | 543.40 | 171.90 | 194.48 | 738.18 | 776.63 | 810.53 | 796.40 | 829.08 |
+
+Lazy imports move work into server construction. The longer internal
+startup interval did not translate into a consistent increase from
+process creation to first usable summary. Rust local median time to
+the defined Flow changed from 771.95 to 764.56 ms. The empty service
+through remote Begin moved from 795.05 to 796.40 ms. Local Rust's
+maximum rose from 797.69 to 857.40 ms. These are filesystem-warm
+process launches on a single host, with no large-tree setup or job
+execution.
