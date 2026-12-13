@@ -119,3 +119,44 @@ def test_no_credit_for_inconsistent_receipts(tmp_path, receipts, fault):
     record(tmp_path, "child-receipts.jsonl", receipts)
     with pytest.raises(AssertionError):
         verify(tmp_path)
+
+
+def test_contention_requires_all_seven_meter_updates():
+    from native.benches.child_contention import summarize
+
+    workers = {f"attempt{i}": f"/workers/task{i}" for i in range(4)}
+    rows = []
+    for i, command in enumerate(["init", *["meter"] * 7, "complete"]):
+        start = i * 10_000_000
+        for attempt, path in workers.items():
+            rows.append(
+                dict(
+                    command=command,
+                    path=path,
+                    attempt=attempt,
+                    start_ns=start,
+                    end_ns=start + 6_000_000,
+                    returncode=0,
+                    meter_value=i if command == "meter" else None,
+                    rpcs=[
+                        dict(
+                            method="RunCommand" + command.capitalize(),
+                            code="OK",
+                            start_ns=start + 1_000_000,
+                            end_ns=start + 3_000_000,
+                        )
+                    ],
+                )
+            )
+    result = summarize(rows, workers)
+    assert result["cli"]["n"] == 36
+    assert [result[name]["p95"] for name in ("cli", "before", "rpc", "after")] == [
+        6,
+        1,
+        2,
+        3,
+    ]
+
+    rows[4]["meter_value"] = 2
+    with pytest.raises(AssertionError):
+        summarize(rows, workers)
