@@ -1,5 +1,9 @@
 # In-process service verification
 
+These tests first ran with the M10 binding. The [M12 application run](revalidation.md#behavioral-evidence)
+repeated the entry points with service API 3. See the [current rollout
+decision](rollout-review.md) before evaluating an instance.
+
 ## Original Python example
 
 The server is always a Python object. Build the matching service wheel as described in [the workspace guide](../README.md). Select the candidate with `TAKLER_CORE_BACKEND=rust` before constructing `TaklerServer`. The ordinary Python installation still defaults to Python.

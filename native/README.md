@@ -2,7 +2,15 @@
 
 The scheduler migration starts from Takler `16e11efc9b09c70f59d56f4f0bb162095216852f`. This revision is the Python behavior reference, including the optional [summary receiver](summary/README.md). Keep the reference checkout separate from development builds. When comparing implementations, record the imported package path and revision rather than assuming that a sibling checkout points at the expected version.
 
-The development branch is `rust-core`. Keep scheduling state transitions free of I/O. The Python service remains the default while the new backend is verified. The optional summary receiver must still work in a client-only installation.
+**[M12 decision](tests/rollout-review.md) · Keep Python as the default.**
+The `rust-core` branch supports a Rust scheduler in the same Python process.
+The full service missed the event-loop and child latency targets. Evaluation
+remains opt-in. The optional Summary receiver works independently
+in a client-only installation.
+
+The [Cargo workspace](Cargo.toml) contains `takler-core`, `takler-protocol`,
+`takler-query`, the `takler-py` service binding and the [Summary receiver](summary/README.md).
+Keep scheduling state transitions free of I/O.
 
 Run repository commands from the root of the Takler checkout. Build artifacts, virtual environments, credentials and private scenario evidence stay out of version control.
 
@@ -19,16 +27,27 @@ The first milestone covers built-in tasks and immediate in-memory submission onl
 Build the trace driver with `cargo build --locked --manifest-path native/Cargo.toml -p takler-core --example trace`. Run `PYTHONPATH=../../repo/takler/src .venv/bin/python -B native/tools/reference/differential.py` in the development clone. Pass `--failure` with a private file outside the checkout to keep the last shrinking example.
 
 The default deterministic Hypothesis run compares 150 small flat or nested flows. Inputs vary the task count, dependency edges, slot capacity and command interleavings. The first run matched 752 steps, including node and parent states, suspension, retry counts, identity presence and holder sets. No counterexample was found. Generated traces use local single-token limits and built-in tasks. Cross-flow resources, dates, late reports, replacement and execution hooks have separate hand-written tests. These samples do not exercise real processes or persistence.
+
 ## Service binding
 
 Build with `uv build --offline --wheel native/crates/takler-py`, install the matching wheel and run `python -m pytest -qs native/tests/python`. The private `takler_core_native` module uses typed commands and byte strings. Keep external execution and authentication in the Python host. The optional client receiver has no dependency on this module.
 
 The M1 Python replay with a two-node slice budget matched 80 steps. Across six engines, `Core.counts()` recorded 379 calls, 18,906 request bytes and 86,349 reply bytes. This includes six initial definitions, rejected commands, individual ticket exchanges and two diagnostic reads per step. Counters exclude their own reads, Python exception objects and allocator overhead. A step's tick label records order in these untimed workflows. Use explicit clock commands for calendar input.
+
 ## Opt-in live scheduler
 
-Install the service wheel and start the existing server with `TAKLER_CORE_BACKEND=rust`. Omitting the variable or setting it to `python` selects the existing scheduler. An unknown selection, missing module or incompatible service API fails before attaching the change tracker. A running instance never switches engines on failure.
+Install the matching service wheel alongside the Python package, then
+set `TAKLER_CORE_BACKEND=rust` before constructing `TaklerServer`.
+[Define the Flow in the same Python program](tests/service.md#original-python-example)
+with `server.bunch.add_flow(flow)`, or start the same server empty and
+load a Flow through a client. Both paths use the existing Python API.
 
-Service API 2 binds one `LiveCore` to the server's Bunch. Starting empty and starting with a Python Flow use the same registration path. The Python objects retain their identities, while runtime fields, resource holders, calendar, service gates and task identities live in Rust. The host retains the extension objects, transports, permissions and job launchers. An explicit Python dependency override can control its own subtree. No synchronized mirror is replayed.
+Omitting the variable or setting it to `python` selects the Python
+scheduler. An unknown selection, missing module or incompatible service
+API fails before attaching the change tracker. A running instance never
+switches engines on failure.
+
+Service API 3 binds one `LiveCore` to the server's Bunch. Starting empty and starting with a Python Flow use the same registration path. The Python objects retain their identities, while runtime fields, resource holders, calendar, service gates and task identities live in Rust. The host retains the extension objects, transports, permissions and job launchers. An explicit Python dependency override can control its own subtree. No synchronized mirror is replayed.
 
 A malformed local builder is rejected on registration. If a previous checkpoint validation failure has *already* halted the service, duplicate or unresolved active definitions can be inspected in quarantine. The engine remains halted with no scheduled flows until a full registration succeeds. This diagnostic path does not accept a corrupted recovery file.
 
@@ -37,11 +56,23 @@ The [binding measurements](benches/binding.md) cover batched registration and na
 ## Offline shadow
 
 Run `TAKLER_CORE_BACKEND=python python -m native.tools.reference.shadow --capture PRIVATE.json` with a new path outside the checkout, then `python -m native.tools.reference.shadow --replay PRIVATE.json` in another process. Capture uses the actual Python command handlers and a one-leaf slice per yield. It records the flow clock, observed submissions, normalized identities and per-step expectations for six built-in workflows. The replayer only imports the binding and pure comparison code. The first recording matched all 80 steps with no incomplete cases. A negative control changed step 5 and was detected. Missing clock, slice and execution data are reported separately. This check does not qualify unrecorded live workloads or custom task effects.
+
 ## Verification
 
-See the [transport matrix](tests/transport-matrix.md) and [application regression](tests/application-regression.md) for the exercised versions, service selections, test results and reruns.
-The [capacity protocol](benches/acceptance.md) freezes the workloads, observation windows, resource limits and rollout criteria before timing the candidate.
-The [timing report](benches/timing.md) separates 100k scheduling, loopback reads, fixed saves and actual Shell startup. The opt-in service scan regressed on this load. Keep Python as the default.
-The [five capacity runs](benches/capacity.md) passed their scenario checks, including two hours of mixed load. The large-tree stalls and child CLI tails exceed the joint rollout limits.
-The [local package matrix](tests/release.md) covers upgrades, default and opt-in restarts, independent extension removal and incompatible service code on CPython 3.11–3.14.
-The [rollback rehearsal](tests/rollback.md) uses separate installations and sequential processes. It covers an untouched cutover, acknowledged changes, a crash with an unpersisted report and damage to one or both checkpoint candidates. These local results leave the live state migration and performance gates open.
+Start with the [rollout decision](tests/rollout-review.md) and the
+[revised release pair](tests/revalidation.md#revised-pair). The review
+covers the local Linux x86-64 host and the specified wheels.
+
+- [Regression and coverage](tests/revalidation.md) include both Python entry
+  points, both backend selections, the offline checks and first failures.
+- [Downstream and transport](tests/downstream.md) covers local jobs,
+  HTTP and gRPC with three client configurations. [Fixed reads and recovery](tests/versions.md)
+  explains version lifetimes and checkpoint v3.
+- [Scheduling and service costs](benches/service-costs.md) separate tree
+  construction, binding, scans, publication, queries and job startup.
+- [Capacity and retention](benches/service-capacity.md) and the
+  [joint latency review](benches/joint.md) compare all observations and
+  checkpoint overlap against the [frozen criteria](benches/acceptance.md).
+- [Installation](tests/installations.md) and [rollback](tests/rollback-revalidation.md)
+  cover both extensions, restarts, acknowledged work, failed saves, crashes
+  and damage on CPython 3.11 through 3.14.

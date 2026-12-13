@@ -1,5 +1,9 @@
 # Application regression with one Rust state owner
 
+This page records M12-02. The [final checks](rollout-review.md#final-checks)
+repeat the full suite with the installed application on both selections
+and include the additional diagnostics from the performance review.
+
 ## Revised pair
 
 Keep the [original freeze](../benches/candidate.md) for the first attempts.
