@@ -29,12 +29,17 @@ def child():
     grpc.insecure_channel = lambda *a, **kw: grpc.intercept_channel(
         original(*a, **kw), Trace()
     )
-    from takler.client.cli import app
+    try:
+        from takler.client._console import main
+    except ModuleNotFoundError as exc:
+        if exc.name != "takler.client._console":
+            raise
+        from takler.client.cli import app as main
 
     stamp("imports")
     sys.argv[:2] = ["takler-client-py"]
     try:
-        app()
+        main()
     finally:
         stamp("return")
 

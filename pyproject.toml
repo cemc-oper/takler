@@ -71,7 +71,7 @@ http = [
 # client (`go build -o ${BIN_PATH}/takler_client`), so either name would shadow
 # it on PATH or be mistaken for it.
 takler-server = "takler.server.cli:main"
-takler-client-py = "takler.client.cli:app"
+takler-client-py = "takler.client._console:main"
 takler-tui = "takler.tui.__main__:app"
 
 [project.urls]

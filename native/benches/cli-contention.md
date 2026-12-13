@@ -109,3 +109,62 @@ The median of the five cached p95 values fell from 172.496 to
 161.460 ms. The worst reached 184.207 ms. Empty-cache runs still
 exceeded 200 ms, including a third batch with a pre-RPC p95 above
 800 ms. Keep those observations separate from the service verdict.
+
+## Dispatch of job receipts
+
+The [console entry](../../src/takler/client/_console.py) recognizes
+unambiguous pairs of string options for Init, Meter, Event, Abort and
+Complete on POSIX. It requires the attempt from the environment and a
+worker path. Help, completion, Windows expansion, ignored calls, missing
+values, overrides, repeated flags and other commands go through the
+[Typer app](../../src/takler/client/cli.py). Both share client creation,
+credential resolution, attempt validation, transport, failure mapping
+and argument construction. Selection finishes before opening a client.
+An attempted call never goes back through the parser for a retry.
+
+Three initial packaging tests caught a missing `takler.client.__main__.app`
+export. Restoring that import kept the same Typer object. The module
+and console script both use the new entry for actual execution.
+The [regressions](../../tests/unit/client/test_cli_dispatch.py) compare
+requests, timeout, metadata, response, stderr and exit status. They
+also cover invalid attempts, interruption, ambiguous options and
+avoiding a second dispatch on failure. The wider tests including
+the client, server, packaging, docs and both transports passed 2,640
+cases. One HTTP-specific case was skipped.
+
+Compared the installed development wheel with the checkpoint repair
+using the same local unary stub. Across five commands, two response
+flags, explicit and inherited paths and 14 argument and environment
+variations, all 280 observations matched. Each side sent 170 requests.
+None sent more than one per invocation. Checked the method, serialized
+request, timeout, metadata, output streams and exit status.
+
+Repeat [the contention batches](#isolate-interpreter-work) with both
+optimizations. No tracer, package version constraint or native extension
+change was required.
+
+| Condition | CLI median | p95 | p99 | Max | Before p95 | RPC p95 | After p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Empty 1 | 242.593 | 259.304 | 263.613 | 263.613 | 227.822 | 19.985 | 33.974 |
+| Empty 2 | 264.589 | 294.694 | 303.538 | 303.538 | 252.243 | 20.987 | 37.399 |
+| Empty 3 | 254.620 | 536.611 | 552.111 | 552.111 | 495.141 | 28.069 | 33.408 |
+| Cached 1 | 136.660 | 155.049 | 157.878 | 157.878 | 111.612 | 32.510 | 33.816 |
+| Cached 2 | 132.315 | 147.530 | 148.784 | 148.784 | 105.002 | 29.666 | 25.165 |
+| Cached 3 | 132.859 | 153.595 | 158.893 | 158.893 | 108.029 | 28.547 | 28.206 |
+| Cached 4 | 132.273 | 180.635 | 181.818 | 181.818 | 122.427 | 33.798 | 38.378 |
+| Cached 5 | 129.969 | 144.722 | 145.402 | 145.402 | 98.979 | 34.015 | 29.666 |
+
+The median cached p95 moved from 172.496 ms on the checkpoint repair
+to 153.595 ms. All three uncached p95s remain over 200 ms. Python
+still imports gRPC and the generated protocol for every fresh child.
+The uncached figures come from installed packages without bytecode
+and a tracer suppressing writes. They do not measure a cold disk.
+
+Run [child_startup.py](child_startup.py) with `--rounds 6 --config`
+on both builds. It invokes the matching application entry point and
+separates 18 serial calls into stages. The median application import
+interval fell from 32.526 to 21.651 ms and the setup interval from
+18.115 to 7.044 ms. The gRPC import alone took 44.600 ms by median.
+Median wall time fell from 135.724 to 106.645 ms. A separate run
+without a connection file gave 105.820 ms. Retest the full workloads
+on a fresh frozen installation.

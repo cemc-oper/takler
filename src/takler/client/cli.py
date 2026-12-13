@@ -24,43 +24,34 @@ Requirements: 10.1, 10.2, 10.3, 10.4, 10.5, 10.6.
 import json
 import os
 import sys
-import traceback
 import warnings
-from typing import TYPE_CHECKING, Any, Callable, Optional, List, Union, Tuple
+from typing import Any, Callable, List, Optional, Union
 
 import typer
 from typer.core import TyperGroup
 
-import takler.logging
-from takler.client.exit_code import (
-    exit_code_for_error_code,
-    exit_code_for_exception,
+from takler.client._console import (
+    LOGGER_NAME as LOGGER_NAME,
+    NO_TAKLER,
+    TAKLER_ATTEMPT_ID,
+    TAKLER_HOST,
+    TAKLER_NAME,
+    TAKLER_PORT,
+    _run_command,
+    create_client,
+    get_host_and_prot as get_host_and_prot,
+    send_child,
 )
 from takler.client.service_client import _ConsoleClient as TaklerServiceClient
-from takler.client.transport import TRANSPORT_HTTP, resolve_transport
-from takler.exceptions import TaklerError
-from takler.logging import get_logger
-from takler.logging.config import resolve_config
-from takler.protocol.error_code import SUCCESS, error_name_for_code
-from takler.constant import DEFAULT_HOST, DEFAULT_PORT, TAKLER_CONNECT_FILE
+from takler.constant import (
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    TAKLER_CONNECT_FILE as TAKLER_CONNECT_FILE,
+)
 
-
-if TYPE_CHECKING:
-    from types import SimpleNamespace
-    from takler.server.connect_config import ConnectConfig
-
-
-TAKLER_HOST = "TAKLER_HOST"
-TAKLER_PORT = "TAKLER_PORT"
-TAKLER_NAME = "TAKLER_NAME"
-TAKLER_ATTEMPT_ID = "TAKLER_ATTEMPT_ID"
-NO_TAKLER = "NO_TAKLER"
 
 HOST_HELP_STRING = f"takler service host, or use env var {TAKLER_HOST}"
 PORT_HELP_STRING = f"takler service port, or use env var {TAKLER_PORT}"
-
-#: Component name used for the CLI's own log records.
-LOGGER_NAME = "client.cli"
 
 
 class RequestErrorGroup(TyperGroup):
@@ -76,148 +67,11 @@ class RequestErrorGroup(TyperGroup):
 app = typer.Typer(cls=RequestErrorGroup)
 
 
-# Exit code and error reporting -------------------------------------
-
-
-def _echo_error(message: str) -> None:
-    """Print ``message`` on stderr as exactly one line.
-
-    Embedded newlines are folded into spaces: a server ``message`` may be
-    multi line, and a caller parsing stderr has a much easier time with one
-    record per line (requirements 10.2, 10.3, 10.4).
-    """
-    typer.echo(" ".join(message.splitlines()), err=True)
-
-
-def _log_unexpected_error(exc: BaseException) -> None:
-    """Record the traceback of an unexpected failure in the log file.
-
-    Requirement 10.6 forbids handing a traceback to the caller, and requirement
-    10.2 ~ 10.4 fix stderr at one line, so the traceback cannot go through the
-    console sink -- which is enabled by default. It is therefore written only
-    when a log file is configured (``TAKLER_LOG_FILE``), with the console sink
-    switched off for this record. The process is about to exit, so turning the
-    console off here has no further effect on the run.
-
-    Without a log file there is nowhere to put the traceback that does not
-    violate the stderr contract, so it is dropped; the one line diagnosis
-    printed by :func:`_fail` still names the exception type and its description.
-    """
-    if resolve_config({}, os.environ).log_file is None:
-        return
-
-    takler.logging.configure(console=False)
-    detail = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-    get_logger(LOGGER_NAME).error(
-        f"unexpected error while running a takler client command: "
-        f"{type(exc).__name__}: {exc}\n{detail}"
-    )
-
-
-def _fail(message: str, exit_code: int) -> None:
-    """Report ``message`` on stderr and end the process with ``exit_code``."""
-    _echo_error(message)
-    raise typer.Exit(code=exit_code)
-
-
-def _check_response(response: Any) -> Any:
-    """Turn a non zero ``flag`` into a stderr line plus an exit code.
-
-    A business failure comes back as a response, not as an exception
-    (requirement 9.7 keeps the Call_Wrapper from retrying it), so the Error_Code
-    in ``flag`` is translated here (requirements 10.2, 10.3). Query responses
-    carry no ``flag`` at all and are treated as success.
-    """
-    flag = getattr(response, "flag", SUCCESS)
-    if flag == SUCCESS:
-        return response
-
-    message = getattr(response, "message", "")
-    _fail(
-        f"{error_name_for_code(flag)}: {message}",
-        exit_code_for_error_code(flag),
-    )
-
-
-def _run_command(command: Callable[[], Any]) -> Any:
-    """Run ``command`` translating its outcome into the CLI's exit contract.
-
-    Parameters
-    ----------
-    command
-        A zero argument callable performing one client command. It returns the
-        server response, or ``None`` for commands without one.
-
-    Returns
-    -------
-    The value returned by ``command`` when the command succeeded.
-
-    Raises
-    ------
-    typer.Exit
-        With the exit code of the failure (requirements 10.2, 10.3, 10.4). The
-        exception is the CLI's normal way out, so this is not an error path for
-        the caller of :func:`_run_command`.
-    """
-    try:
-        response = command()
-    except (typer.Exit, typer.Abort):
-        # Raised by the command itself, already carrying its own exit code.
-        raise
-    except TaklerError as exc:
-        # A classified failure: its type already says what went wrong, so the
-        # type name plus the description is the whole diagnosis. For
-        # ClientConnectionError the description holds the server address and the
-        # total number of attempts (requirement 10.4).
-        _fail(f"{type(exc).__name__}: {exc}", exit_code_for_exception(exc))
-    except Exception as exc:  # noqa: BLE001 - the CLI is the last boundary
-        _log_unexpected_error(exc)
-        _fail(f"{type(exc).__name__}: {exc}", exit_code_for_exception(exc))
-
-    return _check_response(response)
-
-
-def _load_connect_config() -> "Optional[Union[ConnectConfig, SimpleNamespace]]":
-    """Load the Connect_Config named by ``TAKLER_CONNECT_FILE``, if any.
-
-    Returns
-    -------
-    Optional[Union[ConnectConfig, SimpleNamespace]]
-        The parsed client settings, or ``None`` when the environment variable is unset.
-        A parse failure propagates, so it lands on the one line plus exit code
-        contract of :func:`_run_command` like any other failure.
-    """
-    path = os.environ.get(TAKLER_CONNECT_FILE)
-    if path is None:
-        return None
-    from takler.client._config import load_client_config
-
-    return load_client_config(path)
-
-
 def _create_client(
     host: Optional[str] = None,
     port: Optional[Union[str, int]] = None,
 ) -> TaklerServiceClient:
-    """Resolve the transport and the server address and build a client for it.
-
-    The Connect_Config is parsed once and used for the transport selection
-    (its ``server.transport`` field), the address (its ``server.address``
-    and, for an HTTP client, ``server.http.port``) and the ``security``
-    section, which is the third precedence level of the client's TLS knobs
-    (requirements 2.3, 2.5).
-    """
-    connect_config = _load_connect_config()
-    transport_name = resolve_transport(None, connect_config)
-    resolved_host, resolved_port = get_host_and_prot(
-        host, port, connect_config, transport_name=transport_name
-    )
-    return TaklerServiceClient(
-        host=resolved_host,
-        port=resolved_port,
-        connect_config=connect_config,
-        transport_name=transport_name,
-    )
+    return create_client(host, port, client_type=TaklerServiceClient)
 
 
 def _run_client_command(
@@ -231,10 +85,19 @@ def _run_client_command(
     ``TAKLER_CONNECT_FILE`` must land on the same one line plus exit code
     contract as any other failure, not on a traceback.
     """
-    return _run_command(lambda: body(_create_client(host, port)))
+    return _run_command(lambda: body(_create_client(host, port)), exit_type=typer.Exit)
 
 
 # Child command -----------------------------------------------------
+
+
+def _child(command, host, port, **options):
+    if NO_TAKLER in os.environ:
+        typer.echo("ignore because NO_TAKLER is set.")
+        return
+    _run_client_command(
+        host, port, lambda client: send_child(client, command, **options)
+    )
 
 
 @app.command()
@@ -252,15 +115,13 @@ def init(
 
     Mark the task as active. Used only in takler script.
     """
-    if NO_TAKLER in os.environ:
-        typer.echo("ignore because NO_TAKLER is set.")
-        return
-    _run_client_command(
+    _child(
+        "init",
         host,
         port,
-        lambda client: client.init(
-            node_path=node_path, task_id=task_id, attempt_id=attempt_id or ""
-        ),
+        node_path=node_path,
+        attempt_id=attempt_id,
+        task_id=task_id,
     )
 
 
@@ -278,15 +139,12 @@ def complete(
 
     Mark the task as complete. Used only in takler script.
     """
-    if NO_TAKLER in os.environ:
-        typer.echo("ignore because NO_TAKLER is set.")
-        return
-    _run_client_command(
+    _child(
+        "complete",
         host,
         port,
-        lambda client: client.complete(
-            node_path=node_path, attempt_id=attempt_id or ""
-        ),
+        node_path=node_path,
+        attempt_id=attempt_id,
     )
 
 
@@ -305,15 +163,13 @@ def abort(
 
     Mark the task as complete and save abort reason into task node. Used only in takler script.
     """
-    if NO_TAKLER in os.environ:
-        typer.echo("ignore because NO_TAKLER is set.")
-        return
-    _run_client_command(
+    _child(
+        "abort",
         host,
         port,
-        lambda client: client.abort(
-            node_path=node_path, reason=reason, attempt_id=attempt_id or ""
-        ),
+        node_path=node_path,
+        attempt_id=attempt_id,
+        reason=reason,
     )
 
 
@@ -335,18 +191,14 @@ def event(
 
     Set the event.
     """
-    if NO_TAKLER in os.environ:
-        typer.echo("ignore because NO_TAKLER is set.")
-        return
-    _run_client_command(
+    _child(
+        "event",
         host,
         port,
-        lambda client: client.event(
-            node_path=node_path,
-            event_name=event_name,
-            attempt_id=attempt_id or "",
-            source_task_path=source_task_path or os.environ.get(TAKLER_NAME, node_path),
-        ),
+        node_path=node_path,
+        attempt_id=attempt_id,
+        source_task_path=source_task_path,
+        event_name=event_name,
     )
 
 
@@ -369,19 +221,15 @@ def meter(
 
     Update meter's value.
     """
-    if NO_TAKLER in os.environ:
-        typer.echo("ignore because NO_TAKLER is set.")
-        return
-    _run_client_command(
+    _child(
+        "meter",
         host,
         port,
-        lambda client: client.meter(
-            node_path=node_path,
-            meter_name=meter_name,
-            meter_value=meter_value,
-            attempt_id=attempt_id or "",
-            source_task_path=source_task_path or os.environ.get(TAKLER_NAME, node_path),
-        ),
+        node_path=node_path,
+        attempt_id=attempt_id,
+        source_task_path=source_task_path,
+        meter_name=meter_name,
+        meter_value=meter_value,
     )
 
 
@@ -715,66 +563,6 @@ def coroutine(
 
 
 # ----------------------------
-def get_host_and_prot(
-    host: Optional[str] = None,
-    port: Optional[Union[str, int]] = None,
-    connect_config: "Optional[ConnectConfig]" = None,
-    transport_name: Optional[str] = None,
-) -> Tuple[Optional[str], Optional[str]]:
-    """
-    get host and port.
-
-    Priority:
-    * function options: host, port
-    * connect config file, TAKLER_CONNECT_FILE
-    * env variables for host and port, TAKLER_HOST and TAKLER_PORT
-
-    Parameters
-    ----------
-    host
-    port
-    connect_config
-        An already parsed Connect_Config, so a caller that needs other sections
-        of the same file does not have to read it twice. ``None`` keeps the
-        previous behaviour of loading it from ``TAKLER_CONNECT_FILE``.
-    transport_name
-        The resolved client transport (``"grpc"`` or ``"http"``, M3 task 8).
-        With ``"http"`` and a Connect_Config carrying a ``server.http``
-        section, the config level of the port resolution answers
-        ``server.http.port`` -- the HTTP listener's port -- instead of the
-        gRPC one in ``server.address.port``. An explicit ``port`` argument
-        still takes its own precedence above the config, so a deployment
-        that publishes the HTTP port by hand is unaffected.
-
-    Returns
-    -------
-    (Optional[str], Optional[str])
-    """
-    result_host = DEFAULT_HOST
-    result_port = DEFAULT_PORT
-
-    if TAKLER_HOST in os.environ:
-        result_host = os.environ[TAKLER_HOST]
-
-    if TAKLER_PORT in os.environ:
-        result_port = os.environ[TAKLER_PORT]
-
-    if connect_config is None and TAKLER_CONNECT_FILE in os.environ:
-        connect_config = _load_connect_config()
-    if connect_config is not None:
-        result_host = connect_config.server.address.hostname
-        result_port = connect_config.server.address.port
-        if transport_name == TRANSPORT_HTTP and connect_config.server.http is not None:
-            result_port = connect_config.server.http.port
-
-    if host is not None:
-        result_host = host
-    if port is not None:
-        result_port = port
-
-    return result_host, result_port
-
-
 def get_host(host: Optional[str] = None) -> Optional[str]:
     """
     Get takler server's host. If ``host`` is ``None``, check environment variable ``TAKLER_HOST``.
