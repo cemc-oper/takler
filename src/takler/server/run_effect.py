@@ -221,11 +221,13 @@ def controlled_native(scheduler, target, operation):
         actual = {name: _stamp(value) for name, value in _methods(cls).items()}
         expected = _CLASSES[cls]
         if cls is _SCHEDULER:
-            # These synchronous controls never dispatch the async run loop.
-            # Wrapping that lifecycle entry point cannot change their effects.
-            # Keep the full fingerprint for RUN, which can invoke user hooks.
-            actual.pop("run", None)
-            expected = {k: v for k, v in expected.items() if k != "run"}
+            # Begin, Suspend and Resume never enter the scheduling loop
+            # or scan work. Observers of those methods cannot affect this
+            # synchronous command. RUN still uses the full fingerprint.
+            expected = expected.copy()
+            for name in ("run", "_flow_work"):
+                actual.pop(name, None)
+                expected.pop(name, None)
             if not vars(scheduler).keys().isdisjoint(expected):
                 return None
         if actual != expected:

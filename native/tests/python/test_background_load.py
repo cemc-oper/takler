@@ -170,8 +170,9 @@ def test_builtin_controls_use_native_effects_and_overrides_keep_snapshots(
     assert calls.call_count == 2
 
 
+@pytest.mark.parametrize("observer", ["loop", "class_scan", "instance_scan"])
 def test_loop_wrapper_keeps_effects_bounded_but_target_overrides_do_not(
-    handler, monkeypatch
+    handler, monkeypatch, observer
 ):
     from unittest.mock import Mock
 
@@ -184,12 +185,23 @@ def test_loop_wrapper_keeps_effects_bounded_but_target_overrides_do_not(
     scheduler.bunch._native_tree.flush()
     snapshot = Mock(wraps=batch._snapshot)
     monkeypatch.setattr(batch, "_snapshot", snapshot)
-    original = Scheduler.run
+    # Both the installed capacity observer (class) and the service loop
+    # diagnostic (instance) instrument scheduling, outside these controls.
+    if observer == "loop":
+        original = Scheduler.run
 
-    async def measured(self):
-        return await original(self)
+        async def measured(self):
+            return await original(self)
 
-    monkeypatch.setattr(Scheduler, "run", measured)
+        monkeypatch.setattr(Scheduler, "run", measured)
+    else:
+        owner = Scheduler if observer == "class_scan" else scheduler
+        scan = owner._flow_work
+
+        def counted(*args):
+            yield from scan(*args)
+
+        monkeypatch.setattr(owner, "_flow_work", counted)
     begin = scheduler.run_command_begin(BeginCommand())
     assert [r.effect for r in begin.results] == ["applied", "applied"]
     suspend = SuspendCommand(node_paths=["/b/task", "/b/task"])

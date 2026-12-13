@@ -577,3 +577,40 @@ The 100k halted build and ten-cycle monitor had whole-run loop maxima
 of 170.634 and 133.306 ms. The latter had 52 successful child commands
 at 182.955 ms p95, with none overlapping a save. The earlier failed
 warmup and the revised run are reported separately.
+
+## Scanning observer and single-Flow Begin
+
+The [paired retest](cost-retest.md#single-flow-service-loop) found a
+3,755.080 ms Begin delay on the installed query repair. The earlier
+change to [control qualification](../../src/takler/server/run_effect.py)
+protected against per-instance overrides of target lookup, but also
+disqualified the instance wrapper that counts scheduling batches in
+[service_loop.py](service_loop.py). The large CAP-004 observer wraps
+the class's `run` method and did not expose this second case.
+
+Repeated the 100k waiter fixture with CPython monitoring events at
+the return of `controlled_native` and the entry and return of
+`batch._snapshot`. For the control only, omit the instance assignment
+to `_flow_work` and wait for source submission instead of counting
+completed scans. The same server, heartbeat and root reader still run
+during both commands. Times are milliseconds.
+
+| Version and observation | Before copy | After copy | Begin wall | Begin lag p99 | Begin lag max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Query repair with batch counter | 1,661.655 | 1,819.694 | 11,098.89 | 9.533 | 3,599.929 |
+| Query repair without counter | — | — | 7,540.40 | 9.182 | 106.936 |
+| Development fix with counter | — | — | 7,348.26 | 9.705 | 100.925 |
+
+A synchronous built-in Begin, Suspend or Resume does not dispatch
+`run` or `_flow_work`. Ignore only these two scheduling entry points
+when comparing the class and instance for those controls. Keep target
+lookup, the command methods, the tracker, the store and all other
+checks. The separate RUN qualification still checks all methods.
+No timing driver was changed.
+
+The [expanded regression](../tests/python/test_background_load.py)
+caught ten whole-tree copies in each of the class and instance scan
+cases on the installed package. Both now use native change evidence.
+Replacing the target lookup still forces two copies and records the
+actual changed node. All 74 selected control, projection, replacement
+and effect tests passed with Rust enabled.
