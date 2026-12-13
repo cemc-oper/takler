@@ -129,3 +129,59 @@ listeners and exited normally within the resource limits. Verified
 each final checkpoint against the recorded digest and mode 0600.
 Recovery found 104,728 nodes including 100,000 tasks, four completed
 attempts, meter 63 and the resumed marker.
+
+## Checkpoint probe
+
+Repeat the [four-window checkpoint probe](checkpoint-retest.md#cap-004-checkpoint-probe)
+without the extra unchanged bursts or Meter waves. All 37 actions
+ran. Four disconnects and one expected denial occurred. There were no
+retries, resets or unexpected failures. All four opens and all 244
+summary pages fit entirely inside the initial write. Each of the
+three changed waves qualified on its first attempt, with 12 changed
+refreshes inside writes.
+
+All 15 observed threshold checks passed. The four unchanged markers
+all moved to a newer revision, and none of the 24 child calls overlapped
+a write. Those gaps remain unmeasured here. See the
+[separate live runs](#three-live-equal-revision-runs) for both populations.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 22254 | 1.474 | 5.344 | 6.381 | 121.252 | 6689 | 1.372 | 4.498 | 6.086 | 94.620 |
+| Loop in windows | 9134 | 1.358 | 2.287 | 2.504 | 6.438 | 3041 | 1.242 | 2.187 | 2.401 | 6.438 |
+| Scheduled first summary | 4 | 967.876 | 1063.761 | 1063.761 | 1063.761 | 4 | 967.876 | 1063.761 | 1063.761 | 1063.761 |
+| Textual first paint | 1 | 1315.168 | 1315.168 | 1315.168 | 1315.168 | 1 | 1315.168 | 1315.168 | 1315.168 | 1315.168 |
+| Marker detail bound | 24 | 2.498 | 3.230 | 3.806 | 3.806 | 12 | 2.580 | 3.230 | 3.230 | 3.230 |
+| Detail RPC | 58 | 2.024 | 8.092 | 13.969 | 13.969 | 29 | 2.143 | 6.898 | 7.167 | 7.167 |
+| Unchanged marker | 4 | 6.587 | 10.824 | 10.824 | 10.824 | 0 | — | — | — | — |
+| Scheduled sparse | 20 | 9.236 | 14.799 | 14.838 | 14.838 | 12 | 9.947 | 14.838 | 14.838 | 14.838 |
+| Catch-up | 4 | 9.211 | 13.420 | 13.420 | 13.420 | 0 | — | — | — | — |
+| Expected denial | 1 | 6.121 | 6.121 | 6.121 | 6.121 | 0 | — | — | — | — |
+| Child CLI | 24 | 106.325 | 147.399 | 158.335 | 158.335 | 0 | — | — | — | — |
+| Before first RPC | 24 | 84.728 | 113.322 | 129.449 | 129.449 | 0 | — | — | — | — |
+| Child RPC | 24 | 5.006 | 8.816 | 8.844 | 8.844 | 0 | — | — | — | — |
+| After last RPC | 24 | 15.360 | 25.717 | 33.720 | 33.720 | 0 | — | — | — | — |
+
+Wall times of the same control commands before and after the repairs
+include launching the client.
+
+| Command | Runs old / new | Total old | Total new | Median old | Median new | p95 old | p95 new |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| load | 11 / 11 | 191306.843 | 16790.555 | 19156.895 | 1568.720 | 21137.473 | 1748.645 |
+| begin | 1 / 1 | 38615.994 | 7633.879 | 38615.994 | 7633.879 | 38615.994 | 7633.879 |
+| suspend | 3 / 3 | 10029.037 | 567.014 | 3244.861 | 189.914 | 3559.376 | 192.047 |
+| resume | 3 / 3 | 9883.598 | 540.378 | 3297.850 | 179.336 | 3333.597 | 186.562 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Probe | 218 | 3727.47 | 182.76 | 25 | 161 | 127 | 26.67 | 796.18 | 0.00 |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Probe | 223 | 44 | 1 / 0 | 5 / 0 | 0 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+Five of seven observed publications counted toward the periodic check.
+All 24 commands ran once with matching identity and a successful RPC.
+The service stopped normally. The 81,460,021-byte file passed digest
+and permission checks. Recovery verified the 104,728 nodes, four
+completed attempts, meter 3 and the resumed marker.
