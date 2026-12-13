@@ -165,3 +165,50 @@ and all 13 pinned inputs were checked again. Inputs included the four
 workload files, suite catalog, three locks, release dependencies,
 100,000-waiter definition, two Go binaries and Orvix. No service source,
 toolchain lockfile, timeout or acceptance threshold changed.
+
+## Query publication repair
+
+[CAP-003 exposed a failed full read](../benches/capacity-retest.md#cap-003-initial-warmup-failure)
+on the first performance build. Keep that result and the preliminary
+checks above tied to the earlier pair. The new scheduler comes from
+`fb6b59234e7375dbd9484a2999422c3e1a4545ed` and reports
+`0.1.1.dev319+gfb6b59234`. The [new manifest](../benches/query-repair.sha256)
+differs only in the application wheel. All 13 other files, including the
+Core and Summary binaries for every interpreter, were copied from the
+first performance build and checked against its hashes. All locks and
+the runtime export were unchanged.
+
+To reproduce, copy the verified old wheel and the four pairs of minor
+version subdirectories (`old` and `candidate`) into a new private tree.
+Create a fresh baseline environment per interpreter as in the
+[build script](../tools/release/build.sh). At the clean repair revision
+build the new application with
+`uv build --offline --wheel --out-dir "$PRIVATE/candidate"`.
+A local rebuild needs its own manifest. To verify the actual pair tested
+here, use `query-repair.sha256` in the [installation commands](#installation-and-recovery).
+Fresh locked host and scenario environments matched both dependency
+lists. All 129 source modules, 134 installed files per environment and
+14 wheel digests were verified again.
+
+| CPython | Install | Recovery | Round trip | Crash gap ms | Failed save gap ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3.11.15 | 16 | 20 | 6 | 923.855 | 867.138 |
+| 3.12.3 | 16 | 20 | 6 | 893.085 | 858.942 |
+| 3.13.12 | 16 | 20 | 6 | 811.712 | 882.875 |
+| 3.14.3 | 16 | 20 | 6 | 898.808 | 943.739 |
+
+All 64 installation and 104 handoff checks passed again, including
+16 expected construction failures, four unsaved crash receipts, four
+failed final saves and four refusals to recover doubly damaged state.
+The 28 fixtures each had one unique Shell attempt and the same 168-file
+permission check passed. No service listener was shared.
+
+The [direct and socket regressions](../benches/repairs.md#verification-across-the-service-boundary)
+are included in the 232 installed native tests. Repeated both seven-case
+entry selections, workspace tests and standalone replay, both reference
+comparisons, the 159 signatures and all generated traces. Repeated the
+two strict unit runs with the same counts and nine per-backend
+coverage results shown above. The paired uncached Go tests, both sets
+of 18 takflow and 132 direct checks, all 18 live receiver combinations,
+both 378-test extension runs and 199 harness checks passed with the same
+skips and page counts.
