@@ -324,3 +324,62 @@ The missing exit receipt has no established cause.
 The [unmodified single-Flow probe](../benches/scan-retest.md#single-flow-service-loop)
 passed three times. Repeat subsequent scenarios and capacity checks
 on the [checkpoint worker repair](../benches/repairs.md#checkpoint-worker-after-a-service-crash).
+
+## Checkpoint process lifetime repair
+
+The [owner lifetime change](../benches/repairs.md#checkpoint-worker-after-a-service-crash)
+affects the spawned, built-in checkpoint encoder. The only new module
+content in the installed application is in `src/takler/server/checkpoint.py`
+and the generated version. Freeze
+`fe51e02a52fc0e0b68746f0dbc2a0dbb154f9f3f` as
+`takler 0.1.1.dev342+gfe51e02a5`. The [new manifest](../benches/checkpoint-repair.sha256)
+retains all 13 other verified files from the [previous build](#scheduling-observer-repair).
+Build and install as in the [query repair](#query-publication-repair)
+using the new manifest and fresh environments with the same third-party
+packages. Verify all 14 wheels, 129 tracked application modules, 134
+installed files on each 3.14 host and the 13 frozen input hashes.
+
+Repeat [installation and recovery](#installation-and-recovery) against
+the same reference and legacy wheels. The last two columns give the
+time in milliseconds between the durable capture and the unsaved
+receipt. Each describes one local fixture.
+
+| CPython | Installation | Rollback | Bidirectional | Crash gap | Failed save gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3.11.15 | 16 | 20 | 6 | 908.289 | 812.079 |
+| 3.12.3 | 16 | 20 | 6 | 1029.292 | 998.430 |
+| 3.13.12 | 16 | 20 | 6 | 814.180 | 814.104 |
+| 3.14.3 | 16 | 20 | 6 | 866.464 | 910.983 |
+
+All 64 installation checks, including 16 planned refusals, and all
+104 handoff checks succeeded. Each of the 28 real Shell jobs made
+exactly one attempt, with 28 unique identities, 24 completed checks
+and four refusals to restore two damaged copies. Verified mode 0600
+on all 168 saved files and copies.
+
+### Functional checks with the checkpoint repair
+
+- In separate installations of the new wheel on every minor version,
+  run [the process regression](python/test_checkpoint_lifetime.py) and
+  [backup rotation](python/test_backup_rotation.py) with both selections.
+  All 56 checks passed. The abrupt exit leaves a restorable checkpoint
+  and both the encoder and its resource tracker close their inherited
+  output pipe.
+- Repeated the seven entry checks per selection and all 262 installed
+  native tests. The locked Rust workspace passed formatting, Clippy,
+  88 tests and the two separate replay checks without libpython.
+- Matched the [previous comparison counts](#behavioral-checks) for
+  API signatures, the original chain and rejection, 80 shadow steps,
+  trees, schedules, interleaving and triggers. Invoking
+  `trigger_diff.py` as a module failed on its sibling import.
+  Running `python -B native/tools/reference/trigger_diff.py` matched
+  all 1,000 generated cases for the reference and the new application.
+- Each backend passed 3,516 strict unit tests with one skip and the
+  same nine coverage numbers as above. Paired Go checks including
+  uncached tests passed with 77.5% and 85.0% coverage for common and
+  cmd. All 41 scenarios validated and all 199 harness tests passed.
+- Both selections passed 18 takflow and 132 local checks with four
+  job records each. Each receiver package passed 378 checks with one
+  HTTP-only skip. The 18 live combinations recorded 48 native pages,
+  no fallback and 24 Python pages. Only the original reference had
+  lifespan cancellations after the stop log, in five runs out of six.
