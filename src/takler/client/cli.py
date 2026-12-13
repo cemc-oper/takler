@@ -26,7 +26,7 @@ import os
 import sys
 import traceback
 import warnings
-from typing import Any, Callable, Optional, List, Union, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Optional, List, Union, Tuple
 
 import typer
 from typer.core import TyperGroup
@@ -36,20 +36,18 @@ from takler.client.exit_code import (
     exit_code_for_error_code,
     exit_code_for_exception,
 )
-from takler.client.service_client import TaklerServiceClient
-from takler.client.query_client import print_query_show
-from takler.client.full_snapshot import FullSnapshotComplete
+from takler.client.service_client import _ConsoleClient as TaklerServiceClient
 from takler.client.transport import TRANSPORT_HTTP, resolve_transport
 from takler.exceptions import TaklerError
 from takler.logging import get_logger
 from takler.logging.config import resolve_config
-from takler.server.connect_config import (
-    ConnectConfig,
-    load_connect_config,
-    TAKLER_CONNECT_FILE,
-)
 from takler.protocol.error_code import SUCCESS, error_name_for_code
-from takler.constant import DEFAULT_HOST, DEFAULT_PORT
+from takler.constant import DEFAULT_HOST, DEFAULT_PORT, TAKLER_CONNECT_FILE
+
+
+if TYPE_CHECKING:
+    from types import SimpleNamespace
+    from takler.server.connect_config import ConnectConfig
 
 
 TAKLER_HOST = "TAKLER_HOST"
@@ -179,20 +177,22 @@ def _run_command(command: Callable[[], Any]) -> Any:
     return _check_response(response)
 
 
-def _load_connect_config() -> Optional[ConnectConfig]:
+def _load_connect_config() -> "Optional[Union[ConnectConfig, SimpleNamespace]]":
     """Load the Connect_Config named by ``TAKLER_CONNECT_FILE``, if any.
 
     Returns
     -------
-    Optional[ConnectConfig]
-        The parsed config, or ``None`` when the environment variable is unset.
+    Optional[Union[ConnectConfig, SimpleNamespace]]
+        The parsed client settings, or ``None`` when the environment variable is unset.
         A parse failure propagates, so it lands on the one line plus exit code
         contract of :func:`_run_command` like any other failure.
     """
     path = os.environ.get(TAKLER_CONNECT_FILE)
     if path is None:
         return None
-    return load_connect_config(path)
+    from takler.client._config import load_client_config
+
+    return load_client_config(path)
 
 
 def _create_client(
@@ -640,6 +640,8 @@ def sync(
             polls=polls,
             interval=interval,
         )
+        from takler.client.query_client import print_query_show
+
         print(f"# revision={view.revision} session={view.session_id}")
         print_query_show(view, lambda *_: None, sys.stdout)
         return view
@@ -665,6 +667,8 @@ def snapshot(
 
     def run(client):
         if stream:
+            from takler.client.full_snapshot import FullSnapshotComplete
+
             for item in client.iter_full_snapshot(**selection):
                 value = (
                     {"complete": item.__dict__}
@@ -714,7 +718,7 @@ def coroutine(
 def get_host_and_prot(
     host: Optional[str] = None,
     port: Optional[Union[str, int]] = None,
-    connect_config: Optional[ConnectConfig] = None,
+    connect_config: "Optional[ConnectConfig]" = None,
     transport_name: Optional[str] = None,
 ) -> Tuple[Optional[str], Optional[str]]:
     """
@@ -756,7 +760,7 @@ def get_host_and_prot(
         result_port = os.environ[TAKLER_PORT]
 
     if connect_config is None and TAKLER_CONNECT_FILE in os.environ:
-        connect_config = load_connect_config(os.environ[TAKLER_CONNECT_FILE])
+        connect_config = _load_connect_config()
     if connect_config is not None:
         result_host = connect_config.server.address.hostname
         result_port = connect_config.server.address.port

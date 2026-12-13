@@ -39,7 +39,7 @@ def child():
         stamp("return")
 
 
-async def run(directory, rounds):
+async def run(directory, rounds, use_config):
     import asyncio
     import json
     import os
@@ -53,6 +53,22 @@ async def run(directory, rounds):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
+    config = directory / "connect.yaml"
+    if use_config:
+        config.write_text(
+            json.dumps(
+                dict(
+                    server=dict(
+                        address=dict(
+                            hostname="127.0.0.1", ip="127.0.0.1", port=str(port)
+                        ),
+                        transport="grpc",
+                    ),
+                    checkpoint=dict(interval=60, file="startup.check"),
+                    security=dict(auth_mode="disabled"),
+                )
+            )
+        )
     server = TaklerServer(
         host="127.0.0.1",
         port=port,
@@ -85,6 +101,8 @@ async def run(directory, rounds):
                 TAKLER_PASS=task.job_password,
                 TAKLER_TIMEOUT="3",
             )
+            if use_config:
+                env["TAKLER_CONNECT_FILE"] = str(config)
             for args in (
                 ["init", "--task-id", "1"],
                 ["meter", "--meter-name", "progress", "--meter-value", "10"],
@@ -151,5 +169,7 @@ if __name__ == "__main__":
 
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--rounds", type=int, default=5)
+        parser.add_argument("--config", action="store_true")
+        args = parser.parse_args()
         with TemporaryDirectory() as tmp:
-            asyncio.run(run(Path(tmp), parser.parse_args().rounds))
+            asyncio.run(run(Path(tmp), args.rounds, args.config))

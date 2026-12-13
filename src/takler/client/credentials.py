@@ -20,13 +20,8 @@ reads; this one resolves the knobs a client reads, which is why the two live in
 different modules while sharing the same signature ``(explicit,
 connect_config, env)``.
 
-The three metadata key names are re-exported from :mod:`takler.server.auth`
-rather than spelled out again here. A second copy of ``"takler-pass"`` would not
-fail loudly if it drifted from the server's: the interceptor would simply see a
-call carrying no credentials. :mod:`takler.server.auth` depends on nothing but
-the standard library and :mod:`takler.logging`, and the client already reads
-:mod:`takler.server.connect_config` and the generated protocol modules, so the
-import direction is the established one in this package rather than a new one.
+The three metadata key names come from :mod:`takler.protocol.names`.
+The server imports the same constants for its credential interceptor.
 
 The environment variable names, the metadata key names, the comment marker, the
 "first valid line" rule and the user name fallback order are part of the
@@ -41,15 +36,17 @@ from __future__ import annotations
 import getpass
 import os
 from pathlib import Path
-from typing import Mapping, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Mapping, Optional, Tuple, Union
 
 from takler.logging import get_logger
-from takler.server.auth import (
+from takler.protocol.names import (
     METADATA_KEY_JOB_PASSWORD,
     METADATA_KEY_SECRET,
     METADATA_KEY_USER,
 )
-from takler.server.connect_config import ConnectConfig
+
+if TYPE_CHECKING:
+    from takler.server.connect_config import ConnectConfig
 
 __all__ = [
     "ENV_JOB_PASSWORD",
@@ -67,8 +64,6 @@ __all__ = [
     "resolve_secret_file",
     "read_first_secret",
 ]
-
-logger = get_logger("client")
 
 
 #: Environment variable holding the Job_Password of the running job
@@ -385,13 +380,13 @@ def read_first_secret(path: Optional[Union[str, Path]]) -> Optional[str]:
     try:
         content = file_path.read_text(encoding="utf-8")
     except UnicodeDecodeError:
-        logger.warning(
+        get_logger("client").warning(
             f"Operator_Secret_File {str(file_path)!r} is not valid UTF-8 text; "
             f"sending the request without an operator secret."
         )
         return None
     except OSError as exc:
-        logger.warning(
+        get_logger("client").warning(
             f"Cannot read Operator_Secret_File {str(file_path)!r}: "
             f"{type(exc).__name__}: {exc.strerror or exc}; "
             f"sending the request without an operator secret."
@@ -400,7 +395,7 @@ def read_first_secret(path: Optional[Union[str, Path]]) -> Optional[str]:
 
     secret = _first_secret_line(content)
     if secret is None:
-        logger.warning(
+        get_logger("client").warning(
             f"Operator_Secret_File {str(file_path)!r} holds no secret: "
             f"every line is blank or a comment; "
             f"sending the request without an operator secret."

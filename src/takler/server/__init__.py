@@ -3,39 +3,61 @@ import contextlib
 import os
 import ssl
 import stat
+from functools import cache
+from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Union, Optional
 
-from takler.core import Bunch, NodeStatus
 from takler.exceptions import SecurityConfigError, TaklerError
 from takler.logging import configure, get_logger
 
-from .scheduler import Scheduler
-from .grpc_transport import GrpcTransport
-from .checkpoint import CheckpointManager
-from .audit import AuditLogger
-from .auth import AuthGate, AuthInterceptor, CredentialStore
-from .tls import build_server_credentials, resolve_tls_paths
-from .zombie import ZombieDetector
-from .connect_config import (
-    AuthMode,
-    ConnectConfig,
-    ExceptionPolicy,
-    SecuritySettings,
-    ZombiePolicy,
-    resolve_audit_file,
-    resolve_auth_mode,
-    resolve_exception_policy,
-    resolve_zombie_policy,
-)
-
 if TYPE_CHECKING:
+    from .connect_config import ConnectConfig, ExceptionPolicy, SecuritySettings
+
     # Imported lazily where it is used: fastapi/uvicorn sit behind the
     # ``http`` extra, so this module must stay importable without them.
     from .http_transport import HttpTransport
 
 
-logger = get_logger("server")
+@cache
+def _server_logger():
+    return get_logger("server")
+
+
+# Preserve the original named imports without initializing the scheduler
+# or a logging backend when only the generated client stubs are needed.
+_EXPORTS = {
+    "takler.core": ("Bunch", "NodeStatus"),
+    ".scheduler": ("Scheduler",),
+    ".grpc_transport": ("GrpcTransport",),
+    ".checkpoint": ("CheckpointManager",),
+    ".audit": ("AuditLogger",),
+    ".auth": ("AuthGate", "AuthInterceptor", "CredentialStore"),
+    ".tls": ("build_server_credentials", "resolve_tls_paths"),
+    ".zombie": ("ZombieDetector",),
+    ".connect_config": (
+        "AuthMode",
+        "ConnectConfig",
+        "ExceptionPolicy",
+        "SecuritySettings",
+        "ZombiePolicy",
+        "resolve_audit_file",
+        "resolve_auth_mode",
+        "resolve_exception_policy",
+        "resolve_zombie_policy",
+    ),
+}
+
+
+def __getattr__(name):
+    if name == "logger":
+        return _server_logger()
+    for module, names in _EXPORTS.items():
+        if name in names:
+            value = getattr(import_module(module, __name__), name)
+            globals()[name] = value
+            return value
+    raise AttributeError(name)
 
 
 # Permission bits of a newly created *regular* file before the umask is applied.
@@ -136,6 +158,24 @@ class TaklerServer:
             tls_key_file: Explicit server private key path, same precedence as
                 ``tls_cert_file`` (Requirement 1.10).
         """
+        # Child clients share the auth, config and wire modules under
+        # takler.server. Load the scheduling stack only for a real server.
+        from takler.core import Bunch
+        from .audit import AuditLogger
+        from .auth import AuthGate, AuthInterceptor, CredentialStore
+        from .connect_config import (
+            AuthMode,
+            ZombiePolicy,
+            resolve_audit_file,
+            resolve_auth_mode,
+            resolve_exception_policy,
+            resolve_zombie_policy,
+        )
+        from .scheduler import Scheduler
+        from .grpc_transport import GrpcTransport
+        from .checkpoint import CheckpointManager
+        from .zombie import ZombieDetector
+
         # Resolve the effective exception-handling policy following the source
         # precedence: explicit argument > ``TAKLER_EXCEPTION_POLICY`` env var >
         # built-in default ``RESILIENT`` (Requirement 2.6).
@@ -277,7 +317,7 @@ class TaklerServer:
         self.checkpoint_manager.query_scheduler = self.scheduler
 
     @property
-    def security_settings(self) -> Optional[SecuritySettings]:
+    def security_settings(self) -> "Optional[SecuritySettings]":
         """The ``security`` section of the Connect_Config, or ``None``.
 
         ``None`` when the server runs without a config file at all. Every
@@ -360,6 +400,8 @@ class TaklerServer:
         emit one identical line per task, which for a flow with a thousand tasks
         is a thousand lines saying the same thing.
         """
+        from .connect_config import AuthMode
+
         if self.auth_mode is not AuthMode.ENABLED:
             return
 
@@ -370,7 +412,7 @@ class TaklerServer:
         if not new_file_mode & _OTHER_READ_BITS:
             return
 
-        logger.warning(
+        _server_logger().warning(
             f"umask {current_umask:04o} lets users other than the owner read "
             f"newly created files (a job script would be {new_file_mode:04o}); "
             f"job scripts export TAKLER_PASS, so on a shared file system the "
@@ -412,7 +454,7 @@ class TaklerServer:
                 f"listener must be given together -- configure both, or "
                 f"neither to inherit the gRPC listener's pair"
             )
-            logger.error(message)
+            _server_logger().error(message)
             raise SecurityConfigError(message)
         if cert_file is None:
             cert_file, key_file = fallback_cert_file, fallback_key_file
@@ -428,7 +470,7 @@ class TaklerServer:
                 f"(certificate {cert_file!r}, key {key_file!r}): "
                 f"{type(exc).__name__}: {exc}"
             )
-            logger.error(message)
+            _server_logger().error(message)
             raise SecurityConfigError(message) from exc
 
         self.http_transport.tls_cert_file = cert_file
@@ -472,6 +514,9 @@ class TaklerServer:
         # Resolved separately from the credentials because the INFO record of
         # Requirement 1.7 names the certificate file, and a ServerCredentials
         # object does not remember where its bytes came from.
+        from .connect_config import AuthMode
+        from .tls import build_server_credentials, resolve_tls_paths
+
         cert_file, key_file = resolve_tls_paths(
             security, self.tls_cert_file, self.tls_key_file
         )
@@ -488,14 +533,14 @@ class TaklerServer:
 
         if self.auth_mode is AuthMode.ENABLED:
             whitelist_file = self.credential_store.whitelist_file
-            logger.info(
+            _server_logger().info(
                 f"authentication enabled: auth_mode={self.auth_mode.value}, "
                 f"zombie_policy={self.zombie_policy.value}, "
                 f"operator_whitelist_file="
                 f"{None if whitelist_file is None else str(whitelist_file)!r}"
             )
         else:
-            logger.warning(
+            _server_logger().warning(
                 f"authentication is disabled (auth_mode="
                 f"{self.auth_mode.value}): any caller able to reach the served "
                 f"port may run control commands such as requeue, suspend, force "
@@ -572,7 +617,7 @@ class TaklerServer:
                 f"logging configuration failed, falling back to console at INFO: {exc}"
             )
 
-        logger.info("start server...")
+        _server_logger().info("start server...")
 
         # Reading the umask needs a set-and-restore pair (see ``_read_umask``),
         # which is only safe while the process is single-threaded. Hence this
@@ -618,7 +663,7 @@ class TaklerServer:
             if tree is not None:
                 tree.close()
             raise
-        logger.info("start server...done")
+        _server_logger().info("start server...done")
 
     async def run(self):
         """
@@ -703,7 +748,7 @@ class TaklerServer:
         """
         self._stopped = True
         self.bunch._service_stopping = True
-        logger.info("stop server...")
+        _server_logger().info("stop server...")
         await self.grpc_transport.stop()
         if self.http_transport is not None:
             await self.http_transport.stop()
@@ -721,7 +766,7 @@ class TaklerServer:
             tree = getattr(self.bunch, "_native_tree", None)
             if tree is not None:
                 tree.close()
-        logger.info("stop server...done")
+        _server_logger().info("stop server...done")
 
     async def stop(self):
         """
@@ -813,6 +858,8 @@ async def wait_server_until_complete(server: TaklerServer, check_interval: int =
     check_interval
         sleep seconds between checks.
     """
+    from takler.core import NodeStatus
+
     while True:
         status = server.bunch.get_node_status()
         if status == NodeStatus.complete:
@@ -832,10 +879,10 @@ async def stop_server(server: TaklerServer, seconds_before_stop: int = 10):
     seconds_before_stop
         sleep seconds before stop the server.
     """
-    logger.info(
+    _server_logger().info(
         f"all flows are complete, about to exit, sleep for {seconds_before_stop} seconds..."
     )
     await asyncio.sleep(seconds_before_stop)
-    logger.info("stop server...")
+    _server_logger().info("stop server...")
     await server.stop()
-    logger.info("stop server...done")
+    _server_logger().info("stop server...done")

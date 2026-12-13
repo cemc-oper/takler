@@ -52,6 +52,8 @@ from typing import Any, Dict, List, Type, Literal
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr, StrictInt, StrictStr, Field
 
+from .names import Command
+
 __all__ = [
     "Command",
     "ForceState",
@@ -102,37 +104,6 @@ class ProtocolModel(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
-
-
-class Command(str, Enum):
-    """The name of one of the seventeen commands, as the envelope carries it.
-
-    The values are the CLI words -- ``init`` .. ``coroutine`` -- because they
-    are the one command surface already shared by both clients, and because
-    the HTTP transport addresses a command as ``POST /v1/commands/{command}``.
-    The gRPC encoding never transmits them: there the method name of the RPC
-    plays this role, and the gRPC adapter maps between the two.
-    """
-
-    INIT = "init"
-    COMPLETE = "complete"
-    ABORT = "abort"
-    EVENT = "event"
-    METER = "meter"
-    REQUEUE = "requeue"
-    SUSPEND = "suspend"
-    RESUME = "resume"
-    RUN = "run"
-    FORCE = "force"
-    FREE_DEP = "free-dep"
-    LOAD = "load"
-    REPLACE = "replace"
-    BEGIN = "begin"
-    PING = "ping"
-    COROUTINE = "coroutine"
-    SERVER_STATUS = "server-status"
-    SERVER_HALT = "server-halt"
-    SERVER_RESUME = "server-resume"
 
 
 class ForceState(str, Enum):

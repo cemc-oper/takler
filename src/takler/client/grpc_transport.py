@@ -44,13 +44,20 @@ from takler.client.retry import mutation_failure
 import ssl
 import time
 from pathlib import Path
-from typing import Any, Callable, List, Mapping, Optional, Tuple, TypeVar, Union
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    List,
+    Mapping,
+    Optional,
+    Tuple,
+    TypeVar,
+    Union,
+)
 
 import grpc
 
-from takler.protocol.commands import BATCH_COMMANDS
-from takler.protocol.wire import READ_ONLY
-from takler.protocol.batch import validate_batch_response
 from takler.client.retry import (
     COMMAND_KIND_BY_COMMAND,
     DEFAULT_SINGLE_TIMEOUT,
@@ -67,17 +74,17 @@ from takler.client.transport import ClientTransport, build_credential_pairs
 from takler.constant import DEFAULT_HOST, DEFAULT_PORT
 from takler.exceptions import InvalidRequestError
 from takler.logging import get_logger
-from takler.protocol.commands import Command, ProtocolModel
-from takler.server.protocol import adapter
+from takler.protocol.names import Command, READ_ONLY
+from takler.server.protocol import request as codec
 from takler.server.protocol.takler_pb2_grpc import TaklerServerStub
 from takler.server.protocol.takler_pb2_grpc import TaklerQueryStub
-from takler.server.protocol.query_adapter import query_from_pb2, query_to_pb2
-from takler.protocol.query_v1 import QueryModel
-from takler.protocol.wire import WireError
 from takler.exceptions import ServerResponseError, TransportError
 
 
-logger = get_logger("client")
+if TYPE_CHECKING:
+    from takler.protocol.commands import ProtocolModel
+    from takler.protocol.query_v1 import QueryModel
+
 
 T = TypeVar("T")
 
@@ -174,7 +181,9 @@ def build_channel_credentials(
 
     _validate_ca_file(path)
 
-    logger.debug(f"built TLS channel credentials from CA certificate file {path!r}")
+    get_logger("client").debug(
+        f"built TLS channel credentials from CA certificate file {path!r}"
+    )
     return grpc.ssl_channel_credentials(root_certificates=root_certificates)
 
 
@@ -416,6 +425,9 @@ class GrpcTransport(ClientTransport):
         if method is None:
             raise InvalidRequestError("unsupported query request kind")
         rpc = getattr(self.query_stub, method)
+        from takler.protocol.wire import WireError
+        from takler.server.protocol.query_adapter import query_from_pb2, query_to_pb2
+
         payload = query_to_pb2(document)
         policy = self._retry_policy(CommandKind.QUERY)
         metadata = self._build_metadata(CommandKind.QUERY)
@@ -446,19 +458,27 @@ class GrpcTransport(ClientTransport):
         and the pb2 response is decoded into the response DTO
         (:func:`~takler.server.protocol.adapter.response_from_pb2`).
         """
-        kind = COMMAND_KIND_BY_COMMAND[command]
-        try:
-            request = adapter.request_to_pb2(command, payload)
-        except (ValueError, TypeError, OverflowError):
-            raise InvalidRequestError("invalid request parameters") from None
-        rpc = getattr(self.stub, adapter.GRPC_METHOD_BY_COMMAND[command])
-        response = self._call(command.value, rpc, request, kind)
+        from takler.protocol.batch import validate_batch_response
+        from takler.protocol.commands import BATCH_COMMANDS
+        from takler.server.protocol import adapter
+
+        response = self._exchange(command, payload)
         decoded = adapter.response_from_pb2(command, response)
         return (
             validate_batch_response(command, payload, decoded)
             if command in BATCH_COMMANDS
             else decoded
         )
+
+    def _exchange(self, command: Command, payload: Mapping[str, Any]):
+        """Use the same codec, metadata and retry policy for every gRPC call."""
+        kind = COMMAND_KIND_BY_COMMAND[command]
+        try:
+            request = codec.request_to_pb2(command, payload)
+        except (ValueError, TypeError, OverflowError):
+            raise InvalidRequestError("invalid request parameters") from None
+        rpc = getattr(self.stub, codec.GRPC_METHOD_BY_COMMAND[command])
+        return self._call(command.value, rpc, request, kind)
 
     # Credential metadata -----------------------------------------------
 

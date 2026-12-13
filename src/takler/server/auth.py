@@ -53,6 +53,11 @@ from typing import (
 
 import grpc
 
+from takler.protocol.names import (
+    METADATA_KEY_JOB_PASSWORD,
+    METADATA_KEY_SECRET,
+    METADATA_KEY_USER,
+)
 from takler.exceptions import SecurityConfigError
 from takler.logging import get_logger
 from takler.server.audit import (
@@ -1039,18 +1044,6 @@ def privilege_for_method(
         table = PRIVILEGE_BY_METHOD
     return table.get(method, PrivilegeLevel.OPERATOR)
 
-
-#: gRPC metadata key carrying the Job_Password of a Child_Command
-#: (Requirement 6.1).
-METADATA_KEY_JOB_PASSWORD: str = "takler-pass"
-
-#: gRPC metadata key carrying the Operator_Secret of an Operator_Command
-#: (Requirement 6.1).
-METADATA_KEY_SECRET: str = "takler-secret"
-
-#: gRPC metadata key carrying the OS user name of the caller of an
-#: Operator_Command (Requirement 6.1).
-METADATA_KEY_USER: str = "takler-user"
 
 #: The three Credential_Metadata keys, in the order they are documented in the
 #: Cross-Language Contract.

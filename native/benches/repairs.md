@@ -83,3 +83,36 @@ The second Load still blocked for 17,496.409 ms. The control change
 does not address expression import or version assembly. The [native
 regressions](../tests/python/test_background_load.py) and scheduler
 batch, RUN effect and Begin tests passed 108 cases.
+
+## Fresh child processes
+
+The CLI defers the scheduler, query models, package version and logging
+backend. Standard YAML connection settings use a checked projection.
+Coercions and unexpected shapes use the canonical model on the same
+parsed data. The CLI consumes the typed gRPC child status directly.
+The public client still constructs its response DTO. Both use the
+same generated request, credentials, attempt validation, channel,
+deadline and retry policy. HTTP continues to use the DTOs.
+
+Run the [diagnostic](child_startup.py) with `--config --rounds 6`.
+After application imports fell to a median 32.319 ms, the 18 calls
+took a median 135.483 ms end to end and a maximum 144.639 ms. RPC
+median was 5.482 ms. Delaying query models alone had left the first
+two calls at 236 and 225 ms in a separate run without configuration.
+
+A separate contention check sent four calls together against a small
+service using the original suite's `assets/monitor_child.py`, the
+console script and a private connection file. Each round consisted of
+four Init calls, seven groups of four Meter updates and four Complete
+calls. An intermediate version had a p95 of 208.926 ms. Deferring
+logging reduced the next four p95s to 188.103, 183.160, 183.766 and
+181.788 ms. After deferring the query wire schema, three consecutive
+rounds recorded p95s of 181.351, 183.221 and 179.676 ms. Each call had
+one successful RPC. These are development results without concurrent
+checkpoints. Use the full CAP runs for the decision.
+
+The [new regressions](../../tests/unit/client/test_cli_startup.py) compare
+all five child receipts including failures, request data, attempt IDs
+and metadata. They also check configuration equivalence, rejected inputs
+and lazy imports. The wider client, server, protocol, packaging, docs,
+server logging and entry point run passed 2,590 tests with one skip.

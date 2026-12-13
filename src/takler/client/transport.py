@@ -47,7 +47,17 @@ naming ``takler[http]`` rather than an ``ImportError``.
 from __future__ import annotations
 
 import os
-from typing import Any, Callable, List, Mapping, Optional, Protocol, Tuple, Union
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Tuple,
+    Union,
+)
 
 from takler.client.credentials import (
     ENV_JOB_PASSWORD,
@@ -60,9 +70,12 @@ from takler.client.credentials import (
 from takler.client.retry import CommandKind
 from takler.exceptions import TaklerError
 from takler.logging import get_logger
-from takler.protocol.commands import Command, ProtocolModel
-from takler.protocol.query_v1 import QueryModel
-from takler.server.connect_config import ConnectConfig
+from takler.protocol.names import Command
+
+if TYPE_CHECKING:
+    from takler.server.connect_config import ConnectConfig
+    from takler.protocol.commands import ProtocolModel
+    from takler.protocol.query_v1 import QueryModel
 
 __all__ = [
     "ClientTransport",
@@ -75,8 +88,6 @@ __all__ = [
     "build_credential_pairs",
     "build_client_transport",
 ]
-
-logger = get_logger("client")
 
 
 class ClientTransport(Protocol):
@@ -177,7 +188,7 @@ def _normalize_transport(value: str, source: str) -> Optional[str]:
     normalized = value.strip().lower()
     if normalized in KNOWN_TRANSPORTS:
         return normalized
-    logger.warning(
+    get_logger("client").warning(
         f"invalid transport name {value!r} from {source}; "
         f"expected one of {list(KNOWN_TRANSPORTS)}; ignoring it."
     )

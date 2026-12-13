@@ -52,7 +52,7 @@ from takler.exceptions import (
     TransportError,
 )
 from takler.logging import get_logger
-from takler.protocol.commands import Command
+from takler.protocol.names import Command
 
 __all__ = [
     "CommandKind",
@@ -71,7 +71,6 @@ __all__ = [
     "RetryPolicy",
 ]
 
-logger = get_logger("client")
 
 T = TypeVar("T")
 
@@ -222,7 +221,7 @@ def resolve_retry_window(
     if _NON_NEGATIVE_INT.match(text):
         return float(int(text))
 
-    logger.warning(
+    get_logger("client").warning(
         f"invalid {ENV_RETRY_WINDOW} value {raw!r}; "
         f"falling back to {default_window:g} seconds "
         f"for {kind.value} commands."
@@ -397,7 +396,7 @@ def run_with_retry(
                     f"last {verdict.failure_name}"
                 ) from exc
 
-            logger.warning(
+            get_logger("client").warning(
                 f"retry {operation_name} to {listen_address}: "
                 f"elapsed={elapsed:.1f}s, {verdict.log_field}"
             )
