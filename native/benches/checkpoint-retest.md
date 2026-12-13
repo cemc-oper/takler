@@ -79,3 +79,38 @@ This halted load ran no jobs.
 | Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | CAP-001 | 193 | 57 | 1 / 0 | 2 / 1 | 0 / 0 | 1 / 1 | 1 / 0 | 1 / 0 | 0 / 0 |
+
+## CAP-002 mixed load
+
+Four rounds over 120.0004 s completed 16 distinct Shell attempts and
+32 Meter updates. The lower and upper bounds on job concurrency were
+both four. All 64 child commands passed. The two concurrent readers
+completed 60 summaries and 60 full streams without retry or error.
+One summary and one full stream overlapped the four observed saves.
+No latency sample exceeded the loop limits. There are only 38 loop
+samples in the overlap subset. Its p99 is also its maximum.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 12055 | 1.280 | 2.229 | 2.388 | 25.867 | 38 | 1.180 | 2.126 | 3.354 | 3.354 |
+| Summary | 60 | 12.001 | 25.165 | 29.161 | 29.161 | 1 | 29.161 | 29.161 | 29.161 | 29.161 |
+| Full stream | 60 | 68.228 | 94.325 | 103.745 | 103.745 | 1 | 76.250 | 76.250 | 76.250 | 76.250 |
+
+| Read | RPCs | Reply bytes |
+| --- | ---: | ---: |
+| Summary | 60 | 6743111 |
+| Full stream | 420 | 46348816 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CAP-002 | 117 | 355.03 | 3.44 | 25 | 146 | 94 | 29.97 | — | — |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CAP-002 | 120 | 34 | 1 / 0 | 23 / 23 | 0 / 0 | 1 / 1 | 1 / 0 | 1 / 0 | 0 / 0 |
+
+The short run ends with 23 cached summary snapshots, one active
+query lease, no predecessors and no full leases. It has no expiry
+phase. Both unmodified mixed loads record successful child commands
+without individual CLI timings. Separate runs with
+[receipt tracing](child-retest.md#method) cover those intervals.
