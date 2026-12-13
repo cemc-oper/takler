@@ -78,3 +78,29 @@ Peak owned RSS was 1,929.11 MiB. One summary snapshot and one query
 lease were live at the final root sample. No predecessor, capture,
 full lease or queued full request remained in that sample. This short
 run does not demonstrate expiry of a fresh lease.
+
+## CAP-002 mixed traffic
+
+Four rounds completed in 120.000 s over the 1,000-task backdrop.
+Sixteen distinct Shell attempts ran the actual job body and sent 32
+meter updates. All 64 child commands completed successfully. The original
+mixed scenario records outcomes and has no per-command CLI clock.
+No child latency is inferred here.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 12062 | 1.242 | 2.206 | 2.382 | 30.411 | 60 | 1.149 | 2.115 | 2.225 | 2.225 |
+| Summary | 60 | 11.085 | 25.693 | 34.232 | 34.232 | 1 | 9.169 | 9.169 | 9.169 | 9.169 |
+| Full stream | 60 | 69.571 | 96.558 | 107.240 | 107.240 | 1 | 59.362 | 59.362 | 59.362 | 59.362 |
+
+All 60 summaries and 60 full streams succeeded without retries. They
+returned 6,743,335 and 46,329,063 reply bytes over 60 and 420 RPCs,
+respectively. Five publications were observed. One summary and one
+full stream intersected a save. The loop p99 and maximum passed in both
+populations. The whole-run maximum was 30.411 ms against the previous
+32.643 ms.
+
+The final sample still had 24 summary snapshots and one query lease.
+The two-minute case ends while young views can still be valid. It has
+no separate settling period. No old root, full lease, queue entry,
+reservation or in-flight capture remained at that sample.
