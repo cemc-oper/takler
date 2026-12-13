@@ -222,3 +222,67 @@ a changed marker. CLI times include process creation through exit.
 The loop maximum was 61.835 ms, including startup. The first physical
 screen paint took 531.776 ms. The slowest CLI took 146.640 ms. The
 monitor is too short to measure snapshot and query lease expiry.
+
+## CAP-004 ten cycles with 100,000 tasks
+
+The 104,728-node service completed ten cycles with four active
+jobs and four independent windows. All 65 scheduled operations
+ran, including four disconnects and the expected denial. No retry,
+reset or unexpected error occurred. All 52 commands used one
+successful child RPC each. Of 23 observed publications, 21 fell
+in the periodic monitoring interval. The separate recovery check
+restored 11 Flows, 4,716 containers, all tasks, the suspended
+marker and four completed attempts at meter 10. Rechecked the
+81,460,024-byte saved copy against its recorded digest and mode 0600.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 69503 | 1.307 | 2.286 | 5.767 | 132.824 | 21648 | 1.229 | 2.156 | 5.273 | 98.555 |
+| Loop in windows | 60577 | 1.288 | 2.205 | 2.436 | 9.187 | 18965 | 1.200 | 2.098 | 2.206 | 2.455 |
+| Scheduled first summary | 4 | 1625.273 | 1655.417 | 1655.417 | 1655.417 | 0 | — | — | — | — |
+| Textual first paint | 1 | 1341.820 | 1341.820 | 1341.820 | 1341.820 | 0 | — | — | — | — |
+| Marker detail bound | 45 | 2.388 | 4.142 | 7.700 | 7.700 | 0 | — | — | — | — |
+| Detail RPC | 108 | 2.132 | 11.978 | 18.060 | 21.150 | 0 | — | — | — | — |
+| Unchanged marker | 4 | 12.837 | 14.554 | 14.554 | 14.554 | 0 | — | — | — | — |
+| Scheduled equal | 4 | 12.837 | 14.554 | 14.554 | 14.554 | 0 | — | — | — | — |
+| Scheduled sparse | 48 | 9.442 | 14.007 | 15.476 | 15.476 | 0 | — | — | — | — |
+| Steady from start | 40 | 8.225 | 11.977 | 13.273 | 13.273 | 0 | — | — | — | — |
+| Catch-up | 4 | 8.659 | 11.874 | 11.874 | 11.874 | 0 | — | — | — | — |
+| Expected denial | 1 | 6.296 | 6.296 | 6.296 | 6.296 | 0 | — | — | — | — |
+| Child CLI | 52 | 128.664 | 179.477 | 182.079 | 182.079 | 0 | — | — | — | — |
+| Before first RPC | 52 | 103.805 | 132.837 | 136.735 | 136.735 | 0 | — | — | — | — |
+| Child RPC | 52 | 5.179 | 9.180 | 17.502 | 17.502 | 0 | — | — | — | — |
+| After last RPC | 52 | 19.746 | 37.314 | 40.041 | 40.041 | 0 | — | — | — | — |
+
+Relative to the [original ten cycles](joint.md#cap-004-100k-with-ten-steady-cycles),
+the maximum loop delay dropped from 31,580.700 to 132.824 ms overall
+and from 3,153.250 to 9.187 ms during window activity. CLI p95
+fell from 478.823 to 179.477 ms and p99 from 616.146 to 182.079 ms.
+The whole-run loop p99 increased from 2.326 to 5.767 ms. Scheduled
+first summary p95 increased from 1,424.475 to 1,655.417 ms. Both
+remained within limits. No measured window read or child command
+overlapped a save. Those groups remain unmeasured here.
+
+The control measurements include client time. Each p95 is also the
+maximum and p99 for these small groups. Command time includes work
+across many loop turns.
+
+| Command | Runs old / new | Total old | Total new | Median old | Median new | p95 old | p95 new |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| load | 11 / 11 | 192511.079 | 16244.205 | 19287.954 | 1527.502 | 21189.646 | 1668.776 |
+| begin | 1 / 1 | 38164.807 | 7750.095 | 38164.807 | 7750.095 | 38164.807 | 7750.095 |
+| suspend | 7 / 7 | 23372.351 | 1343.456 | 3232.856 | 190.510 | 3530.395 | 197.973 |
+| resume | 6 / 6 | 19849.779 | 1150.139 | 3275.043 | 192.188 | 3576.916 | 196.216 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100k | 684 | 3546.41 | 185.51 | 22 | 140 | 105 | 26.80 | 799.39 | 0.00 |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100k | 693 | 128 | 1 / 0 | 5 / 0 | 0 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+Both monitors stopped normally and released the listeners. No
+worker had to be forced down. Neither monitor measures expiry after
+135 seconds of idle time. Use [CAP-003](#growth-and-expiry) for that
+check on the smaller mixed workload.
