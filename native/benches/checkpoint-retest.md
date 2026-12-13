@@ -347,3 +347,84 @@ Six publications were observed and five counted toward the periodic
 check. The 81,460,009-byte file matched its digest and permissions.
 Recovery verified the 104,728 nodes, all four completions, meter 3
 and the unsuspended marker. The service exited normally.
+
+## Live equal-revision control
+
+Use the [extra refresh protocol](joint.md#additional-live-equal-revision-protocol)
+after the original checkpoint checks. All 157 actions ran, including
+four disconnects and the expected denial. No retry, missed request or
+reset occurred. Four scheduled opens and all 244 pages fit inside
+the initial write. Each of the three changed waves qualified on the
+first attempt. Twelve of the 20 changed refreshes and their RPCs
+fit inside writes.
+
+Of 124 operations with unchanged markers, 92 held the same revision.
+The extra pairs of bursts produced 28, 32 and 32 equal reads out of
+40 per pair. Each put 16 equal refreshes entirely inside a write.
+The 48 fully contained equal reads gave a maximum scheduled time
+of 11.229 ms. All 12 extra Meter commands also fit inside the writes.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 29951 | 1.312 | 4.027 | 6.120 | 133.416 | 8638 | 1.188 | 2.120 | 2.237 | 6.314 |
+| Loop in windows | 18071 | 1.267 | 2.208 | 2.373 | 6.314 | 5911 | 1.165 | 2.104 | 2.235 | 6.314 |
+| Scheduled first summary | 4 | 909.309 | 1006.527 | 1006.527 | 1006.527 | 4 | 909.309 | 1006.527 | 1006.527 | 1006.527 |
+| Textual first paint | 1 | 1322.728 | 1322.728 | 1322.728 | 1322.728 | 1 | 1322.728 | 1322.728 | 1322.728 | 1322.728 |
+| Marker detail bound | 114 | 2.202 | 2.997 | 3.087 | 3.147 | 57 | 2.191 | 2.984 | 3.147 | 3.147 |
+| Detail RPC | 268 | 1.787 | 3.852 | 12.188 | 13.261 | 135 | 1.771 | 3.852 | 12.323 | 13.261 |
+| Unchanged marker | 124 | 6.739 | 10.637 | 11.760 | 11.765 | 60 | 6.756 | 11.069 | 11.765 | 11.765 |
+| Scheduled equal | 92 | 6.284 | 10.624 | 11.447 | 11.447 | 48 | 6.292 | 10.624 | 11.229 | 11.229 |
+| Scheduled sparse | 20 | 9.028 | 13.805 | 14.113 | 14.113 | 12 | 9.238 | 13.805 | 13.805 | 13.805 |
+| Catch-up | 4 | 9.870 | 13.759 | 13.759 | 13.759 | 0 | — | — | — | — |
+| Expected denial | 1 | 5.911 | 5.911 | 5.911 | 5.911 | 0 | — | — | — | — |
+| Child CLI | 36 | 135.267 | 195.686 | 197.975 | 197.975 | 12 | 141.970 | 154.257 | 154.257 | 154.257 |
+| Before first RPC | 36 | 108.934 | 143.848 | 155.872 | 155.872 | 12 | 115.455 | 128.628 | 128.628 | 128.628 |
+| Child RPC | 36 | 5.184 | 20.824 | 30.699 | 30.699 | 12 | 5.184 | 8.569 | 8.569 | 8.569 |
+| After last RPC | 36 | 20.596 | 37.831 | 38.753 | 38.753 | 12 | 21.079 | 23.653 | 23.653 | 23.653 |
+
+All measured limits held in both populations. Relative to the
+[original control](joint.md#live-equal-revision-results), loop maximum
+dropped from 33,357.499 to 133.416 ms overall and from 21,285.192 to
+6.314 ms during possible saves. The largest delay was in the loading
+phase. Loop p99 rose from 2.287 to 6.120 ms overall and from 2.208 to
+2.237 ms during writes. Both remained below 50 ms.
+
+The 36 child calls included four Init, 28 Meter and four Complete
+commands, one successful RPC each. CLI p95 fell from 596.838 to
+195.686 ms overall and from 479.265 to 154.257 ms in writes. The
+save p95 and p99 are both the maximum at 12 samples. Whole-run CLI
+p99 fell from 707.400 to 197.975 ms. The p95 margin is only
+4.314 ms. The four concurrent Init calls were the four slowest. Each
+row below is one actual process, ordered by total wall time. The
+interval before the RPC includes starting the interpreter.
+
+| Command | Before RPC | RPC | After RPC | End to end |
+| --- | ---: | ---: | ---: | ---: |
+| Init | 137.693 | 30.699 | 29.583 | 197.975 |
+| Init | 137.031 | 20.824 | 37.831 | 195.686 |
+| Init | 143.848 | 12.474 | 38.753 | 195.076 |
+| Init | 155.872 | 6.342 | 26.808 | 189.022 |
+
+The overall pre-RPC p95 fell from 393.887 to 143.848 ms. The maximum
+Meter and Complete times were 154.257 and 127.678 ms. Control command
+wall times include the Python client.
+
+| Command | Runs old / new | Total old | Total new | Median old | Median new | p95 old | p95 new |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| load | 11 / 11 | 192040.370 | 16054.573 | 19238.315 | 1530.434 | 21297.565 | 1654.282 |
+| begin | 1 / 1 | 40538.263 | 7628.156 | 40538.263 | 7628.156 | 40538.263 | 7628.156 |
+| suspend | 3 / 3 | 10452.418 | 607.073 | 3403.021 | 196.784 | 3698.256 | 217.654 |
+| resume | 3 / 3 | 10302.494 | 573.437 | 3437.509 | 192.145 | 3473.843 | 192.642 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Equal | 294 | 3752.57 | 183.31 | 25 | 166 | 144 | 26.69 | 798.87 | 0.00 |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Equal | 299 | 53 | 1 / 0 | 5 / 0 | 0 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+Of nine observed publications, eight counted toward the periodic
+check. The 81,460,014-byte checkpoint matched its recorded digest
+and mode. Recovery verified the 104,728 nodes, four completions,
+meter 63 and an unsuspended marker. The service stopped normally.
