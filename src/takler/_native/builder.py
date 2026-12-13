@@ -26,7 +26,7 @@ class Layout:
         self.paths = []
         self._seen = set()
         self.calendar_hooks = set()
-        self.builtin_artifacts = type(bunch) is Bunch
+        self.builtin_nodes = type(bunch) is Bunch
         self.hooks = []
         self.pools = [(limit.name, limit.limit) for limit in bunch.limits]
         self.usage = []
@@ -46,7 +46,7 @@ class Layout:
                     for name in ("resolve_dependencies", "update_calendar")
                 )
             ):
-                self.builtin_artifacts = False
+                self.builtin_nodes = False
                 continue
             index = len(rows)
             row = self._project(n, self.paths[parent] if parent is not None else "")
@@ -83,7 +83,7 @@ class Layout:
         self.paths.append(path)
         self.nodes.append(n)
         if type(n) not in (Flow, NodeContainer, Task, ShellScriptTask):
-            self.builtin_artifacts = False
+            self.builtin_nodes = False
         expected = Task if isinstance(n, Task) else NodeContainer
         if any(
             name in vars(n)

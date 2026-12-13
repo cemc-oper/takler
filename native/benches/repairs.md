@@ -213,3 +213,25 @@ rebuild. The larger test selection passed 1,444 tests with three skips.
 The repeat spent 2,388.940 ms on the nine Begins, peaking at 8.260 ms
 of lag. The five larger replacements still blocked for 389.523–443.812 ms
 before the first projection slice. These require a separate repair.
+
+## Separating replacement preparation from its final gate
+
+A large built-in replacement can construct and initialize an isolated
+Flow on the existing bounded definition worker. The scheduler retains
+the writer lock and allows reads of the published version. It prepares
+references and the new registry on the writer and yields to the loop
+before the gate. The gate checks the old identity, running jobs, limit
+claims and registration token before the synchronous swap. Cancellation
+during preparation drains the worker. A candidate that needs external
+binding on import can still take the synchronous path, as can a custom
+builder or command override.
+
+On the same 15-file diagnostic the six replacement peaks fell to
+36.978–187.624 ms of lag. End-to-end handler times were 504.352–700.785 ms.
+This bounds the observed delay to unrelated loop work on this input.
+It does not limit the duration of arbitrary registrations or the wait
+for a competing writer. The [new tests](../tests/python/test_replace_preparation.py)
+cover rejection, cancellation, intervening submissions and replacement,
+suspension, freshness after the last yield and external claims. The focused
+replacement run passed 100 tests. The broader Rust-selected regression
+run passed 1,460 tests including replacement CLI contracts.

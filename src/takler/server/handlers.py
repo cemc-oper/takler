@@ -312,6 +312,17 @@ class CommandHandlers:
 
                 staged = await loading.prepare(scheduler, request)
             async with scheduler.query_state_lock:
+                commit_replacement = None
+                if (
+                    command is Command.REPLACE
+                    and isinstance(scheduler, Scheduler)
+                    and scheduler.core_backend.name == "rust"
+                    and getattr(scheduler.run_command_replace, "__func__", None)
+                    is Scheduler.run_command_replace
+                ):
+                    from takler._native.loading import prepare_replacement
+
+                    commit_replacement = await prepare_replacement(scheduler, request)
                 mutates = command not in (
                     Command.PING,
                     Command.COROUTINE,
@@ -325,6 +336,11 @@ class CommandHandlers:
                     if staged is not None:
                         appended = loading.apply(scheduler, staged, request)
                         result = ServiceResponse()
+                    elif commit_replacement is not None:
+                        result = commit_replacement()
+                        scheduler.notify_query_change(
+                            request.target_path, invalidate=True
+                        )
                     else:
                         result = self._run(command, request)
                     if inspect.isawaitable(result):

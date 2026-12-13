@@ -140,13 +140,11 @@ def _reference_updates(bunch, old, candidate):
     return updates
 
 
-def replace_flow(bunch, command):
-    old = _target(bunch, command.target_path)
-
+def _candidate(command, name, bunch):
     def initialize(root):
         if not isinstance(root, Flow):
             raise DefinitionError("invalid_structure")
-        if root.name != old.name:
+        if root.name != name:
             raise DefinitionError("name_mismatch")
         # Initialization runs before builder binds any online references.
         try:
@@ -155,7 +153,7 @@ def replace_flow(bunch, command):
             raise DefinitionError("initialization_failed") from None
 
     try:
-        candidate = build_definition(
+        return build_definition(
             command.flow_bytes, existing_bunch=bunch, initialize=initialize
         )
     except DefinitionError as exc:
@@ -172,6 +170,9 @@ def replace_flow(bunch, command):
             raise RuntimeError("replacement preparation failed") from None
         raise InvalidRequestError(f"invalid replacement: {exc.code}") from None
 
+
+def _prepare(bunch, old, candidate):
+    """Stage all fallible work and return the writer's final synchronous gate."""
     updates = _reference_updates(bunch, old, candidate)
     candidate.ensure_definition_generation()
     name = old.name
@@ -191,19 +192,30 @@ def replace_flow(bunch, command):
     response = ServiceResponse(
         flag=0, message="flow replaced in memory; checkpoint pending"
     )
-    # All extension initialization and reference preparation precede the final
-    # gate. These checks and backing-dict writes run on the same single writer.
-    if bunch.flows.get(name) is not old:
-        raise FlowStateError(
-            "replace target changed during preparation", flow_name=name
-        )
-    _check_idle(old, bunch)
-    if tree is not None:
-        tree.activate(plan)
-    else:
-        candidate_state["suspended"] = old.state.suspended
-    # No extension __setattr__, add_flow, status propagation, user callback,
-    # logger or IO runs here. Keys and plain backing dictionaries are prepared.
-    for mapping, key, value in assignments:
-        mapping[key] = value
-    return response
+
+    def commit():
+        # All extension initialization and reference preparation precede the final
+        # gate. These checks and backing-dict writes run on the same single writer.
+        if bunch.flows.get(name) is not old:
+            raise FlowStateError(
+                "replace target changed during preparation", flow_name=name
+            )
+        _check_idle(old, bunch)
+        if tree is not None:
+            tree.activate(plan)
+        else:
+            candidate_state["suspended"] = old.state.suspended
+        # No extension __setattr__, add_flow, status propagation, user callback,
+        # logger or IO runs here. Keys and plain backing dictionaries are prepared.
+        for mapping, key, value in assignments:
+            mapping[key] = value
+        return response
+
+    return commit
+
+
+def replace_flow(bunch, command):
+    old = _target(bunch, command.target_path)
+    candidate = _candidate(command, old.name, bunch)
+    commit = _prepare(bunch, old, candidate)
+    return commit()

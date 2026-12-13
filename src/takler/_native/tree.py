@@ -256,7 +256,7 @@ class LiveTree:
         self.components = staged
         self.nodes = layout.nodes
         self.calendar_hooks = layout.calendar_hooks
-        self.builtin_artifacts = layout.builtin_artifacts
+        self.builtin_nodes = layout.builtin_nodes
         self.core = plan.core
         self.serial += 1
         self.quarantined = self.dirty = False
@@ -269,7 +269,7 @@ class LiveTree:
         self.owner.target = weakref.ref(self)
         self.nodes, self.components = candidate.nodes, candidate.components
         self.calendar_hooks = candidate.calendar_hooks
-        self.builtin_artifacts = candidate.builtin_artifacts
+        self.builtin_nodes = candidate.builtin_nodes
         self.serial += 1
         candidate.closed = True
         candidate.nodes, candidate.components = [], []
@@ -280,7 +280,7 @@ class LiveTree:
         if (
             self.closed
             or self.dirty
-            or not self.builtin_artifacts
+            or not self.builtin_nodes
             or self.bunch.children
             or not hasattr(self.core, "artifact_owners")
         ):
@@ -295,7 +295,7 @@ class LiveTree:
         # Keep normal host edits and receipts incremental. Rebuild lazily
         # after any reset that changed file ownership or registry layout.
         for path, groups, invalidate in changes:
-            if invalidate or ("artifacts" in groups and not self.builtin_artifacts):
+            if invalidate or ("artifacts" in groups and not self.builtin_nodes):
                 self.bunch._artifact_path_index = None
                 return
             if "artifacts" in groups:

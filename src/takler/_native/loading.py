@@ -1,4 +1,4 @@
-"""Stage built-in Loads off-loop and publish only under the service writer lock."""
+"""Stage built-in definitions and publish only under the service writer lock."""
 
 import asyncio
 import json
@@ -8,7 +8,7 @@ from takler.core import Bunch, Flow
 from takler.exceptions import FlowStateError, InvalidRequestError
 from takler.schema.definition import DefinitionDocument, DefinitionError
 from takler.serialization.builder import _construct_document, validate_references, walk
-from takler.serialization.registry import safe_codec, using_registry
+from takler.serialization.registry import get_registry, safe_codec, using_registry
 from takler.serialization.version import VersionStore
 
 from .builder import Layout
@@ -145,7 +145,7 @@ def _addition(document, registry, offset, owner):
         generation = flow.definition_generation
         layout = Layout(Bunch(), {flow.name: flow})
         if (
-            not layout.builtin_artifacts
+            not layout.builtin_nodes
             or layout.flat
             or layout.hooks
             or layout.calendar_hooks
@@ -251,16 +251,62 @@ async def prepare(scheduler, request):
                 store.redacted_parameters,
                 store.max_bytes,
             )
-        # Shield and drain on cancellation. A retry cannot accumulate large
-        # worker-owned trees behind an abandoned request.
-        worker = asyncio.create_task(work)
         try:
-            return await asyncio.shield(worker)
-        except asyncio.CancelledError:
-            await asyncio.gather(worker, return_exceptions=True)
-            raise
+            return await _drain(work)
         except DefinitionError as exc:
             raise InvalidRequestError(f"invalid flow definition: {exc.code}") from None
+
+
+async def _drain(work):
+    # A retry must not accumulate worker-owned trees behind an abandoned request.
+    worker = asyncio.create_task(work)
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        await asyncio.gather(worker, return_exceptions=True)
+        raise
+
+
+async def prepare_replacement(scheduler, request):
+    """Prepare an isolated built-in Flow while the writer holds its queue slot.
+
+    The published tree stays readable until the returned commit is called.
+    Only detached values are sent to the worker. The original path handles
+    definitions which need external bindings during construction.
+    """
+    from takler.server import flow_replace
+
+    tree = scheduler.core_backend.tree
+    bunch = scheduler.bunch
+    if (
+        len(request.flow_bytes) < MIN_BACKGROUND_BYTES
+        or not tree.builtin_nodes
+        or tree.closed
+        or tree.dirty
+        or bunch.children
+        or tree.core.pending()
+        or get_registry() is not scheduler.version_store.registry
+        or scheduler.version_store.registry.document_model() is not DefinitionDocument
+    ):
+        return None
+    old = flow_replace._target(bunch, request.target_path)
+    async with scheduler._initial_load:
+        try:
+            candidate = await _drain(
+                asyncio.to_thread(flow_replace._candidate, request, old.name, None)
+            )
+        except InvalidRequestError:
+            # An absolute reference may bind to a different live Flow.
+            return None
+    if bunch.flows.get(old.name) is not old or tree.dirty or tree.closed:
+        raise FlowStateError("replace target changed during preparation")
+    commit = flow_replace._prepare(bunch, old, candidate)
+    # Let pending loop callbacks run after registry validation. The gate
+    # rechecks running tasks, claims, target identity and the registry serial.
+    await asyncio.sleep(0.0001)
+    if tree.closed or tree.dirty or bunch._service_stopping:
+        raise FlowStateError("registration changed during preparation")
+    return commit
 
 
 def apply(scheduler, stage, request):
