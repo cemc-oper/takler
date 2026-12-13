@@ -290,3 +290,66 @@ check sharing and reject invalid sizes, duplicate paths and invalid
 subtrees. The workspace passed 88 Rust tests and the selected Python
 serialization and writer suite passed 136 tests. Formatting, Ruff and
 Clippy passed.
+
+## Whole-service writer checks during development
+
+These are independent installed development builds with the original
+Summary wheel and the original observer. The joint diagnostic predates
+the halted-service changes. Use the frozen retests for a decision across
+workloads.
+
+### Live jobs and foreground commands
+
+At `2100016e5a93` the [live control](sync_control.py) completed with
+104,728 nodes, four Shell jobs and four monitoring windows. All 11 Loads
+took 17,853.703 ms combined. Begin took 7,892.044 ms and overlapped a
+save. The external Suspend and Resume commands including startup took
+up to 197.666 and 200.193 ms. They are different operations from a
+scheduled client synchronization.
+
+| Operation, ms | n | Median | p95 | p99 | Max | Save n | Save median | Save p95 | Save p99 | Save max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop lag | 70,653 | 1.247 | 2.203 | 5.788 | 173.205 | 23,161 | 1.198 | 2.141 | 5.383 | 173.205 |
+| Child CLI | 36 | 133.831 | 178.433 | 183.851 | 183.851 | 12 | 141.722 | 158.914 | 158.914 | 158.914 |
+| Child RPC | 36 | 5.141 | 14.719 | 20.977 | 20.977 | 12 | 5.277 | 8.385 | 8.385 | 8.385 |
+| Scheduled first summary | 4 | 961.265 | 1,061.585 | 1,061.585 | 1,061.585 | 4 | 961.265 | 1,061.585 | 1,061.585 | 1,061.585 |
+| Marker detail bound | 114 | 2.193 | 3.356 | 3.694 | 3.816 | 57 | 2.193 | 3.177 | 3.304 | 3.304 |
+| Scheduled equal revision | 85 | 6.852 | 10.983 | 11.947 | 11.947 | 48 | 6.875 | 10.983 | 11.929 | 11.929 |
+| Scheduled sparse | 20 | 8.916 | 14.030 | 15.084 | 15.084 | 12 | 8.555 | 15.084 | 15.084 | 15.084 |
+
+The original [live joint run](joint.md#live-equal-revision-results)
+reached 33,357.499 ms of lag and 596.838 ms child p95. The new
+diagnostic had 23 publications and 157 planned operations including
+one expected denial. All four disconnects recovered. There were no
+failures, resets, retries or logged callback faults. The periodic
+checkpoint verified all four attempts. Peak owned RSS was 4,462,264,320
+bytes over 642 samples, with at most 25 processes. The last of 705
+version samples had no surviving predecessor, snapshot, query or full
+lease, in-flight capture, waiter or reservation. Shutdown and listener
+cleanup passed.
+
+### Halted service with replacements
+
+The CAP-001 diagnostic with runtime `f5ecbeddd9ab` lasted 185.000 s.
+All 18 reads completed and passed validation. Eight checkpoints were
+published. All 56 input files were applied. The last size used 50 Flows,
+101,051 nodes and 100,000 leaves. Three summary calls consumed
+11,349,686 bytes apiece and three full streams 77,061,363 apiece.
+
+| Population, ms | n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Loop, all | 17,337 | 1.379 | 5.921 | 9.189 | 172.320 |
+| Loop, saves | 1,446 | 1.002 | 5.830 | 9.850 | 128.950 |
+| Loop, largest build phase | 4,164 | 3.896 | 6.399 | 20.976 | 172.320 |
+| Largest summary | 3 | 976.289 | 1,229.710 | 1,229.710 | 1,229.710 |
+| Largest summary, saves | 1 | 976.289 | 976.289 | 976.289 | 976.289 |
+| Largest full stream | 3 | 7,180.416 | 11,207.852 | 11,207.852 | 11,207.852 |
+| Largest full stream, saves | 2 | 8,783.352 | 11,207.852 | 11,207.852 | 11,207.852 |
+
+The original [halted service](service-capacity.md#cap-001-halted-service)
+recorded 98 delays over 250 ms during the largest build. There were
+none in this repeat. Peak owned RSS was 2,087,542,784 bytes. The last
+of 176 samples observed one summary lease and two summary snapshots,
+no old roots or full leases and no outstanding captures or reservations.
+The process exited normally and released the listener. This workload
+has no settling interval, so use the endurance test to check expiry.
