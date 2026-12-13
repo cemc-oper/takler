@@ -51,6 +51,7 @@ impl Engine {
             return Ok(false);
         }
         let start = self.nodes.len();
+        let clean = !self.journal.is_dirty();
         self.load(flow)?;
         // load() validates the entire suffix before exposing any of it.
         // All new task attempts share the definition identity of this flow.
@@ -60,6 +61,12 @@ impl Engine {
             } else if node.kind().is_task() {
                 node.runtime.task_generation = Some(generation.to_owned());
             }
+        }
+        // An isolated suffix cannot change an existing path or slot. A
+        // later mark in this transaction revokes the proof, even for the
+        // same path. Mixed changes take the normal structural rebuild.
+        if clean {
+            self.journal.append_from = Some(start);
         }
         Ok(true)
     }

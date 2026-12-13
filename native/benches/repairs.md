@@ -235,3 +235,33 @@ cover rejection, cancellation, intervening submissions and replacement,
 suspension, freshness after the last yield and external claims. The focused
 replacement run passed 100 tests. The broader Rust-selected regression
 run passed 1,460 tests including replacement CLI contracts.
+
+## Reusing the private runtime on append
+
+The first halted CAP-001 repeat at `48b9336e2a5f` passed integrity checks
+and all 18 reads. The 19,256 loop samples had p99/max of 8.976/174.147 ms.
+Among the 1,637 samples during saves these were 6.334/146.742 ms. Looking
+only at building the last size raised p99 to 63.917 ms. Keep this
+diagnostic split separate from the two acceptance populations. It
+motivated an additional repair.
+
+Replayed all 56 input files on the halted server, without the 15-file
+cutoff. An addition invalidated the private Rust pin, then allocated
+a new copy of every old definition, path and runtime. The journal now
+allows an isolated generated suffix to share the prior slots. The last
+partial shard and the index use copy on write. Marking any other change
+revokes the optimization, even for the same path. The [Rust tests](../crates/takler-core/tests/versions.rs)
+exercise partial, exact and multi-shard boundaries and interleaved edits.
+All 87 workspace tests and 46 Python regressions passed, as did rustfmt
+and Clippy with warnings denied.
+
+| Diagnostic, ms | Before | After |
+| --- | ---: | ---: |
+| Total wall time of 50 Loads | 29,169.319 | 25,510.650 |
+| Median of the 49 append publication times | 26.468 | 0.862 |
+| Last append publication | 61.086 | 1.042 |
+| Median worst loop lag per Load | 81.700 | 21.376 |
+| Worst loop lag across Loads | 149.842 | 133.371 |
+
+Six individual Loads still exceeded 50 ms of lag on the repeat.
+The last public version build took 129.719 ms on the worker.

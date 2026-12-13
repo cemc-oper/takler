@@ -61,6 +61,7 @@ pub(super) struct Journal {
     pending: Vec<Change>,
     positions: HashMap<String, usize>,
     invalidate_all: bool,
+    pub(super) append_from: Option<Id>,
     pinned: Option<Arc<RuntimeVersion>>,
 }
 
@@ -72,6 +73,7 @@ impl Default for Journal {
             pending: vec![],
             positions: HashMap::new(),
             invalidate_all: false,
+            append_from: None,
             pinned: None,
         }
     }
@@ -83,6 +85,7 @@ impl Journal {
     }
 
     pub(super) fn mark(&mut self, path: &str, fields: Fields) {
+        self.append_from = None;
         self.writes = self.writes.wrapping_add(1);
         if self.invalidate_all {
             return;
@@ -190,7 +193,17 @@ impl Engine {
         let changes = std::mem::take(&mut self.journal.pending);
         self.journal.positions.clear();
         self.journal.invalidate_all = false;
-        if changes.iter().any(|c| c.fields.contains(Fields::STRUCTURE)) {
+        if let Some(first) = self.journal.append_from.take() {
+            if let Some(mut snapshot) = self.journal.pinned.take() {
+                let view = Arc::make_mut(&mut snapshot);
+                debug_assert_eq!(view.index.len(), first);
+                view.revision = revision;
+                let index = Arc::make_mut(&mut view.index);
+                index.extend((first..self.nodes.len()).map(|i| (self.nodes[i].path.clone(), i)));
+                self.freeze_tail(view, first);
+                self.journal.pinned = Some(snapshot);
+            }
+        } else if changes.iter().any(|c| c.fields.contains(Fields::STRUCTURE)) {
             self.journal.pinned = None;
         } else if let Some(snapshot) = self.journal.pinned.as_mut() {
             let view = Arc::make_mut(snapshot);
@@ -218,6 +231,28 @@ impl Engine {
         Some(ChangeBatch { revision, changes })
     }
 
+    fn freeze_tail(&self, view: &mut RuntimeVersion, mut first: Id) {
+        let freeze = |i: Id| {
+            let node = &self.nodes[i];
+            Arc::new(FrozenNode {
+                key: self.key_at(i),
+                path: node.path().into(),
+                spec: Arc::new(node.spec.clone()),
+                runtime: node.runtime.clone(),
+            })
+        };
+        if let Some(last) = view.shards.last_mut().filter(|v| v.len() < SHARD) {
+            let end = (first + SHARD - last.len()).min(self.nodes.len());
+            Arc::make_mut(last).extend((first..end).map(freeze));
+            first = end;
+        }
+        for start in (first..self.nodes.len()).step_by(SHARD) {
+            let end = (start + SHARD).min(self.nodes.len());
+            view.shards
+                .push(Arc::new((start..end).map(freeze).collect()));
+        }
+    }
+
     pub fn pin_runtime(&mut self) -> Result<Arc<RuntimeVersion>, Error> {
         if self.preparing() || !self.journal.pending.is_empty() {
             return Err(Error::State("uncommitted changes"));
@@ -225,30 +260,15 @@ impl Engine {
         if let Some(snapshot) = &self.journal.pinned {
             return Ok(snapshot.clone());
         }
-        let mut shards = Vec::with_capacity(self.nodes.len().div_ceil(SHARD));
-        for (i, chunk) in self.nodes.chunks(SHARD).enumerate() {
-            shards.push(Arc::new(
-                chunk
-                    .iter()
-                    .enumerate()
-                    .map(|(j, n)| {
-                        Arc::new(FrozenNode {
-                            key: self.key_at(i * SHARD + j),
-                            path: n.path().into(),
-                            spec: Arc::new(n.spec.clone()),
-                            runtime: n.runtime.clone(),
-                        })
-                    })
-                    .collect(),
-            ));
-        }
-        let snapshot = Arc::new(RuntimeVersion {
+        let mut view = RuntimeVersion {
             index: Arc::new(self.index.clone()),
             root: Arc::new(self.bunch.clone()),
             revision: self.revision(),
             service: self.service.clone(),
-            shards,
-        });
+            shards: Vec::with_capacity(self.nodes.len().div_ceil(SHARD)),
+        };
+        self.freeze_tail(&mut view, 0);
+        let snapshot = Arc::new(view);
         self.journal.pinned = Some(snapshot.clone());
         Ok(snapshot)
     }

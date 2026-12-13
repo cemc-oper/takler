@@ -177,3 +177,84 @@ fn local_parameters_never_enable_reserved_wire_fields() {
     assert!(e.load(serde_json::from_value(flow).unwrap()).is_err());
     assert!(e.node("/local").is_err());
 }
+
+fn new_flow(name: &str, count: usize) -> takler_core::Spec {
+    let children = (0..count)
+        .map(|i| json!({"type_id":"takler.task","name":format!("t{i}")}))
+        .collect::<Vec<_>>();
+    serde_json::from_value(json!({"type_id":"takler.flow","name":name,"children":children}))
+        .unwrap()
+}
+
+#[test]
+fn generated_suffix_shares_frozen_prefix_and_preserves_preorder() {
+    let mut e = tree();
+    // Finish a partial shard, cross two more and start a fresh shard.
+    let mut old = e.pin_runtime().unwrap();
+    for (name, count) in [("a", 252), ("b", 514), ("c", 0)] {
+        let size = old.nodes().count();
+        assert!(e.load_generated(new_flow(name, count), name).unwrap());
+        assert!(e.pin_runtime().is_err());
+        let revision = e.commit().unwrap().revision;
+        let new = e.pin_runtime().unwrap();
+        assert_eq!(new.revision, revision);
+        assert_eq!(new.nodes().count(), size + count + 1);
+        assert!(old.node_at(size).is_none());
+        assert!(old.node(&format!("/{name}")).is_none());
+        for (i, live) in e.nodes().enumerate() {
+            let row = new.node_at(i).unwrap();
+            assert_eq!(&*row.path, live.path());
+            assert!(std::ptr::eq(row, new.node(live.path()).unwrap()));
+            if i < size {
+                assert!(std::ptr::eq(row, old.node_at(i).unwrap()));
+            } else if i > size {
+                assert_eq!(row.runtime.task_generation.as_deref(), Some(name));
+            }
+        }
+        old = new;
+    }
+    e.control("/b/t253", Control::Suspend).unwrap();
+    e.commit().unwrap();
+    assert!(!old.node("/b/t253").unwrap().runtime.suspended);
+    assert!(
+        e.pin_runtime()
+            .unwrap()
+            .node("/b/t253")
+            .unwrap()
+            .runtime
+            .suspended
+    );
+}
+
+#[test]
+fn edits_before_or_after_append_do_not_reuse_stale_rows() {
+    for before in [true, false] {
+        let mut e = tree();
+        let old = e.pin_runtime().unwrap();
+        if before {
+            e.control("/f/t", Control::Suspend).unwrap();
+        }
+        assert!(e.load_generated(new_flow("next", 1), "gen").unwrap());
+        if !before {
+            e.control("/f/t", Control::Suspend).unwrap();
+        }
+        e.commit().unwrap();
+        let appended = e.pin_runtime().unwrap();
+        assert!(!old.node("/f/t").unwrap().runtime.suspended);
+        assert!(appended.node("/f/t").unwrap().runtime.suspended);
+        assert_eq!(
+            appended
+                .node("/next/t0")
+                .unwrap()
+                .runtime
+                .task_generation
+                .as_deref(),
+            Some("gen")
+        );
+        // A second edit with the same path can collapse into the first mark.
+        assert!(e.load_generated(new_flow("other", 3), "extra").unwrap());
+        e.delete_flow("/other").unwrap();
+        e.commit().unwrap();
+        assert!(e.pin_runtime().unwrap().node("/other").is_none());
+    }
+}
