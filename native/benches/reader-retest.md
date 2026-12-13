@@ -171,3 +171,52 @@ restore, original GC thresholds, absence of active or waiting readers
 and release of the cache on close were checked each time. Checkpoints
 contained 74,783,599 or 282,483,599 bytes. These two-client tests do
 not quantify other field shapes, offered rates or filesystem stalls.
+
+## Fixed reads with the checkpoint repair
+
+Use the [checkpoint repair](../tests/performance-revalidation.md#checkpoint-process-lifetime-repair)
+and its [14 wheel hashes](checkpoint-repair.sha256) with the
+[fixed-tree protocol](joint.md#fixed-tree-controls). All 26 fresh
+processes matched the [query repair](#fixed-full-snapshots) on outcome,
+record and reply lengths, RPC counts and checkpoint bytes. Times are
+milliseconds. Each timed operation in the save group began during the
+write. Inside requires the same temporary inode at the end.
+
+| Operation | Condition | n | Median | p95 | p99 | Max | Overlap | Inside |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Equal revision | rest | 10 | 2.632 | 5.164 | 5.164 | 5.164 | 0 | 0 |
+| Detail | rest | 10 | 1.297 | 2.312 | 2.312 | 2.312 | 0 | 0 |
+| Equal revision | save | 10 | 2.733 | 4.418 | 4.418 | 4.418 | 10 | 10 |
+| Detail | save | 10 | 1.576 | 2.945 | 2.945 | 2.945 | 10 | 10 |
+
+The two fixed services started at revision 1 with 100,101 nodes.
+All 20 deltas held the same revision and all 20 details matched the
+requested path and parameter group. The 20 save operations finished
+during one 74,783,600-byte write. The final revision advanced to 2.
+Both groups met the 100 ms equal and 200 ms detail limits.
+
+| Fields | API | Condition | n | Median | p95 | p99 | Max | Refused | Overlap / inside | RPCs | Reply bytes | Peak RSS median MiB | Peak RSS max MiB |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | stream | rest | 3 | 9597.940 | 9757.981 | 9757.981 | 9757.981 | 0 | 0 / 0 | 309 | 47866139 | 1120.672 | 1120.941 |
+| Standard | stream | save | 3 | 9408.771 | 9692.484 | 9692.484 | 9692.484 | 0 | 3 / 0 | 309 | 47866139 | 1126.285 | 1126.410 |
+| Standard | assemble | rest | 3 | 10282.649 | 10305.425 | 10305.425 | 10305.425 | 0 | 0 / 0 | 309 | 47866139 | 1597.629 | 1601.406 |
+| Standard | assemble | save | 3 | 10205.956 | 10417.222 | 10417.222 | 10417.222 | 0 | 3 / 0 | 309 | 47866139 | 1603.582 | 1606.957 |
+| Wide | stream | rest | 3 | 16147.019 | 16549.175 | 16549.175 | 16549.175 | 0 | 0 / 0 | 1136 | 255223113 | 2110.801 | 2111.320 |
+| Wide | stream | save | 3 | 15067.644 | 15414.645 | 15414.645 | 15414.645 | 0 | 3 / 0 | 1136 | 255223113 | 2343.023 | 2343.328 |
+| Wide | assemble | rest | 3 | 11729.017 | 12768.596 | 12768.596 | 12768.596 | 3 | 0 / 0 | 715 | 160570463 | 2522.887 | 2524.258 |
+| Wide | assemble | save | 3 | 10946.477 | 11041.292 | 11041.292 | 11041.292 | 3 | 3 / 0 | 715 | 160570463 | 2716.961 | 2721.934 |
+
+Eighteen full reads completed at the original revision. The 12 standard
+reads and six wide streams verified 100,101 nodes each. Each save trial
+ended after its temporary file disappeared. There were 307 standard
+pages or 1,134 wide streaming pages plus one capability and one
+cancellation call. The median wide stream overlapping a save took
+15,067.644 ms, down from 15,762.686 ms on the query repair. Standard
+assembly in this group increased from 9,828.395 to 10,205.956 ms.
+
+All six wide assemblies returned `resource_exhausted` after 713 pages.
+No partial tree qualified as complete. The time and RSS shown for these
+requests measure the refusal and cleanup. The existing 640 MiB client
+budget still applies. For this shape use `iter_full_snapshot()` through
+the completion proof. Neither the transport nor the checkpoint failed,
+and no full lease remained open.
