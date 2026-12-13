@@ -232,3 +232,69 @@ report and all 38 and nine service boots, including the separate
 configuration peer. Each confirmed the candidate application, installed
 extensions, API 3 and Rust owner. The 13 workload and dependency inputs
 and installed file checks matched the freeze before repeating capacity.
+
+## Scheduling observer repair
+
+The [single-Flow retest](../benches/cost-retest.md#single-flow-service-loop)
+found a separate class and instance observer issue. The
+[fix](../benches/repairs.md#scanning-observer-and-single-flow-begin)
+changes only `src/takler/server/run_effect.py` in the installed
+scheduler. Freeze the clean revision
+`4d1a78b176d443e712d91db3281c2c05f3644104` as
+`takler 0.1.1.dev339+g4d1a78b17`. The two scheduler selections still
+share one Python entry point. Python remains the default.
+
+Rebuild only the application as in the [query repair](#query-publication-repair).
+The [new manifest](../benches/scan-repair.sha256) matches the prior
+one on the other 13 artifacts, including both native extensions for
+every interpreter. Recheck all 14 hashes, all 129 application modules
+apart from the generated version, and all 134 installed Python and
+extension files on both 3.14.3 hosts. Other package versions matched
+the original application and suite environments. The release runtime
+export and all 13 workload and dependency inputs matched.
+
+Repeat the [installed and recovery matrix](#installation-and-recovery)
+in fresh private directories with the original reference. The final
+columns are the observed times from the latest durable snapshot to
+receipt of the unsaved completion in milliseconds. They provide no
+upper bound on the loss window of a live service.
+
+| Python | Installation | Rollback | Bidirectional | Crash | Failed save |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3.11.15 | 16 | 20 | 6 | 801.135 | 904.360 |
+| 3.12.3 | 16 | 20 | 6 | 942.857 | 909.972 |
+| 3.13.12 | 16 | 20 | 6 | 832.553 | 828.809 |
+| 3.14.3 | 16 | 20 | 6 | 901.498 | 912.680 |
+
+All 64 installation and 104 handoff checks passed. The expected
+refusals, damaged-file recovery behavior, 28 distinct attempts across
+28 real Shell launches and 168 restricted checkpoint files matched
+the previous matrix. Both installations and rollback paths use the
+exact files above. New native packages with the same distribution
+version still require separate identification before publication.
+
+### Functional checks with the observer repair
+
+Reused the [behavioral commands](#behavioral-checks). All checks below
+ran with the final application or against the unchanged workspace.
+
+- The locked workspace passed formatting, Clippy with warnings denied,
+  88 tests and a separate replay of two tests without libpython or
+  a system PATH. The installed Rust selection passed 261 native tests,
+  including the [class and instance observer guards](python/test_background_load.py).
+- Both startup selections passed the four shared service cases and
+  three original same-process examples. Repeated the 159 API signatures,
+  original chain, 80 shadow steps, all generated schedules, trees,
+  guards, triggers and 250 interleavings including 582 submissions.
+- Each source unit run passed 3,516 tests with one skip. All nine
+  coverage results per selection matched the earlier table. The paired
+  Go `make check` and uncached tests passed at 77.5% in common and 85.0%
+  in cmd. The scenario catalog validated 41 cases and 199 harness tests
+  passed.
+- Each backend passed 18 downstream and 132 local checks. The installed
+  receiver runs each passed 378 tests with one skip. All 18 transport
+  and receiver combinations passed, with 48 native pages, no fallback
+  and 24 pure Python pages. After the stop log, the original reference
+  emitted a Uvicorn lifespan cancellation in all six processes. The
+  previous matrix logged this in five of six reference processes.
+  Neither selection of the repaired scheduler emitted that traceback.
