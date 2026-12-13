@@ -75,3 +75,64 @@ startup. The 28 independent fixtures produced 28 unique Shell launches,
 24 completed final checks and four intentional refusals. All 168 retained
 checkpoint files and copies had mode 0600. Raw receipts, credentials and
 job directories stay private.
+
+## Behavioral checks
+
+Use the [installed host workflow](revalidation.md#behavioral-evidence)
+and [paired job and receiver commands](downstream.md). Counts overlap.
+The same-process tests use the original Python API with a preloaded Flow
+and an initially empty service. Both run in one interpreter with the
+selected scheduler. Native-specific tests may pin their own selection.
+
+| Selection | Outcome |
+| --- | --- |
+| Locked workspace, fmt and Clippy with warnings denied | 88 tests including 81 scheduler tests. Both replay tests also passed without libpython in an otherwise empty environment with `PATH=/nonexistent` |
+| Fixed Python compatibility | 159 signatures and the example matched on the original and new packages |
+| Recorded scheduling traces | Six cases and 80 steps matched with no incomplete cases, including a separate capture and replay |
+| Generated comparisons against the pinned reference | 150 scheduling cases and 752 steps, 150 tree cases and 1,188 steps, 250 interleavings and 3,530 steps including 582 submissions |
+| Trigger comparisons on each package | 85 fixed examples, 256 guard combinations and 1,000 generated expressions. The latter produced 459 syntax, 123 binding and 304 evaluation errors and 114 values as expected |
+| Installed entry points and native diagnostics | Seven entry checks with each selection, 226 native tests with Rust selected |
+| Direct takflow and local integration | 18 export and build cases and 132 job, Shell and callback cases with each selection. Four real local evidence records per selection |
+| Live Summary including Python, old and new receivers | All 18 combinations over HTTP and gRPC. 48 native pages, zero fallback pages, 24 Python pages |
+| Old and new Summary wheel comparison | Unicode probe matched with each, 378 client and transport tests passed and one HTTP-only case skipped per wheel |
+| Paired Go | `make check` and `go test -count=1 ./...` passed including protocol and wire fixtures. Common 77.5%, cmd 85.0% |
+| Scenario harness | 41 catalog entries validated, 199 tests passed |
+
+The initial reference command used an installed module for
+[chain.py](../tools/reference/chain.py). The script requires a clean Git
+checkout for its provenance check. Repeated with the original checkout's
+`src` on the import path for that command. The candidate's traces and
+rejected reference were also compared directly to the stored fixture.
+All other comparisons used installed packages.
+
+Both source unit runs with strict markers passed 3,516 tests with
+one skip. The first coverage report tried to open an XML output as a
+data file. A separate output name eliminated the warning. All nine CI
+checks passed on the original measurements.
+
+| Backend | Client and protocol | Serialization | Schema | Replace | Auth | Zombie | Audit | TLS | TUI |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 88% | 89% | 99% | 93% | 91% | 97% | 95% | 100% | 62% |
+| Default Python | 88% | 87% | 99% | 92% | 91% | 97% | 95% | 100% | 62% |
+
+## Installed application
+
+Repeat the [full application command](rollout-review.md#final-checks)
+in separate runs using the installed 3.14 host Python, the direct
+takflow source on `PYTHONPATH`, the pinned Go checkout adjacent and the
+paired Go and Orvix binaries. Keep a distinct `R3_13_EVIDENCE_DIR` per run.
+Each produced all four real local job records. No other test suite ran
+during either measurement.
+
+| Selection | Passed | Skipped | Warnings | Elapsed s | Longest fault s | Missing final s | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 4,349 | 14 | 45 | 641.20 | 18.537 | 18.341 | 0 |
+| Default Python | 4,349 | 14 | 45 | 574.36 | 15.730 | 15.730 | 0 |
+
+Both runs passed all 16 memory-only fault injections, including the
+[previous timeout](revalidation.md#behavioral-evidence). The parent
+records confirm successful exits within the unchanged 27 s timeout.
+An injected fault succeeds here when the diagnostic detects the problem
+and declines qualification. The skip lists were identical. Twelve
+entries require the separate G0 runner, one parameter set was empty and
+one check is HTTP-only. This campaign makes no G0 validation claim.
