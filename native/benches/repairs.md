@@ -550,3 +550,21 @@ Both delta cases advanced only at commit. The four new cases and the
 affected reader, version, checkpoint and command checks passed in a
 selection of 533 tests each with Rust selected and with the default.
 No retries, waits, worker limits or request deadlines changed.
+
+### Verification across the service boundary
+
+The [two-client regression](../tests/python/test_transports.py)
+uses the installed scheduler with 1,000 background tasks. One client
+replaces a separate Flow. While the merge worker is held, the second
+client opens the full view and reads the previous summary revision
+with transport retries disabled. Its original 1,005 paths must match.
+After publication the new full view must include the last replacement
+task and omit the old one. The held view must keep its original data.
+
+Both the gRPC and HTTP runs failed with
+`resource_exhausted: state_changing` on the first full read with
+`4228144252b9`. The same assertions passed on both transports in each
+of five fresh runs with `fb6b59234e73`. All four direct concurrency
+cases also passed in 12 fresh runs. With both socket regressions added,
+the installed native selection passed 232 tests. These barrier tests
+establish ordering and consistency. They do not measure latency.

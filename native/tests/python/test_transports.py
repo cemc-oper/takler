@@ -176,3 +176,66 @@ def test_abandoned_reader_releases_old_version_on_idle_timeout(
             )
         )
         assert late.code == "snapshot_expired"
+
+
+@pytest.mark.parametrize("transport", ["grpc", "http"])
+def test_reader_opens_while_another_client_replaces_a_flow(
+    tmp_path, monkeypatch, transport
+):
+    """Exercise both socket boundaries at the CAP-003 publication race."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from takler.client.service_client import TaklerServiceClient
+
+    def definition(name, count):
+        flow = Flow(name)
+        for i in range(count):
+            flow.add_task(f"t{i}")
+        path = tmp_path / f"{name}-{count}.json"
+        path.write_text(export_definition(flow).model_dump_json())
+        return str(path)
+
+    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+    with live_query(tmp_path, transport) as (server, writer):
+        assert not writer.run_command_load(definition("backdrop", 1000)).flag
+        replacement = definition("f", 4)
+        reader = TaklerServiceClient(
+            host=writer.host,
+            port=writer.port,
+            transport_name=transport,
+            retry_window=0,
+            single_timeout=5,
+        )
+        entered, release = Event(), Event()
+        merge = server.version_store._merge
+
+        def delayed(*args):
+            entered.set()
+            assert release.wait(8)
+            return merge(*args)
+
+        reader.start()
+        try:
+            query = reader.query_client
+            before = query.read_snapshot()
+            assert "/f/a" in before.ordered_paths
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                monkeypatch.setattr(server.version_store, "_merge", delayed)
+                writing = pool.submit(writer.run_command_replace, "/f", replacement)
+                try:
+                    assert entered.wait(4)
+                    fixed = query.read_full_snapshot()
+                    assert fixed.completion.state_version == before.revision
+                    assert query.read_since(before).revision == before.revision
+                    assert tuple(fixed.nodes_by_path) == before.ordered_paths
+                    assert not writing.done()
+                finally:
+                    release.set()
+                assert not writing.result(timeout=5).flag
+            after = query.read_full_snapshot()
+            assert after.completion.state_version > before.revision
+            assert "/f/t3" in after.nodes_by_path and "/f/a" not in after.nodes_by_path
+            assert "/f/t3" not in fixed.nodes_by_path
+        finally:
+            reader.close_channel()
