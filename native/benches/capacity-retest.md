@@ -239,3 +239,35 @@ The final summary created a new snapshot and lease. Shutdown returned
 zero with the port released and no forced cleanup. These sampled
 observations support two hours of this load. Longer retention is
 unmeasured.
+
+### CAP-004 small
+
+The 34-node monitor ran four windows and a real job. All 25 planned
+actions were sent. They included four disconnects and the expected
+access denial. No retry, reset or unexpected failure occurred.
+The independent restore verified one completed attempt and meter 100.
+There were two saves, neither overlapping a child command. The
+three CLI measurements include interpreter start, one gRPC call
+per process and process exit. All three completed within 146 ms.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 2137 | 1.214 | 2.176 | 2.358 | 57.684 | 33 | 1.372 | 2.228 | 2.451 | 2.451 |
+| Loop in windows | 217 | 1.016 | 2.098 | 2.221 | 2.394 | 0 | — | — | — | — |
+| Scheduled first summary | 4 | 24.735 | 218.702 | 218.702 | 218.702 | 0 | — | — | — | — |
+| Textual first paint | 1 | 524.660 | 524.660 | 524.660 | 524.660 | 0 | — | — | — | — |
+| Marker detail bound | 15 | 1.683 | 3.284 | 3.284 | 3.284 | 0 | — | — | — | — |
+| Scheduled equal | 4 | 7.068 | 9.675 | 9.675 | 9.675 | 0 | — | — | — | — |
+| Scheduled sparse | 8 | 9.479 | 12.540 | 12.540 | 12.540 | 0 | — | — | — | — |
+| Expected denial | 1 | 2.565 | 2.565 | 2.565 | 2.565 | 0 | — | — | — | — |
+| Child CLI | 3 | 132.352 | 145.723 | 145.723 | 145.723 | 0 | — | — | — | — |
+| Before first RPC | 3 | 105.210 | 117.030 | 117.030 | 117.030 | 0 | — | — | — | — |
+| Child RPC | 3 | 7.679 | 8.025 | 8.025 | 8.025 | 0 | — | — | — | — |
+| After last RPC | 3 | 20.523 | 23.460 | 23.460 | 23.460 | 0 | — | — | — | — |
+
+Scheduled measurements include dispatch delay. Equal means a
+successful delta with the same revision. Sparse means the marker
+changed. The headless detail bound includes validation and handoff
+after the view was ready. First paint is the actual screen time
+from opening the Textual window. Only the loop has a measured save
+population in this small run.
