@@ -190,3 +190,69 @@ inside the write separately from complete streams. The suite's
 resource sampler includes the reader in the existing runner process.
 A single concurrent stream exercises one additional client and leaves
 other reader counts, transports and fault rates open.
+
+### Simultaneous read and write results
+
+The supplemental run passed. Every full stream from open through close
+and all 1,161 of its combined full pages fit entirely inside the three
+observed writes. Each consumed 104,728 nodes with the correct prior
+values, identity and completion proof. Each issued 389 successful RPCs,
+including one capability request and one cancellation, with no retries.
+All 12 extra Meter CLIs and 60 scheduled writing refreshes completed
+inside both the page response interval and the conservative write
+bounds. Save length measures the latter interval in milliseconds.
+
+| Meter change | Revision | Save length | Stream wall | Summed RPC | Pages inside / total | Reply bytes | Record bytes | CLI inside | Refreshes inside |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 → 61 | 199 | 9841.57 | 9021.409 | 5763.221 | 387 / 387 | 60627495 | 60261563 | 4 | 20 |
+| 61 → 62 | 237 | 9887.382 | 5245.418 | 2110.234 | 387 / 387 | 60627528 | 60261596 | 4 | 20 |
+| 62 → 63 | 275 | 10093.194 | 5128.016 | 1994.92 | 387 / 387 | 60627528 | 60261596 | 4 | 20 |
+
+All 157 original and supplemental window operations ran, including
+four disconnects and one expected denial. All four first summaries
+and 244 summary pages were inside their intended checkpoint. Three
+changed waves qualified in three attempts. There were 88 equal
+revisions, including 48 inside writes. The four original unchanged
+marker reads and 32 of the 120 additional ones advanced revisions.
+There were no unexpected errors, retries or resets.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 31148 | 1.289 | 4.677 | 6.181 | 132.248 | 9513 | 1.149 | 4.957 | 6.152 | 94.965 |
+| Loop in windows | 18220 | 1.247 | 2.242 | 5.629 | 7.299 | 6060 | 1.082 | 4.183 | 6.120 | 7.299 |
+| Scheduled first summary | 4 | 972.041 | 1080.517 | 1080.517 | 1080.517 | 4 | 972.041 | 1080.517 | 1080.517 | 1080.517 |
+| Textual first paint | 1 | 1434.865 | 1434.865 | 1434.865 | 1434.865 | 1 | 1434.865 | 1434.865 | 1434.865 | 1434.865 |
+| Scheduled unchanged marker | 124 | 7.231 | 16.537 | 18.723 | 20.318 | 60 | 8.201 | 17.693 | 20.318 | 20.318 |
+| Scheduled equal | 88 | 7.290 | 16.036 | 20.318 | 20.318 | 48 | 7.390 | 16.537 | 20.318 | 20.318 |
+| Scheduled sparse | 20 | 9.086 | 13.088 | 14.409 | 14.409 | 12 | 9.375 | 13.088 | 13.088 | 13.088 |
+| Catch-up | 4 | 8.409 | 11.886 | 11.886 | 11.886 | 0 | — | — | — | — |
+| Marker detail bound | 114 | 2.585 | 6.118 | 7.167 | 7.708 | 57 | 4.394 | 6.840 | 7.708 | 7.708 |
+| Detail RPC | 267 | 1.763 | 3.873 | 10.691 | 11.951 | 134 | 1.747 | 3.878 | 10.841 | 11.951 |
+| Expected denial | 1 | 6.013 | 6.013 | 6.013 | 6.013 | 0 | — | — | — | — |
+| Child CLI | 36 | 132.212 | 193.768 | 210.795 | 210.795 | 12 | 152.070 | 167.394 | 167.394 | 167.394 |
+| Before first RPC | 36 | 105.246 | 144.777 | 149.563 | 149.563 | 12 | 119.485 | 135.445 | 135.445 | 135.445 |
+| Child RPC | 36 | 5.265 | 21.315 | 22.697 | 22.697 | 12 | 5.723 | 10.374 | 10.374 | 10.374 |
+| After last RPC | 36 | 21.461 | 43.321 | 43.543 | 43.543 | 12 | 24.376 | 28.422 | 28.422 | 28.422 |
+
+All measured joint limits passed in both populations. The 193.768 ms
+CLI p95 leaves 6.232 ms of headroom. One of 36 observations exceeded
+200 ms. The slowest was an Init, before the supplemental streams.
+Its 210.795 ms consisted of 144.777 ms before the RPC, 22.697 ms in
+the RPC and 43.321 ms afterwards. The 12 Meter commands concurrent
+with full reads peaked at 167.394 ms. The 200 ms limit applies to
+p95. The p99 and maximum limits are 500 and 1,000 ms.
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| With streams | 305 | 3796.21 | 183.77 | 25 | 173 | 162 | 26.62 | 800.74 | 0.00 |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| With streams | 311 | 56 | 1 / 0 | 5 / 0 | 4 / 0 | 5 / 4 | 1 / 0 | 1 / 0 | 4 / 0 |
+
+There were ten observed saves, eight after load. An 81,459,959-byte
+periodic file restored four completed attempts, meter 63 and the
+unsuspended marker. The last sample had four query leases and no
+full lease, waiter or old root. The service and helpers stopped
+normally. These three streams add evidence for the measured field
+mix and read frequency only.
