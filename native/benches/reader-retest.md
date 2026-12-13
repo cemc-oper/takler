@@ -77,3 +77,97 @@ The median standard stream at rest moved from 9,497.766 to
 median in this sample. Three measurements per cell do not establish
 a persistent regression. The extra query checks protect the consistency
 of concurrent reads. They do not reduce the volume of a full snapshot.
+
+## Two readers while state changes
+
+Use [live_full.py](live_full.py) with the [same barriers and queue checks](repairs.md#concurrent-full-readers-on-a-changing-version).
+Under the same installed host, run
+`python -B -m native.benches.live_full` in seven fresh processes in
+the order shown. Add `--wide` for wide fields. The first five runs
+leave the default 200 ms between a completed change and the next
+command. The last two use `--write-ms 10`. This is a delay between
+commands, so achieved rates depend on response time.
+
+Before opening the two readers, occupy both path selection workers and
+both waiting slots. A fifth request must fail with the worker limit.
+Check the owner limit on a third lease. Close one client after the
+root and cancel another after its first page, then reuse the capacity.
+Open the stream at revision 1 and the assembler at revision 2. Hold
+their first replies until the suspended version is being saved. Alternate
+Suspend and Resume while both readers continue. The stream must see
+the original state, a completed assembly must see the suspension,
+the live service must finish resumed and recovery must retain suspension.
+
+Loop delays are measured against the 10 ms grid from queue checks
+through the final live scoped read and drain. Fixture construction,
+independent restore and shutdown lie outside this interval. The save
+subset extends from the last absence check through publication of
+the matched file. Each gap and all timings below are in milliseconds
+unless explicitly marked.
+
+### Loop wakeups
+
+| Run · fields · gap | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 · Standard · 200 | 1997 | 1.763 | 8.463 | 14.427 | 92.389 | 318 | 2.101 | 7.946 | 10.641 | 18.721 |
+| 2 · Wide · 200 | 2896 | 0.897 | 3.330 | 5.471 | 86.392 | 441 | 0.917 | 3.477 | 5.357 | 5.995 |
+| 3 · Standard · 200 | 1985 | 1.789 | 9.189 | 13.988 | 132.511 | 317 | 1.817 | 9.633 | 13.227 | 18.054 |
+| 4 · Wide · 200 | 2940 | 0.877 | 3.448 | 5.439 | 75.260 | 432 | 0.962 | 3.841 | 5.772 | 7.529 |
+| 5 · Standard · 200 | 1986 | 1.813 | 8.601 | 13.883 | 107.007 | 313 | 2.054 | 8.908 | 15.236 | 20.112 |
+| 6 · Wide · 10 | 3666 | 0.819 | 2.921 | 4.792 | 92.698 | 487 | 0.838 | 2.854 | 4.596 | 15.293 |
+| 7 · Standard · 10 | 2383 | 1.519 | 8.753 | 13.494 | 95.667 | 317 | 1.943 | 9.865 | 15.703 | 20.536 |
+
+### Control command wall time
+
+| Run · fields · gap | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 · Standard · 200 | 90 | 11.524 | 33.150 | 39.198 | 39.198 | 15 | 17.452 | 38.556 | 38.556 | 38.556 |
+| 2 · Wide · 200 | 124 | 6.928 | 11.887 | 16.538 | 18.111 | 22 | 6.857 | 11.327 | 18.111 | 18.111 |
+| 3 · Standard · 200 | 90 | 13.073 | 32.224 | 37.751 | 37.751 | 16 | 12.548 | 33.542 | 33.542 | 33.542 |
+| 4 · Wide · 200 | 126 | 7.712 | 13.447 | 15.365 | 17.256 | 21 | 6.782 | 13.962 | 17.256 | 17.256 |
+| 5 · Standard · 200 | 90 | 13.040 | 28.091 | 35.627 | 35.627 | 15 | 13.404 | 35.627 | 35.627 | 35.627 |
+| 6 · Wide · 10 | 1802 | 6.508 | 11.390 | 14.241 | 24.494 | 261 | 6.275 | 12.300 | 15.290 | 24.494 |
+| 7 · Standard · 10 | 856 | 11.141 | 31.590 | 40.476 | 43.462 | 118 | 12.316 | 32.627 | 40.873 | 42.123 |
+
+### Overlapping readers and retained state
+
+The reader times include the barriers. The peak retained charge includes
+cache and lease reservations. Host RSS includes independent recovery.
+Each field size uses the same page sizes and limits as the fixed controls.
+
+| Run · fields · gap | Stream s | Assembly or refusal s | Final revision | Released | Peak reserved MiB | Peak cache MiB | Host RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 · Standard · 200 | 20.521 | 19.890 | 92 | 90 | 521.23 | 77.15 | 2328.59 |
+| 2 · Wide · 200 | 28.758 | 23.130 refused | 126 | 124 | 1409.01 | 192.00 | 4030.48 |
+| 3 · Standard · 200 | 20.695 | 20.074 | 92 | 90 | 521.23 | 77.15 | 2329.46 |
+| 4 · Wide · 200 | 29.235 | 23.051 refused | 128 | 126 | 1409.01 | 192.00 | 4021.66 |
+| 5 · Standard · 200 | 20.628 | 19.735 | 92 | 90 | 521.23 | 77.15 | 2329.12 |
+| 6 · Wide · 10 | 36.718 | 29.442 refused | 1804 | 1802 | 1409.01 | 192.00 | 3852.51 |
+| 7 · Standard · 10 | 24.627 | 24.077 | 858 | 856 | 521.23 | 77.15 | 2331.24 |
+
+All seven streams and four standard assemblies verified 100,101 nodes.
+The streams used the same RPC counts and bytes as the fixed controls.
+The standard assemblies took 309 RPCs and 47,866,138 reply bytes at
+revision 2. The three wide assemblies again stopped at 713 pages,
+715 total RPCs and 160,570,463 reply bytes. These are refusals. The
+two early release tests consumed one node and one page respectively,
+the latter at 296 standard or 82 wide nodes. No transport retry or
+unexpected RPC failure occurred.
+
+Of 3,178 successful edits, 468 overlapped saves. The maximum loop
+delay was 132.511 ms overall and 20.536 ms during saves. The two
+shortest-gap runs added 2,658 edits with a maximum delay of 95.667 ms.
+The largest measured generation 0 and 1 collections were 113.555 and
+0.002 ms respectively. No generation 2 collection was recorded. All
+seven loop p99s and maxima in each population were below the original
+50 and 250 ms limits. The [two earlier file synchronization anomalies](repairs.md#separating-file-synchronization-from-loop-delay)
+did not recur here. Their original causes remain unresolved.
+
+At peak the sampled charge was 1,477,456,422 bytes against 1,610,612,736.
+The maximum cache charge was 201,323,829 bytes, just 2,763 bytes below
+the limit. No expansion of either budget was needed. All 3,178 tracked
+old versions released before recovery. The final scoped read, checkpoint
+restore, original GC thresholds, absence of active or waiting readers
+and release of the cache on close were checked each time. Checkpoints
+contained 74,783,599 or 282,483,599 bytes. These two-client tests do
+not quantify other field shapes, offered rates or filesystem stalls.
