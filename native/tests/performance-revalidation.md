@@ -424,3 +424,71 @@ scenarios included damage, killed service recovery and periodic
 save failure. External execution used local jobs. Before starting
 capacity, verified the two installations, 14 wheel digests and 13
 input digests again, then enabled the original `--sample` launcher.
+
+## CLI startup repair
+
+The [repeated control](../benches/checkpoint-retest.md#repeatability-of-the-live-equal-revision-control)
+found a p95 breach on the third run. Freeze
+`5685997572150a5db50d55b17e038af50aed614e` as
+`takler 0.1.1.dev364+g568599757` with the [new manifest](../benches/dispatch-repair.sha256).
+The [two CLI changes](../benches/cli-contention.md#generated-connection-settings)
+affect the console entry, argument handling and loading connection
+settings. The application wheel differs from the checkpoint repair in
+four Python client files, the generated version and package metadata.
+All 13 other artifacts, including the Core and Summary extensions,
+are byte-identical. The Python default and both server entry paths
+are unchanged.
+
+Use the [same build and installation procedure](#query-publication-repair)
+in fresh environments with identical dependency versions. Checked the
+14 digests, all 130 source modules and 135 installed Python and native
+files per environment on 3.14. The generated console scripts resolve
+`takler.client._console:main`. All 13 workload and tool fingerprints
+matched the earlier freeze.
+
+### Functional checks with the CLI repair
+
+The [client checks](../../tests/unit/client/test_cli_dispatch.py),
+[settings checks](../../tests/unit/client/test_cli_startup.py),
+[process lifetime tests](python/test_checkpoint_lifetime.py) and
+[backup tests](python/test_backup_rotation.py) passed in all eight
+combinations of CPython 3.11 through 3.14 and both backend selections.
+Each passed 85 tests. Verified the installed console target and help
+through both the script and `python -m takler.client` on every minor.
+
+On CPython 3.14.3 both selections passed seven same-process entry
+checks. The installed Rust selection passed all 275 tests under
+`native/tests/python`. The locked workspace passed formatting,
+Clippy with warnings denied and 88 tests. The two replay tests also
+passed in an empty environment without libpython.
+
+The [reference checks](#behavioral-checks) again matched all 159
+signatures, the original chain and its rejection, 80 shadow steps,
+150 schedule and 150 tree cases, 250 interleavings with 582
+submissions, 256 guard combinations, 85 trigger cases and 1,000
+generated expressions. Go passed protocol checks and uncached tests.
+Coverage was 77.5% for common and 85.0% for cmd. The pinned suite
+validated 41 scenarios and passed all 199 harness tests.
+
+Both strict unit runs passed 3,574 tests with one HTTP-specific
+skip each. All nine coverage floors held.
+
+| Selection | Client and protocol | Serialization | Schema | Flow replacement | Auth | Zombie | Audit | TLS | TUI |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 88% | 89% | 99% | 93% | 91% | 97% | 95% | 100% | 62% |
+| Default Python | 88% | 87% | 99% | 92% | 91% | 97% | 95% | 100% | 62% |
+
+The [installed CLI comparison](../benches/cli-contention.md#dispatch-of-job-receipts)
+matched the checkpoint wheel on all four interpreters. Each pair agreed
+on all 280 cases, including the 170 that sent an RPC. The 1,120 total
+comparisons covered successful and failed replies, explicit and inherited
+paths, bad and overridden attempts, disabled calls, help, duplicate
+values and unknown flags.
+
+Both selections passed 18 takflow checks and 132 local integration
+checks, including four verified direct job records per selection.
+The two native receiver packages each passed 378 checks with one
+HTTP-only skip. Across 18 live combinations the receivers decoded
+48 native pages and 24 Python pages with zero fallback. Three lifespan
+cancellations occurred after the reference server's stop message.
+Neither current selection produced a traceback.
