@@ -9,8 +9,10 @@ from uuid import uuid4
 from hypothesis import given, strategies as st
 from pydantic import ValidationError
 import pytest
+import yaml
 
 from takler.client._config import (
+    _json_connection,
     _plain_connection,
     _SECURITY_STRINGS,
     load_client_config,
@@ -48,6 +50,93 @@ def test_plain_settings_match_full_model(security, interval):
         json.loads(json.dumps(actual, default=vars))
         == ConnectConfig(**data).model_dump()
     )
+
+
+@given(
+    setting=st.sampled_from(sorted(_SECURITY_STRINGS)),
+    value=st.text(
+        alphabet=st.characters(
+            min_codepoint=32, max_codepoint=126, exclude_characters='"\\'
+        )
+    )
+    | st.none(),
+    interval=st.integers(min_value=0, max_value=2**31 - 1),
+    style=st.sampled_from(
+        ({}, {"indent": 2}, {"indent": 4}, {"separators": (",", ":")})
+    ),
+)
+def test_generated_json_matches_yaml_model(setting, value, interval, style):
+    data = connection()
+    data["server"]["transport"] = "grpc"
+    data["security"] = {
+        setting: value,
+        "query_redacted_parameters": ["yes", "123", "null"],
+    }
+    data["checkpoint"] = {"interval": interval}
+    text = json.dumps(data, **style) + "\n"
+    actual = _json_connection(text)
+    assert actual is not None
+    assert (
+        json.loads(json.dumps(actual, default=vars))
+        == ConnectConfig(**yaml.safe_load(text)).model_dump()
+    )
+
+
+@pytest.mark.parametrize(
+    "alternate",
+    [
+        '"localhost"',
+        '"example\\u002eorg"',
+        '"a\\nb"',
+        '"天"',
+        '"a\u2028b"',
+    ],
+)
+def test_unknown_json_format_or_encoding_keeps_yaml(alternate, tmp_path):
+    text = json.dumps(connection()).replace('"localhost"', alternate)
+    if alternate == '"localhost"':
+        text = text.replace('"hostname":', '"hostname": "first", "hostname":')
+    assert _json_connection(text) is None
+    path = tmp_path / "connect.yaml"
+    path.write_text(text)
+    assert (
+        load_client_config(path).server.address.hostname
+        == yaml.safe_load(text)["server"]["address"]["hostname"]
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"server":\t{}}',
+        '{"server":',
+        "server: [broken",
+        '{"server": false} # invalid type',
+    ],
+)
+def test_yaml_fallback_retains_diagnostics(tmp_path, text):
+    path = tmp_path / "connect.yaml"
+    path.write_text(text)
+    with pytest.raises((yaml.YAMLError, ValidationError)) as expected:
+        with path.open() as stream:
+            ConnectConfig(**yaml.safe_load(stream))
+    with pytest.raises(type(expected.value)) as actual:
+        load_client_config(path)
+    assert str(actual.value) == str(expected.value)
+
+
+def test_replaced_connection_is_not_reopened(tmp_path, monkeypatch):
+    from takler.client import _config
+
+    path = tmp_path / "connect.yaml"
+    path.write_text(yaml.safe_dump(connection()))
+
+    def replace_during_parse(text):
+        path.write_text("server: {}")
+        return None
+
+    monkeypatch.setattr(_config, "_json_connection", replace_during_parse)
+    assert load_client_config(path).server.address.hostname == "localhost"
 
 
 @pytest.mark.parametrize(
@@ -147,6 +236,7 @@ assert "takler.protocol.commands" not in sys.modules
 assert "takler.protocol.query_v1" not in sys.modules
 assert "takler.server.connect_config" not in sys.modules
 assert "takler.core" not in sys.modules
+assert "yaml" not in sys.modules
 from takler.protocol import InitCommand, Envelope
 from takler.server import Scheduler, ConnectConfig
 from takler.client.query_client import QueryClient

@@ -2,12 +2,12 @@
 
 Accept a strict subset of ConnectConfig's input types. Use the canonical
 model for coercions, extra fields, nested HTTP settings and diagnostics.
-Both paths parse the same YAML once, including during file replacement.
+Resolve settings from one read even when the file is replaced concurrently.
 """
 
+from io import StringIO
+import json
 from types import SimpleNamespace
-
-import yaml
 
 
 # Checked against the model by test_cli_startup.py. Any other shape goes
@@ -79,9 +79,45 @@ def _plain_connection(data):
     )
 
 
+def _json_connection(text):
+    """Recognize generated JSON that also has unambiguous YAML types.
+
+    Only string fields, nulls and the bounded integer in _plain_connection
+    qualify. Avoid differences in escapes, Unicode line breaks, duplicate
+    keys and YAML whitespace rules by requiring a plain ASCII round trip.
+    All other documents go through the original YAML loader.
+    """
+    if not text.startswith("{") or not text.isascii() or "\\" in text:
+        return None
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    config = _plain_connection(data)
+    if config is None:
+        return None
+    raw = text.rstrip("\n")
+    if raw == json.dumps(data, separators=(",", ":")):
+        return config
+    for indent in (None, 2, 4):
+        if raw == json.dumps(data, indent=indent):
+            return config
+    return None
+
+
 def load_client_config(path):
     with open(path) as f:
-        data = yaml.safe_load(f)
+        text = f.read()
+    config = _json_connection(text)
+    if config is not None:
+        return config
+
+    import yaml
+
+    # Keep the filename in parser diagnostics without reopening a changed file.
+    stream = StringIO(text)
+    stream.name = f.name
+    data = yaml.safe_load(stream)
     config = _plain_connection(data)
     if config is not None:
         return config

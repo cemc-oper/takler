@@ -70,3 +70,42 @@ spent over 300 ms at p95 before the RPC. The third batch had a
 crossed 200 ms at p95. The absolute pre-RPC cost and its variability
 warrant reducing the application code loaded on each receipt. An
 installation that suppresses cache writes needs separate validation.
+
+## Generated connection settings
+
+The [CLI settings reader](../../src/takler/client/_config.py) accepts
+a narrow JSON representation of the existing YAML input before
+importing PyYAML. Require the same string, null and bounded integer
+checks as the previous projection and an exact ASCII round trip.
+Escapes, non-ASCII text, duplicate keys, other layouts, unsupported
+fields and coercions follow the previous loader. Both paths use the
+same read of the connection file. The fallback retains the filename
+on parser errors.
+
+[Generated and regression tests](../../tests/unit/client/test_cli_startup.py)
+compare the projection to the canonical YAML model, including security
+settings. They cover replacement of the file during parsing and check
+module imports in a fresh interpreter. The initial check had four
+skips due to the missing sibling Go path. With that path supplied,
+1,327 client, protocol, packaging, configuration, credential and
+transport tests passed and one HTTP-specific case was skipped.
+
+Repeat the [eight batches](#isolate-interpreter-work) with a development
+wheel containing only the settings change relative to the checkpoint
+application. Keep the same locked dependencies and native wheels.
+
+| Condition | CLI median | p95 | p99 | Max | Before p95 | RPC p95 | After p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Empty 1 | 311.745 | 337.138 | 349.150 | 349.150 | 299.160 | 26.901 | 36.825 |
+| Empty 2 | 322.986 | 347.989 | 349.093 | 349.093 | 303.683 | 18.599 | 41.190 |
+| Empty 3 | 385.888 | 927.279 | 959.511 | 959.511 | 801.566 | 33.206 | 120.565 |
+| Cached 1 | 143.780 | 157.550 | 161.524 | 161.524 | 113.084 | 31.716 | 32.109 |
+| Cached 2 | 149.059 | 163.706 | 165.055 | 165.055 | 119.736 | 25.363 | 39.083 |
+| Cached 3 | 146.089 | 161.460 | 164.360 | 164.360 | 120.042 | 30.084 | 33.329 |
+| Cached 4 | 148.284 | 159.281 | 161.477 | 161.477 | 118.909 | 30.252 | 34.536 |
+| Cached 5 | 153.540 | 184.207 | 192.649 | 192.649 | 131.010 | 28.533 | 56.892 |
+
+The median of the five cached p95 values fell from 172.496 to
+161.460 ms. The worst reached 184.207 ms. Empty-cache runs still
+exceeded 200 ms, including a third batch with a pre-RPC p95 above
+800 ms. Keep those observations separate from the service verdict.
