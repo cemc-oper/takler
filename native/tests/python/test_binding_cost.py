@@ -74,3 +74,28 @@ def test_malformed_layout_never_discloses_private_values():
     with pytest.raises(ValueError) as exc:
         native.LiveCore(b'{"private":"not-for-the-log"}')
     assert "not-for-the-log" not in str(exc.value)
+
+
+@pytest.mark.parametrize("backend", ["python", "rust"])
+@pytest.mark.parametrize(
+    "pure", [True, False], ids=["python-receiver", "native-receiver"]
+)
+def test_live_costs_track_the_first_pin_and_each_client_page(
+    monkeypatch, tmp_path, backend, pure
+):
+    from native.benches.live import query
+    from takler.client import _summary_receiver
+
+    if pure:
+        monkeypatch.setattr(_summary_receiver, "_native", None)
+    elif _summary_receiver._native is None:
+        pytest.skip("requires the optional Summary receiver")
+
+    monkeypatch.setenv("TAKLER_CORE_BACKEND", backend)
+    result = query(tmp_path, pure)
+    assert result["server"] == backend
+    assert result["pin_calls"] == result["capture_calls"] == 1
+    assert result["decode_calls"] == result["rpc_calls"] == result["page_lookup_calls"]
+    assert result["native"] == (0 if pure else result["rpc_calls"])
+    assert result["fallback"] == 0
+    assert result["checkpoint_pin_calls"] == result["publish_calls"] == 1

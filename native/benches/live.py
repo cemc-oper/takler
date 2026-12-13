@@ -26,8 +26,9 @@ def timed(stack, stats, owner, name, key):
 
 
 def read(scheduler, client, pure):
-    from takler.client import _summary_receiver, grpc_transport, query_client
+    from takler.client import _summary_receiver, query_client
     from takler.server import query_service
+    from takler.server.protocol import query_adapter
 
     q = client.query_client
     stats = Counter()
@@ -42,7 +43,7 @@ def read(scheduler, client, pure):
 
     with ExitStack() as stack:
         stack.enter_context(patch.object(query_client, "create_receiver", observe))
-        timed(stack, stats, scheduler.version_store, "pin_summary", "pin")
+        timed(stack, stats, scheduler.version_store, "pin_query", "pin")
         native = scheduler.core_backend.native
         if native:
             timed(stack, stats, native.PublicVersion, "page", "rows")
@@ -54,7 +55,9 @@ def read(scheduler, client, pure):
         timed(stack, stats, q.transport, "_query", "rpc")
         if pure:
             assert _summary_receiver._native is None
-            timed(stack, stats, grpc_transport, "query_from_pb2", "decode")
+            # The client resolves the decoder on demand. The running server
+            # already holds its own reference for incoming requests.
+            timed(stack, stats, query_adapter, "query_from_pb2", "decode")
             timed(stack, stats, query_client.QueryNode, "from_wire", "objects")
         else:
             timed(stack, stats, _summary_receiver._Receiver, "decode", "decode")
