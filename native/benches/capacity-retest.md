@@ -1,8 +1,10 @@
 # M12 service capacity after the repairs
 
-Use the [frozen build](../tests/performance-revalidation.md#frozen-pair)
-and its [14 wheel hashes](repaired.sha256). Compare with the
-[earlier service runs](service-capacity.md). This is a local Linux x86-64
+Start with the [repeat on the query repair](#repeat-on-the-query-repair).
+The first three sections below the method record the original attempt
+on the [first performance build](../tests/performance-revalidation.md#frozen-pair)
+with [these 14 wheel hashes](repaired.sha256). Compare both sets with
+the [earlier service runs](service-capacity.md). This is a local Linux x86-64
 WSL2 test on CPython 3.14.3. The Python host selected Rust with service
 API 3 and `takler_core_native.LiveCore`. Python remains the default.
 
@@ -122,3 +124,63 @@ These durations cannot qualify a run with a failed read. There was no
 steady or settling interval. The [query repair](repairs.md#opening-a-query-during-bulk-publication)
 requires new installed evidence and a complete repeat from the first
 load.
+
+## Repeat on the query repair
+
+Use [the corrected installed pair](../tests/performance-revalidation.md#query-publication-repair)
+and its [matching hashes](query-repair.sha256) for all results in this
+section. Only the Python host package changed. The scenario checkout,
+input files, observation method, assertion rules and timeouts stayed
+fixed. The earlier results remain separate.
+
+### CAP-001
+
+All 18 reads succeeded without retry, with the same field checks,
+counts and bytes per request as [the first run](#cap-001-halted-service).
+Eight saves were observed. The first 100k summary took 962.577 ms.
+The first 100k stream took 11,007.176 ms.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 19504 | 1.378 | 5.856 | 8.167 | 170.634 | 1524 | 1.106 | 5.603 | 6.297 | 119.617 |
+| 1k summary | 3 | 7.972 | 23.560 | 23.560 | 23.560 | 0 | — | — | — | — |
+| 1k full | 3 | 83.001 | 150.777 | 150.777 | 150.777 | 0 | — | — | — | — |
+| 10k summary | 3 | 53.332 | 133.837 | 133.837 | 133.837 | 0 | — | — | — | — |
+| 10k full | 3 | 630.612 | 1131.209 | 1131.209 | 1131.209 | 0 | — | — | — | — |
+| 100k summary | 3 | 640.327 | 962.577 | 962.577 | 962.577 | 1 | 572.715 | 572.715 | 572.715 | 572.715 |
+| 100k full | 3 | 6720.422 | 11007.176 | 11007.176 | 11007.176 | 2 | 6625.741 | 6720.422 | 6720.422 | 6720.422 |
+
+| Phase | n | Median | p95 | p99 | Max | Over 250 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build-10000 | 400 | 3.751 | 6.429 | 13.880 | 21.672 | 0 |
+| build-100000 | 4232 | 4.011 | 6.416 | 22.672 | 170.634 | 0 |
+| measure-1000 | 4038 | 1.299 | 2.232 | 2.442 | 30.814 | 0 |
+| measure-10000 | 3637 | 1.274 | 2.245 | 2.406 | 12.860 | 0 |
+| measure-100000 | 7045 | 1.102 | 2.320 | 5.896 | 18.660 | 0 |
+| setup | 152 | 1.221 | 6.391 | 10.696 | 10.838 | 0 |
+
+The maximum was 170.634 ms, down from the original 4,720.774 ms.
+No wakeup exceeded 250 ms. The whole-run p99 of 8.167 ms and largest
+build p99 of 22.672 ms were higher than the original 6.264 and
+6.345 ms. The all-run and overlapping p99 both passed. There was
+one 100k summary observation in the save subset.
+
+### CAP-002
+
+Four rounds completed in 120.000 s. All 16 Shell jobs, 32 meter
+updates and 64 child commands succeeded. The two readers completed
+60 summaries and 60 full streams without a failed or retried call.
+Five publications were observed. Two summaries and two full streams
+intersected a save.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 12064 | 1.232 | 2.205 | 2.382 | 28.677 | 49 | 1.120 | 2.170 | 28.677 | 28.677 |
+| Summary | 60 | 13.580 | 25.624 | 29.286 | 29.286 | 2 | 25.690 | 26.137 | 26.137 | 26.137 |
+| Full stream | 60 | 73.275 | 109.020 | 166.746 | 166.746 | 2 | 80.957 | 82.746 | 82.746 | 82.746 |
+
+The readers received 6,743,331 and 46,339,678 bytes across 60 summary
+and 420 full RPCs. Loop lag met both thresholds. The save subset has
+only 49 observations, so its p99 equals its maximum. The final sample
+included 24 summary snapshots and one query lease. Individual CLI
+timings are unavailable in the unmodified CAP-002 and CAP-003 runs.
