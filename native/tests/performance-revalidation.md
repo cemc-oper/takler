@@ -383,3 +383,24 @@ on all 168 saved files and copies.
   HTTP-only skip. The 18 live combinations recorded 48 native pages,
   no fallback and 24 Python pages. Only the original reference had
   lifespan cancellations after the stop log, in five runs out of six.
+
+### Full application repeats with the checkpoint repair
+
+Repeat the [isolated installed command](#installed-application). Both
+runs completed successfully, with the same 14 individual skips as
+the previous builds. Each produced the four direct job records and
+16 expected fault outcomes within the original timeout.
+
+| Selection | Passed | Skipped | Warnings | Elapsed s | Longest fault s | Missing final s | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 4,349 | 14 | 45 | 645.76 | 18.846 | 18.590 | 0 |
+| Default Python | 4,349 | 14 | 45 | 575.66 | 15.377 | 15.377 | 0 |
+
+In each run the original crash test restarted the killed server. No
+process held the test's output log open after recovery. After each
+complete pytest exit a second check of process output descriptors
+found no writers to that invocation's temporary directory.
+
+Between the runs, the [offline latency reader](../benches/repairs.md#unrounded-latency-checks)
+gained twelve checks. The full installed native suite passed 274 tests
+including those checks. No runtime code changed.
