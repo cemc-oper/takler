@@ -114,3 +114,67 @@ query lease, no predecessors and no full leases. It has no expiry
 phase. Both unmodified mixed loads record successful child commands
 without individual CLI timings. Separate runs with
 [receipt tracing](child-retest.md#method) cover those intervals.
+
+## CAP-003 endurance
+
+One continuous run covered 7200.0011 seconds including the first
+600 seconds of warmup. The final probe started 7,335.111 seconds
+after the workload began. All 240 rounds passed with 960 distinct
+Shell attempts, 1,920 real Meter updates and 3,840 successful child
+commands. Both process concurrency bounds were four. The service
+published 365 checkpoints through settling.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 733242 | 1.233 | 2.193 | 2.358 | 33.489 | 4060 | 1.166 | 2.158 | 2.321 | 29.043 |
+| Summary | 3600 | 10.234 | 18.700 | 23.497 | 46.030 | 25 | 9.088 | 15.569 | 27.894 | 27.894 |
+| Full stream | 3599 | 74.505 | 97.240 | 108.563 | 144.589 | 34 | 73.766 | 86.457 | 87.128 | 87.128 |
+| Slow reader | 48 | 2018.391 | 2023.186 | 2024.551 | 2024.551 | 4 | 2018.447 | 2024.551 | 2024.551 | 2024.551 |
+
+| Read | RPCs | Reply bytes |
+| --- | ---: | ---: |
+| Summary | 3600 | 404603795 |
+| Full stream | 25193 | 2780292511 |
+| Slow reader | 144 | 7506328 |
+
+The two readers each completed 3,599 operations. The last summary
+in the table is a separate check after settling. All 48 slow reads
+cancelled after the intended two-second pause without claiming a
+complete result. There was no failed query, retry or callback error.
+No wakeup exceeded 250 ms. Both whole-run and possible save p99
+were below 50 ms.
+
+| Phase | n | Median | p95 | p99 | Max | Over 250 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| setup | 130 | 1.366 | 6.191 | 6.460 | 7.187 | 0 |
+| warmup | 59906 | 1.252 | 2.213 | 2.368 | 29.446 | 0 |
+| steady | 659512 | 1.229 | 2.190 | 2.356 | 33.489 | 0 |
+| settle | 13694 | 1.311 | 2.225 | 2.376 | 5.920 | 0 |
+
+### Growth and expiry
+
+Recalculated the first and last 600 seconds of steady state from
+the raw resource samples. Their 582 and 588 samples had median
+timestamps 1.666490 hours apart. The RSS slope uses this interval.
+
+| Measure | First | Last | Change | Limit |
+| --- | ---: | ---: | ---: | ---: |
+| RSS MiB | 263.10 | 298.48 | 21.234 MiB/h | 64 MiB/h |
+| FDs | 62 | 62 | 0 | 32 |
+| Threads | 50 | 51 | 1 | 32 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CAP-003 | 7113 | 539.57 | 62.11 | 25 | 146 | 123 | 29.84 | — | — |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CAP-003 | 7297 | 1886 | 1 / 0 | 29 / 1 | 1 / 0 | 1 / 1 | 2 / 0 | 1 / 0 | 1 / 0 |
+
+The 135-second settling phase included 134 quiet samples before
+the final query. The last of these was 237.409 ms before that query.
+It showed zero old versions, snapshots, captures, query and full
+leases, waiting work and reservations. The last summary created a
+new snapshot and one query lease. Shutdown succeeded without forced
+cleanup and released the listener. The two-hour sample cannot
+establish memory behavior over longer deployments.
