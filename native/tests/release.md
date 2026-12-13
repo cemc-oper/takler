@@ -1,5 +1,8 @@
 # Local package and restart matrix
 
+This report covers the historical M5 pair. For service API 3 use the
+[M12 upgrade and removal results](installations.md).
+
 Linux x86-64 WSL, original Python scheduler `16e11efc9b09` and candidate `ad85bdbc0453`. The same pair is retained for rollback exercises. No upload, signing, index resolution test or remote deployment took place. Native wheels have interpreter-specific Linux tags. Windows, macOS, other architectures and other Python builds remain unverified.
 
 The pure Python artifacts were `0.1.1.dev196+g16e11efc9` and `0.1.1.dev238+gad85bdbc0`. Their SHA-256 prefixes were `d8df79c9e392` and `08ec17a67d6d`. The pinned source archive used its explicit SCM version because it contains no Git metadata. All 14 complete wheel hashes are retained privately. These prefixes identify the local run and are unsuitable for integrity checks on their own.
@@ -17,6 +20,7 @@ With Rust requested, missing service code and an injected incompatible `SERVICE_
 
 ## Reproduce
 
+For the original ten probes use the scripts at `539e0e99b1bb`.
 Use a clean checkout, four installed interpreters, uv, a Rust toolchain, cached Python build tools and Cargo dependencies for both revisions. The first uncached runtime dependency install may access the configured registry. Choose a previously unused private path outside the checkout. Run the scripts from its repository root.
 
 ```bash

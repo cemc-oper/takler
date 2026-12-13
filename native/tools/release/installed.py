@@ -22,11 +22,14 @@ from takler.serialization import export_definition
 from takler.server import TaklerServer
 
 
+REJECTED = {"missing", "stale", "incompatible"}
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
 
-def check_socket(port, root, mode, native):
+def check_socket(port, root, mode, receiver_mode):
     client = TaklerServiceClient(
         host="127.0.0.1", port=port, retry_window=0, single_timeout=8
     )
@@ -55,15 +58,17 @@ def check_socket(port, root, mode, native):
         with patch.object(query_client, "create_receiver", observed):
             view = client.run_query_snapshot()
         assert view.ordered_paths == ("/", "/release", "/release/preserved")
-        if native:
+        if receiver_mode == "native":
             assert len(receivers) == 1 and receivers[0].kernel.counts() == (1, 0)
         else:
-            assert find_spec("takler_summary_kernel") is None and not receivers
+            assert not receivers
+            if receiver_mode == "absent":
+                assert find_spec("takler_summary_kernel") is None
     finally:
         client.close_channel()
 
 
-async def exercise(root, mode, native):
+async def exercise(root, mode, receiver_mode):
     assert Path(takler.__file__).is_relative_to(sys.prefix)
     assert sys.flags.isolated and __debug__
     checkpoint = root / "state.check"
@@ -75,39 +80,62 @@ async def exercise(root, mode, native):
         os.environ.pop("TAKLER_CORE_BACKEND", None)
     else:
         os.environ["TAKLER_CORE_BACKEND"] = "rust"
-    if mode == "incompatible":
+    if mode in ("rust", "stale", "incompatible"):
         import takler_core_native
 
-        takler_core_native.SERVICE_API = -1
+        assert Path(takler_core_native.__file__).is_relative_to(sys.prefix)
+        assert takler_core_native.SERVICE_API == (1 if mode == "stale" else 3)
+        if mode == "incompatible":
+            takler_core_native.SERVICE_API = -1
     if mode == "missing":
         assert find_spec("takler_core_native") is None
+    if receiver_mode != "absent":
+        import takler_summary_kernel
+
+        assert Path(takler_summary_kernel.__file__).is_relative_to(sys.prefix)
+        assert takler_summary_kernel.API_VERSION == 1
+        if receiver_mode == "mismatched":
+            takler_summary_kernel.API_VERSION = -1
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     files = [checkpoint, root / "state.check.b"]
     original = list(map(digest, files))
+    if mode in REJECTED:
+        assert all(original)
     try:
         server = TaklerServer(host="127.0.0.1", port=port, checkpoint_file=checkpoint)
     except RuntimeError as error:
-        assert mode in ("missing", "incompatible") and "takler-core-native" in str(
-            error
+        assert mode in REJECTED
+        assert str(error) == (
+            "Rust backend requires takler-core-native"
+            if mode == "missing"
+            else "incompatible takler-core-native service API"
         )
         assert list(map(digest, files)) == original
+        with socket.socket() as probe:
+            probe.settimeout(1)
+            assert probe.connect_ex(("127.0.0.1", port)) != 0
         return
-    assert mode not in ("missing", "incompatible")
+    assert mode not in REJECTED
     if mode == "old":
         assert not hasattr(server.scheduler, "core_backend")
     else:
         assert server.scheduler.core_backend.name == (
             "rust" if mode == "rust" else "python"
         )
+        if mode == "rust":
+            assert (
+                server.scheduler.core_backend.state_owner
+                == "takler_core_native.LiveCore"
+            )
     # The announced host and the transport listener are separate settings.
     server.grpc_transport.host = "127.0.0.1"
     await server.start()
     running = asyncio.create_task(server.run())
     try:
         with redirect_stdout(io.StringIO()):
-            await asyncio.to_thread(check_socket, port, root, mode, native)
+            await asyncio.to_thread(check_socket, port, root, mode, receiver_mode)
     finally:
         await server.stop()
         await asyncio.wait_for(running, 10)
@@ -118,17 +146,22 @@ async def exercise(root, mode, native):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument(
-        "mode", choices=["old", "default", "rust", "missing", "incompatible"]
+    parser.add_argument("mode", choices=["old", "default", "rust", *sorted(REJECTED)])
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--native-client", dest="receiver", action="store_const", const="native"
     )
-    parser.add_argument("--native-client", action="store_true")
+    group.add_argument(
+        "--mismatched-client", dest="receiver", action="store_const", const="mismatched"
+    )
+    parser.set_defaults(receiver="absent")
     args = parser.parse_args()
     os.umask(0o077)
-    asyncio.run(exercise(args.root, args.mode, args.native_client))
+    asyncio.run(exercise(args.root, args.mode, args.receiver))
     print(
         "PASS",
         sys.version.split()[0],
         version("takler"),
         args.mode,
-        "client_kernel" if args.native_client else "no_kernel",
+        "rejected" if args.mode in REJECTED else args.receiver,
     )

@@ -4,6 +4,7 @@ set -euo pipefail
 umask 077
 root=$(realpath "${1:?wheel directory required}")
 minor=${2:?Python minor version required}
+legacy=${3:-}
 dist="$root/$minor"
 work=$(mktemp -d "$dist/smoke.XXXXXXXX")
 echo "Evidence $work"
@@ -25,11 +26,23 @@ install_wheel "$dist"/candidate/takler_summary_kernel-*.whl
 probe default --native-client
 uv pip uninstall --python "$p" takler-summary-kernel
 probe default
+# Optionally exercise a real API 1 installation before replacing it with API 3.
+if [[ -n "$legacy" ]]; then
+    install_wheel "$legacy/$minor"/candidate/takler_core_native-*.whl
+    probe stale
+    probe default
+fi
 install_wheel "$dist"/candidate/takler_core_native-*.whl
 probe incompatible
 probe rust
 install_wheel "$dist"/candidate/takler_summary_kernel-*.whl
 probe rust --native-client
 probe rust --native-client
+probe rust --mismatched-client
 probe default --native-client
+uv pip uninstall --python "$p" takler-core-native
+probe missing
+probe default --native-client
+install_wheel "$dist"/candidate/takler_core_native-*.whl
+probe rust --native-client
 uv pip check --python "$p"
