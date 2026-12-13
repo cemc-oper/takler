@@ -178,3 +178,47 @@ leases, waiting work and reservations. The last summary created a
 new snapshot and one query lease. Shutdown succeeded without forced
 cleanup and released the listener. The two-hour sample cannot
 establish memory behavior over longer deployments.
+
+## CAP-004 small monitor
+
+The 34-node monitor ran 25 actions across four windows, including
+four disconnects and the expected denial. No action was missed,
+retried or reset. The real Shell job completed three child commands.
+Both observed saves missed all command and window operations.
+Only the loop has a measured save subset here.
+
+Scheduled times include dispatch. First paint starts when opening
+the Textual window. The headless marker detail bound includes
+validation and handoff after the view is ready. Equal requires
+successful ReadSince calls at the same revision. Sparse requires
+a changed marker. CLI times include process creation through exit.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 2137 | 1.229 | 2.188 | 2.341 | 61.835 | 27 | 1.387 | 2.168 | 2.197 | 2.197 |
+| Loop in windows | 219 | 1.195 | 2.139 | 2.268 | 2.301 | 0 | — | — | — | — |
+| Scheduled first summary | 4 | 23.691 | 216.571 | 216.571 | 216.571 | 0 | — | — | — | — |
+| Textual first paint | 1 | 531.776 | 531.776 | 531.776 | 531.776 | 0 | — | — | — | — |
+| Marker detail bound | 15 | 1.748 | 4.251 | 4.251 | 4.251 | 0 | — | — | — | — |
+| Detail RPC | 37 | 1.671 | 13.218 | 16.094 | 16.094 | 0 | — | — | — | — |
+| Unchanged marker | 4 | 8.586 | 11.412 | 11.412 | 11.412 | 0 | — | — | — | — |
+| Scheduled equal | 4 | 8.586 | 11.412 | 11.412 | 11.412 | 0 | — | — | — | — |
+| Scheduled sparse | 8 | 9.727 | 13.189 | 13.189 | 13.189 | 0 | — | — | — | — |
+| Catch-up | 4 | 8.466 | 11.785 | 11.785 | 11.785 | 0 | — | — | — | — |
+| Expected denial | 1 | 2.240 | 2.240 | 2.240 | 2.240 | 0 | — | — | — | — |
+| Child CLI | 3 | 128.818 | 146.640 | 146.640 | 146.640 | 0 | — | — | — | — |
+| Before first RPC | 3 | 103.919 | 112.673 | 112.673 | 112.673 | 0 | — | — | — | — |
+| Child RPC | 3 | 4.892 | 7.679 | 7.679 | 7.679 | 0 | — | — | — | — |
+| After last RPC | 3 | 20.433 | 26.288 | 26.288 | 26.288 | 0 | — | — | — | — |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Small | 21 | 322.12 | 0.01 | 11 | 103 | 77 | 29.97 | 799.65 | 0.00 |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Small | 22 | 9 | 0 / 0 | 17 / 17 | 0 / 0 | 8 / 8 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+The loop maximum was 61.835 ms, including startup. The first physical
+screen paint took 531.776 ms. The slowest CLI took 146.640 ms. The
+monitor is too short to measure snapshot and query lease expiry.
