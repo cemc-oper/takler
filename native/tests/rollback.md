@@ -1,5 +1,8 @@
 # Rehearsal with the installed release pair
 
+For the revised service API 3 candidate, see the [M12 recovery results](rollback-revalidation.md).
+This page records the M5 trials.
+
 Use the [exact local package set](release.md). The original scheduler ran from the frozen `16e11efc9b09` wheel without extensions. The candidate came from `ad85bdbc0453` with the new Summary and native service wheels and `TAKLER_CORE_BACKEND=rust`. No production traffic or live cluster was involved.
 
 The [driver](../tools/release/rehearse.py) uses one fixed loopback address per interpreter and waits for each [worker](../tools/release/worker.py) to exit before starting another. Each case starts from an independent old service, one real Shell invocation and a unique private primary/backup pair. All checks use installed code in isolated interpreters. Authoritative files and disposable copies have separate directory entries. SHA-256 checks protect the frozen pair from unintended changes.
@@ -36,6 +39,7 @@ Fifteen process checks per interpreter include one expected forced exit and one 
 
 ## Reproduce
 
+Use the original scripts at `539e0e99b1bb` for the M5 trial.
 Build the package set first using the release instructions. Keep the old environment in each version directory unchanged. From the repository root run the following with an absolute private path.
 
 ```bash

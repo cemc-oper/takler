@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime
 from hmac import compare_digest
+from importlib.metadata import version
 import json
 import os
 from pathlib import Path
@@ -99,6 +100,7 @@ def verify_credentials(bunch, saved):
 
 async def run(root, port, stage, backend):
     assert sys.flags.isolated and Path(takler.__file__).is_relative_to(sys.prefix)
+    print("Release", sys.version.split()[0], version("takler"), backend, flush=True)
     rust = backend == "rust"
     if rust:
         os.environ["TAKLER_CORE_BACKEND"] = "rust"
@@ -121,6 +123,9 @@ async def run(root, port, stage, backend):
         assert Path(takler_core_native.__file__).is_relative_to(sys.prefix)
         assert takler_core_native.SERVICE_API == 3
         assert server.scheduler.core_backend.name == "rust"
+        assert (
+            server.scheduler.core_backend.state_owner == "takler_core_native.LiveCore"
+        )
         assert server.scheduler.core_backend.tree.bunch is server.bunch
     else:
         assert not hasattr(server.scheduler, "core_backend")
@@ -147,6 +152,7 @@ async def run(root, port, stage, backend):
     async def finish(task):
         await call("complete", task.node_path, task.attempt_id)
 
+    failed_save_input = None
     try:
         await asyncio.to_thread(client.start)
         bunch = server.bunch
@@ -174,6 +180,8 @@ async def run(root, port, stage, backend):
         status = await asyncio.to_thread(client.run_request_server_status)
         source = "backup" if stage == "backup" else "primary"
         proof = "seed"
+        if stage in {"failed", "restore-failed"}:
+            proof = "persisted"
         if stage == "restore-written":
             proof = "written"
         if stage == "verify":
@@ -208,11 +216,27 @@ async def run(root, port, stage, backend):
             client.run_command_complete, sent.node_path, str(uuid4())
         )
         assert stale.flag != 0 and identity(bunch) == expected
-        if stage in {"crash", "written"}:
+        if stage == "persisted":
+            await call("init", sent.node_path, "prior-child", sent.attempt_id)
+            assert sent.state.node_status.name == "active"
+            assert external.state.node_status.name == "active"
+            (root / "persisted.json").write_text(json.dumps(identity(bunch)))
+            return
+        if stage in {"crash", "written", "failed"}:
             await finish(external)
             assert external.state.node_status.name == "complete"
             receipt = {"attempt": external.attempt_id, "observed_at_ns": time.time_ns()}
             (root / "receipt.json").write_text(json.dumps(receipt))
+            if stage == "failed":
+                # Force a real filesystem error before publication. Only the
+                # temporary destination changes, both saved files stay in place.
+                blocked = root / "regular-file"
+                blocked.touch(exist_ok=False)
+                failed_save_input = saved
+                server.checkpoint_manager._prepared_path = lambda seq: (
+                    blocked / f"write-{seq}"
+                )
+                return
             if stage == "crash":
                 # The parent terminates only this worker after the acknowledged update.
                 # A 600 s save period leaves the old frozen pair intact.
@@ -232,7 +256,12 @@ async def run(root, port, stage, backend):
             return
 
         # The old release reconciles independently recorded business effects while halted.
-        assert stage in {"restore-before", "restore-written", "restore-crash"}
+        assert stage in {
+            "restore-before",
+            "restore-written",
+            "restore-crash",
+            "restore-failed",
+        }
         if stage != "restore-before":
             receipt = json.loads((root / "receipt.json").read_text())
             assert receipt["attempt"] == external.attempt_id
@@ -243,7 +272,7 @@ async def run(root, port, stage, backend):
                 external.state.node_status.name == "active"
                 and waiting.attempt_id is None
             )
-            if stage == "restore-crash":
+            if stage in {"restore-crash", "restore-failed"}:
                 saved_ns = int(
                     datetime.fromisoformat(saved["saved_at"]).timestamp() * 1e9
                 )
@@ -255,7 +284,11 @@ async def run(root, port, stage, backend):
             await finish(external)
         assert uncertain.submission_unknown_reason and uncertain.try_no == 1
         for task in (sent, uncertain):
-            await call("init", task.node_path, "late-child", task.attempt_id)
+            if stage == "restore-failed" and task is sent:
+                assert sent.state.node_status.name == "active"
+                assert sent.task_id == "prior-child" and sent.try_no == 1
+            else:
+                await call("init", task.node_path, "late-child", task.attempt_id)
             await finish(task)
         previous = waiting.attempt_id
         await call("server_resume")
@@ -277,8 +310,16 @@ async def run(root, port, stage, backend):
         client.close_channel()
         await server.stop()
         await asyncio.wait_for(runner, 10)
-        assert server.shutdown_checkpoint_ok and checkpoint.exists()
-        verify_credentials(server.bunch, json.loads(checkpoint.read_bytes()))
+        if failed_save_input is not None:
+            assert server.shutdown_checkpoint_ok is False
+            assert (
+                server.checkpoint_manager.checkpoint_failure_reason
+                == "storage I/O error"
+            )
+            assert json.loads(checkpoint.read_bytes()) == failed_save_input
+        else:
+            assert server.shutdown_checkpoint_ok and checkpoint.exists()
+            verify_credentials(server.bunch, json.loads(checkpoint.read_bytes()))
 
 
 if __name__ == "__main__":

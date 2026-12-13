@@ -26,13 +26,7 @@ def freeze(root, folder):
     assert pair(root) == pair(folder)
 
 
-def run_worker(python, root, port, stage, backend=None):
-    if backend is None:
-        backend = (
-            "rust"
-            if stage in {"before", "written", "crash", "backup", "corrupt"}
-            else "python"
-        )
+def run_worker(python, root, port, stage, backend="python"):
     log = root / f"{stage}.log"
     command = [
         str(python),
@@ -94,7 +88,7 @@ def rehearse(old, new, work):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    for phase in ("before", "written", "crash", "damage"):
+    for phase in ("before", "written", "crash", "failed", "damage"):
         root = work / phase
         root.mkdir(mode=0o700)
         run_worker(old, root, port, "seed")
@@ -104,17 +98,31 @@ def rehearse(old, new, work):
             freeze(root, stage)
         if phase == "damage":
             (stage / "state.check").write_bytes(b"damaged primary")
-            run_worker(new, root, port, "backup")
+            run_worker(new, root, port, "backup", "rust")
+            assert (
+                pair(stage)["state.check.b"] == pair(root / "frozen")["state.check.b"]
+            )
             (stage / "state.check").write_bytes(b"damaged primary")
             (stage / "state.check.b").write_bytes(b"damaged backup")
-            run_worker(new, root, port, "corrupt")
+            invalid = pair(stage)
+            run_worker(new, root, port, "corrupt", "rust")
+            assert pair(stage) == invalid
             assert pair(root) == pair(root / "frozen")
             continue
-        run_worker(new, root, port, phase)
+        latest = root / "frozen"
+        if phase == "failed":
+            # Include a newer durable change so reverting to the original pair
+            # would lose an acknowledged transition before the failed save.
+            run_worker(new, root, port, "persisted", "rust")
+            assert pair(root)["state.check"] != pair(latest)["state.check"]
+            assert pair(root)["state.check.b"] == pair(latest)["state.check"]
+            latest = root / "latest"
+            freeze(root, latest)
+        run_worker(new, root, port, phase, "rust")
         if phase == "written":
-            assert pair(root)["state.check"] != pair(root / "frozen")["state.check"]
+            assert pair(root)["state.check"] != pair(latest)["state.check"]
         else:
-            assert pair(root) == pair(root / "frozen")
+            assert pair(root) == pair(latest)
         freeze(root, root / "rollback")
         run_worker(old, root, port, "restore-" + phase)
         run_worker(old, root, port, "verify")

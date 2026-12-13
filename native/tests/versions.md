@@ -162,6 +162,9 @@ with that backend in the Python selection.
 
 ## Installed releases in both directions
 
+These M11 measurements predate the application fixes. The
+[M12 rollback review](rollback-revalidation.md) covers the revised wheels.
+
 The baseline wheel came from `16e11efc9b09` (SHA-256 prefix `9ccae8f36ce1`),
 the candidate application and native service API 3 from `46eb4f90c89f`
 (application `c667a9bea4d6`). Build once using
