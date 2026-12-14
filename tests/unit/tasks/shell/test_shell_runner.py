@@ -154,3 +154,19 @@ def test_spwan_is_a_deprecated_alias_of_spawn():
     mock_spawn.assert_called_once_with(
         runner, "exit 0", node_path="/flow1/task1", on_failure=None
     )
+
+
+def test_submission_redacts_explicit_and_labelled_credentials(monkeypatch):
+    monkeypatch.setenv("TAKLER_SECRET", "test-operator-secret")
+    message = shell_runner_mod.redact_job_password(
+        "launch test-job-credential password=second-value token=other-value test-operator-secret",
+        "test-job-credential",
+    )
+    assert message.startswith("launch ")
+    for value in (
+        "test-job-credential",
+        "second-value",
+        "other-value",
+        "test-operator-secret",
+    ):
+        assert value not in message

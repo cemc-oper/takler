@@ -13,7 +13,7 @@ which makes ``str(exc)`` contain that text. The extra attributes
 are structured supplements for programmatic handling, never a replacement for
 the message.
 
-Every type derives from :class:`TaklerError` alone. The M1 transitional
+CoreBindingError also preserves the original RuntimeError catch. The M1 transitional
 double inheritance of ``InvalidRequestError`` and ``ExpressionSyntaxError``
 from :class:`ValueError` was removed in M3: catch ``TaklerError`` (or the
 specific type) instead of ``ValueError``.
@@ -25,6 +25,7 @@ from typing import Optional
 
 __all__ = [
     "TaklerError",
+    "CoreBindingError",
     "InvalidRequestError",
     "NodeNotFoundError",
     "InvalidNodePathError",
@@ -47,6 +48,10 @@ __all__ = [
 
 class TaklerError(Exception):
     """Base class of all takler owned exceptions."""
+
+
+class CoreBindingError(TaklerError, RuntimeError):
+    """The server cannot load the matching in-process scheduling extension."""
 
 
 class InvalidRequestError(TaklerError):
@@ -185,11 +190,7 @@ class QueryResponseError(TaklerError):
 
 
 class PermissionDeniedError(TaklerError):
-    """The server refused the call.
-
-    M1 does not implement authentication; this only carries the mapping of
-    the corresponding gRPC status code.
-    """
+    """The server refused the call. Check credentials and command permissions."""
 
 
 class SecurityConfigError(TaklerError):

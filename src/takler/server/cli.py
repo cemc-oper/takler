@@ -42,7 +42,7 @@ from typing import Optional
 import typer
 
 from takler.constant import DEFAULT_HOST, DEFAULT_PORT
-from takler.exceptions import SecurityConfigError
+from takler.exceptions import CoreBindingError, SecurityConfigError
 from takler.server.checkpoint import CheckpointRestoreError
 from takler.logging import get_logger
 from takler.server import TaklerServer
@@ -138,7 +138,7 @@ def resolve_connect_config(config: Optional[Path] = None) -> Optional[ConnectCon
         return load_connect_config(env_path)
     except Exception as exc:  # noqa: BLE001 - a stale env var must not abort start-up
         logger.warning(
-            f"ignoring {TAKLER_CONNECT_FILE}={env_path!r}: {type(exc).__name__}: {exc}"
+            f"Ignoring {TAKLER_CONNECT_FILE} after {type(exc).__name__}. Check the file path and YAML fields."
         )
         return None
 
@@ -243,23 +243,39 @@ def serve(
     tls_key: Optional[Path] = typer.Option(None, "--tls-key", help=TLS_KEY_HELP),
 ) -> None:
     """Start a takler server: restore the last checkpoint, then serve."""
-    connect_config = resolve_connect_config(config)
-    resolved_host, resolved_port = resolve_address(host, port, connect_config)
+    from yaml import YAMLError
 
-    server = TaklerServer(
-        host=resolved_host,
-        port=resolved_port,
-        bind_host=bind_host,
-        exception_policy=exception_policy,
-        connect_config=connect_config,
-        checkpoint_file=checkpoint_file,
-        checkpoint_interval=checkpoint_interval,
-        # Highest precedence source of the TLS pair: handed over as explicit
-        # values, so the Connect_Config ``security`` section only fills in what
-        # the command line left out (requirement 1.10).
-        tls_cert_file=tls_cert,
-        tls_key_file=tls_key,
-    )
+    try:
+        connect_config = resolve_connect_config(config)
+        resolved_host, resolved_port = resolve_address(host, port, connect_config)
+    except (OSError, ValueError, TypeError, YAMLError) as exc:
+        raise typer.BadParameter(
+            f"Cannot load server configuration ({type(exc).__name__}). "
+            "Check the file path, YAML fields and address.",
+            param_hint="--config",
+        ) from None
+    try:
+        server = TaklerServer(
+            host=resolved_host,
+            port=resolved_port,
+            bind_host=bind_host,
+            exception_policy=exception_policy,
+            connect_config=connect_config,
+            checkpoint_file=checkpoint_file,
+            checkpoint_interval=checkpoint_interval,
+            # Highest precedence source of the TLS pair: handed over as explicit
+            # values, so the Connect_Config ``security`` section only fills in what
+            # the command line left out (requirement 1.10).
+            tls_cert_file=tls_cert,
+            tls_key_file=tls_key,
+        )
+    except CoreBindingError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from None
+    except ValueError:
+        raise typer.BadParameter(
+            "Check the server options and remove any obsolete TAKLER_CORE_BACKEND setting."
+        ) from None
     serve_forever(server)
 
 

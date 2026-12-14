@@ -254,7 +254,9 @@ async def prepare(scheduler, request):
         try:
             return await _drain(work)
         except DefinitionError as exc:
-            raise InvalidRequestError(f"invalid flow definition: {exc.code}") from None
+            raise InvalidRequestError(
+                f"invalid flow definition: {exc}. {exc.hint}"
+            ) from None
 
 
 async def _drain(work):
@@ -317,7 +319,9 @@ def apply(scheduler, stage, request):
             if stage.publish(scheduler):
                 return stage.flow if isinstance(stage, Addition) else None
         except DefinitionError as exc:
-            raise InvalidRequestError(f"invalid flow definition: {exc.code}") from None
+            raise InvalidRequestError(
+                f"invalid flow definition: {exc}. {exc.hint}"
+            ) from None
     # A conflicting edit or a local unresolved claim requires revalidation.
     scheduler.run_command_load(request)
     return None

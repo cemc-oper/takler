@@ -60,3 +60,30 @@ CLI option in the deployment guide. After adding it, all 152 documentation
 checks including the strict Sphinx build passed. A separate minimal
 script observed one initial version rebuild, one submission, successful
 Init and Complete and the same port in the durable image.
+
+## Failure diagnostics
+
+[Regression selection](../../tests/unit/server/test_failure_diagnostics.py)
+uses synthetic credentials. The original wire classification and client
+exit codes are unchanged.
+
+| Operation | What to check |
+| --- | --- |
+| Load or Replace | Read the rule and document path. Remove reserved fields, correct trigger syntax or register the node codec before retrying. |
+| Construct a server | `CoreBindingError` supports both `TaklerError` and the original `RuntimeError` catch. Install `takler[server]` for this interpreter and verify service API 4. |
+| Run a hook | The log identifies the flow, exception type and code locations. Inspect the hook at that location. Arbitrary exception text and traceback source are omitted from server diagnostics. |
+| Send a command | Check the response flag and current attempt, permission or halt cause. The CLI keeps a single error line. Unknown server exceptions return a general explanation. |
+| Restore | Preserve both files. Check parse errors and safe schema rule codes, then use a verified format 3 copy. No partial tree may be served. |
+
+The console filters known credential values and labelled fields.
+Server failures filter call credentials before logging or returning
+diagnostics. Opaque user output, arbitrary unlabelled text and logs
+written directly by plugins or external jobs remain outside that
+guarantee. Never include credentials in node names or exception strings.
+
+Source unit tests passed 3,258 checks with two skips. All nine coverage
+floors passed. The integration selection passed 241 checks. The first
+run found a missing Sphinx exception target and lacked the optional
+takflow source path. After indexing the new exception and supplying the
+isolated path, all six follow-up checks passed including the strict
+build and four real Orvix cases. All five job processes exited.

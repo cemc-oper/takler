@@ -263,3 +263,36 @@ def test_no_takler_skips_the_server_call_and_exits_zero(fake_client, args):
     assert result.exit_code == 0
     assert FakeClient.instances == []
     assert "NO_TAKLER" in result.stdout
+
+
+def test_cli_diagnostics_redact_labelled_and_environment_secrets(
+    fake_client, monkeypatch, tmp_path
+):
+    log = tmp_path / "client.log"
+    monkeypatch.setenv("TAKLER_LOG_FILE", str(log))
+    monkeypatch.setenv("TAKLER_PASS", "fixture-password-1")
+    fake_client["outcome"] = RuntimeError(
+        "fixture-password-1 authorization: Bearer fixture-token-2 password='fixture with spaces'"
+    )
+    try:
+        result = runner.invoke(cli.app, ["requeue", "/a"])
+    finally:
+        takler.logging.configure(console=True)
+    assert result.exit_code == 3
+    for output in (result.stderr, log.read_text()):
+        assert "<redacted>" in output
+        assert "fixture-password-1" not in output
+        assert "fixture-token-2" not in output
+        assert "fixture with spaces" not in output
+
+
+def test_client_permission_denial_reports_remedy_without_payload(fake_client):
+    from takler.exceptions import PermissionDeniedError
+
+    fake_client["outcome"] = PermissionDeniedError(
+        "access denied secret=private-credential"
+    )
+    result = runner.invoke(cli.app, ["requeue", "/a"])
+    assert result.exit_code != 0
+    assert "Check credentials and command permissions" in result.stderr
+    assert "private-credential" not in result.stderr

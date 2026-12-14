@@ -4,6 +4,13 @@ from importlib import import_module
 import os
 
 from takler.core import Flow, ServerStatus
+from takler.exceptions import CoreBindingError
+
+
+_INCOMPATIBLE = (
+    "Cannot start server with incompatible takler-core-native service API. "
+    "Reinstall takler[server] for this interpreter with service API 4."
+)
 
 
 def _service_module():
@@ -18,8 +25,11 @@ def _service_module():
         raise ValueError("Unset TAKLER_CORE_BACKEND or use rust")
     try:
         native = import_module("takler_core_native")
-    except (ImportError, OSError) as exc:
-        raise RuntimeError("Rust backend requires takler-core-native") from exc
+    except (ImportError, OSError):
+        raise CoreBindingError(
+            "Cannot start server. Rust backend requires takler-core-native. "
+            "Install takler[server] for this interpreter."
+        ) from None
     if getattr(native, "SERVICE_API", None) != 4 or not all(
         callable(getattr(native, name, None))
         for name in (
@@ -30,7 +40,7 @@ def _service_module():
             "validate_recovery",
         )
     ):
-        raise RuntimeError("incompatible takler-core-native service API")
+        raise CoreBindingError(_INCOMPATIBLE)
     for method in (
         "read",
         "pin",
@@ -55,7 +65,7 @@ def _service_module():
         "visit",
     ):
         if not callable(getattr(native.LiveCore, method, None)):
-            raise RuntimeError("incompatible takler-core-native service API")
+            raise CoreBindingError(_INCOMPATIBLE)
     return native
 
 

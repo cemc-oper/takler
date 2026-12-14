@@ -40,6 +40,9 @@ import asyncio
 import inspect
 from typing import Callable, Dict, List, Optional, Sequence, Union
 
+from takler._diagnostics import redact_credentials, trace_locations
+from takler.exceptions import TaklerError
+from takler.protocol.wire import WireError
 from takler.logging import get_logger
 from takler.protocol.commands import (
     Command,
@@ -145,6 +148,24 @@ METHOD_NAME_BY_COMMAND: Dict[Command, str] = {
 }
 
 
+def _diagnostic(text: str) -> str:
+    credentials = get_call_credentials()
+    return sanitize_echoed_value(
+        redact_credentials(text, credentials.secret, credentials.job_password)
+    )
+
+
+def _error_detail(exc: Exception) -> str:
+    if isinstance(exc, (TaklerError, WireError)):
+        description = str(exc)
+    elif isinstance(exc, ValidationError):
+        description = "Invalid request. Check the command fields and types."
+    else:
+        # An extension failure can contain the submitted payload or secrets.
+        description = "Command failed. Check the server log before retrying."
+    return _diagnostic(f"{type(exc).__name__}: {description}")
+
+
 def command_error_response(exc: Exception) -> ServiceResponse:
     """Build the error representation of a command handler's response.
 
@@ -162,7 +183,7 @@ def command_error_response(exc: Exception) -> ServiceResponse:
     """
     return ServiceResponse(
         flag=error_code_for_exception(exc),
-        message=f"{type(exc).__name__}: {exc}",
+        message=_error_detail(exc),
     )
 
 
@@ -391,7 +412,7 @@ class CommandHandlers:
                     else error_code_for_exception(exc),
                     message="invalid request"
                     if isinstance(exc, ValidationError)
-                    else str(exc)
+                    else _diagnostic(str(exc))
                     if error_code_for_exception(exc) == 33
                     else "command failed",
                 )
@@ -530,10 +551,9 @@ class CommandHandlers:
         so ``flag=0`` command responses and the query success responses are
         preserved (Requirements 3.2, 3.3).
 
-        On an unexpected exception the failure is always logged with enough
-        context to diagnose it -- the operation name, key request fields and
-        the exception type/message with a traceback (Requirement 2.7). Then, by
-        policy:
+        Log the operation name, filtered request fields, exception type
+        and code locations. Unknown exceptions may contain credentials in
+        their text or source lines. Only use a safe description on the wire.
 
         * ``RESILIENT`` (default): return the error representation of the
           command's response type (a non-zero ``flag`` ``ServiceResponse`` for
@@ -599,14 +619,9 @@ class CommandHandlers:
             ):
                 exc = RuntimeError("replacement preparation failed")
             info = request_info() if callable(request_info) else request_info
-            if operation_name == "RunCommandReplace":
-                info = sanitize_echoed_value(info, get_call_credentials())
-            detail = f"{type(exc).__name__}: {exc}"
-            if operation_name == "RunCommandReplace":
-                detail = sanitize_echoed_value(detail, get_call_credentials())
             logger.error(
-                f"error handling RPC {operation_name} ({info}): {detail}",
-                exc_info=operation_name != "RunCommandReplace",
+                f"error handling RPC {operation_name} ({_diagnostic(info)}): "
+                f"{_error_detail(exc)}\n{trace_locations(exc)}"
             )
             if self.exception_policy is ExceptionPolicy.FAIL_FAST:
                 logger.critical(
@@ -615,10 +630,6 @@ class CommandHandlers:
                 )
                 self._trigger_fatal_shutdown()
             response = error_response(exc)
-            if operation_name == "RunCommandReplace":
-                response.message = sanitize_echoed_value(
-                    response.message, get_call_credentials()
-                )
             self._audit_control(operation_name, _resolve(audit_target), response, peer)
             return response
 

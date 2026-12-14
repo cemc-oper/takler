@@ -116,11 +116,12 @@ async def exercise(root, mode, receiver_mode):
             assert "Unset TAKLER_CORE_BACKEND" in str(error)
         else:
             assert isinstance(error, RuntimeError)
-            assert str(error) == (
+            assert (
                 "Rust backend requires takler-core-native"
                 if mode == "missing"
                 else "incompatible takler-core-native service API"
-            )
+            ) in str(error)
+            assert "takler[server]" in str(error)
         assert list(map(digest, files)) == original
         with socket.socket() as probe:
             probe.settimeout(1)

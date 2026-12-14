@@ -18,6 +18,17 @@ class DefinitionError(ValueError):
         self.code = code
         self.document_path = document_path
         super().__init__(f"{code} at {document_path}")
+        self.add_note(self.hint)
+
+    @property
+    def hint(self) -> str:
+        if self.code == "unregistered_type":
+            return "Register the node type before saving or use a built-in type."
+        if self.code == "forbidden_field":
+            return "Remove reserved or runtime-only fields from the definition."
+        if self.code == "expression_syntax":
+            return "Check trigger syntax and referenced paths."
+        return "Check this field against the version 1 workflow schema."
 
 
 class DefinitionModel(BaseModel):

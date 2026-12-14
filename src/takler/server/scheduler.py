@@ -6,6 +6,7 @@ from queue import Queue
 from typing import Callable, Optional
 from uuid import UUID
 
+from takler._diagnostics import redact_credentials, trace_locations
 from takler.core import Bunch, Task, NodeStatus, ServerStatus, HaltCause, Event, Flow
 from takler.core.bunch import ServerState
 from takler.core.task_node import ensure_synchronous_task
@@ -212,23 +213,20 @@ class Scheduler:
                             self.version_store.flush()
                             self.query_revision += 1
                 except Exception as exc:  # noqa: BLE001 - boundary is intentional
-                    # Unified diagnostic log (task 3.5): always record the
-                    # operation identifier (flow name) plus the error detail
-                    # (exception type + message) with a traceback, before any
-                    # policy-specific action, regardless of the current policy
-                    # (Requirement 2.7). This mirrors the RPC boundary in
-                    # ``CommandHandlers._handle_command``.
+                    # User hooks can put credentials in arbitrary exception text.
+                    # Keep the operation and stack locations under both policies.
+                    label = redact_credentials(repr(name))
                     logger.error(
-                        f"unexpected exception while processing flow {name!r}: "
-                        f"{type(exc).__name__}: {exc}",
-                        exc_info=True,
+                        f"unexpected exception while processing flow {label}: "
+                        f"{type(exc).__name__}. Check the task hook or flow definition.\n"
+                        f"{trace_locations(exc)}"
                     )
                     if self.exception_policy is ExceptionPolicy.FAIL_FAST:
                         # FAIL_FAST: after logging the detail, note the
                         # policy-driven shutdown and trigger the unified clean
                         # exit path.
                         logger.critical(
-                            f"fail-fast policy active after flow {name!r} "
+                            f"fail-fast policy active after flow {label} "
                             f"failure; shutting server down"
                         )
                         self._trigger_fatal_shutdown()
@@ -924,7 +922,9 @@ class Scheduler:
         try:
             flow = build_definition(command.flow_bytes, existing_bunch=self.bunch)
         except DefinitionError as exc:
-            raise InvalidRequestError(f"invalid flow definition: {exc.code}") from None
+            raise InvalidRequestError(
+                f"invalid flow definition: {exc}. {exc.hint}"
+            ) from None
         if not isinstance(flow, Flow):
             raise InvalidRequestError("load requires a single Flow definition root")
         # Check and attach without yielding; construction only touched a candidate.

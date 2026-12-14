@@ -1281,8 +1281,13 @@ class CheckpointManager:
             try:
                 flow_count, node_count = self._restore_into_bunch(snapshot)
             except Exception as exc:  # noqa: BLE001 - boundary is intentional
+                # DefinitionError carries a safe rule and document path. Other
+                # exceptions may include raw checkpoint data or codec input.
+                detail = (
+                    str(exc) if isinstance(exc, DefinitionError) else type(exc).__name__
+                )
                 logger.error(
-                    f"failed to restore the bunch from checkpoint file {path}: {exc!r}"
+                    f"failed to restore the bunch from checkpoint file {path}: {detail}"
                 )
                 continue
 
@@ -1336,7 +1341,8 @@ class CheckpointManager:
                 f"{self.backup_file}; refusing to start."
             )
             raise CheckpointRestoreError(
-                "no valid primary or backup checkpoint; service was not started"
+                "Cannot start server. Found no valid primary or backup checkpoint. "
+                "Keep both files and restore a verified format 3 copy before retrying."
             )
         else:
             logger.info(  # requirement 6.9
@@ -1369,7 +1375,9 @@ class CheckpointManager:
         try:
             snapshot = _decode_json(path.read_text(encoding="utf-8"))
         except Exception as exc:  # noqa: BLE001 - boundary is intentional
-            logger.error(f"failed to parse checkpoint file {path}: {exc!r}")
+            logger.error(
+                f"failed to parse checkpoint file {path}: {type(exc).__name__}"
+            )
             return None
 
         if not isinstance(snapshot, dict):

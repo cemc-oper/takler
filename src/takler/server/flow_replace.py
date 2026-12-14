@@ -163,12 +163,14 @@ def _candidate(command, name, bunch):
             "unsupported_version",
             "missing_codec",
         }:
-            raise UnsupportedValueError(f"invalid replacement: {exc.code}") from None
+            raise UnsupportedValueError(
+                f"invalid replacement: {exc}. {exc.hint}"
+            ) from None
         if exc.code == "expression_syntax":
             raise ExpressionSyntaxError("invalid replacement expression") from None
         if exc.code in {"construction_failed", "initialization_failed"}:
             raise RuntimeError("replacement preparation failed") from None
-        raise InvalidRequestError(f"invalid replacement: {exc.code}") from None
+        raise InvalidRequestError(f"invalid replacement: {exc}. {exc.hint}") from None
 
 
 def _prepare(bunch, old, candidate):

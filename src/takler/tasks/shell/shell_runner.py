@@ -16,6 +16,7 @@ import warnings
 from subprocess import CalledProcessError, DEVNULL
 from typing import Callable, Dict, Optional, Set, Tuple
 
+from takler._diagnostics import redact_credentials, trace_locations
 from takler.exceptions import JobSubmissionError
 from takler.logging import get_logger
 
@@ -55,8 +56,11 @@ def skip_pending_commands() -> None:
         try:
             if on_skipped is not None:
                 on_skipped()
-        except Exception:  # noqa: BLE001 - still cancel every pending start
-            logger.error("pending submit skip callback failed", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - still cancel every pending start
+            logger.error(
+                f"pending submit skip callback failed ({type(exc).__name__})\n"
+                f"{trace_locations(exc)}"
+            )
         finally:
             task.cancel()
 
@@ -82,8 +86,8 @@ async def run_process(command, *, stdout=DEVNULL, stderr=DEVNULL):
 
 
 def redact_job_password(message: str, password: Optional[str]) -> str:
-    """Remove this submission's exact credential from diagnostics."""
-    return message.replace(password, "<redacted>") if password else message
+    """Remove this submission's credential and labelled secrets from diagnostics."""
+    return redact_credentials(message, password)
 
 
 class ShellRunner:
@@ -209,7 +213,7 @@ class ShellRunner:
                 redact_job_password(
                     f"spawn job failed: command={command!r}: {exc}", self._job_password
                 )
-            ) from exc
+            ) from None
         except BaseException:
             # create_task may reject after the pending slot was reserved.
             if reserved:

@@ -15,7 +15,7 @@ from takler.client.exit_code import (
 )
 from takler.client.service_client import _ConsoleClient
 from takler.client.transport import TRANSPORT_HTTP, resolve_transport
-from takler.exceptions import TaklerError
+from takler.exceptions import PermissionDeniedError, TaklerError
 from takler.protocol.error_code import SUCCESS, error_name_for_code
 from takler.constant import DEFAULT_HOST, DEFAULT_PORT, TAKLER_CONNECT_FILE
 
@@ -41,8 +41,9 @@ def _echo_error(message: str) -> None:
     record per line (requirements 10.2, 10.3, 10.4).
     """
     from typer import echo
+    from takler._diagnostics import redact_credentials
 
-    echo(" ".join(message.splitlines()), err=True)
+    echo(" ".join(redact_credentials(message).splitlines()), err=True)
 
 
 def _log_unexpected_error(exc: BaseException) -> None:
@@ -59,18 +60,20 @@ def _log_unexpected_error(exc: BaseException) -> None:
     violate the stderr contract, so it is dropped; the one line diagnosis
     printed by :func:`_fail` still names the exception type and its description.
     """
-    import traceback
     import takler.logging
+    from takler._diagnostics import redact_credentials, trace_locations
     from takler.logging.config import resolve_config
 
     if resolve_config({}, os.environ).log_file is None:
         return
 
     takler.logging.configure(console=False)
-    detail = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    detail = trace_locations(exc)
     takler.logging.get_logger(LOGGER_NAME).error(
-        f"unexpected error while running a takler client command: "
-        f"{type(exc).__name__}: {exc}\n{detail}"
+        redact_credentials(
+            f"unexpected error while running a takler client command: "
+            f"{type(exc).__name__}: {exc}\n{detail}"
+        )
     )
 
 
@@ -93,8 +96,15 @@ def _check_response(response: Any, exit_type) -> Any:
         return response
 
     message = getattr(response, "message", "")
+    hint = {
+        10: "Check the node path in a fresh snapshot.",
+        14: "Check the current flow state before retrying.",
+        32: "Verify the current attempt before reporting again.",
+        33: "Check server-status for the halt cause.",
+        43: "Check credentials and command permissions.",
+    }.get(flag, "")
     _fail(
-        f"{error_name_for_code(flag)}: {message}",
+        f"{error_name_for_code(flag)}: {message} {hint}".rstrip(),
         exit_code_for_error_code(flag),
         exit_type,
     )
@@ -122,7 +132,10 @@ def _run_command(command: Callable[[], Any], *, exit_type=SystemExit) -> Any:
             raise
         if not isinstance(exc, TaklerError):
             _log_unexpected_error(exc)
-        _fail(f"{type(exc).__name__}: {exc}", exit_code_for_exception(exc), exit_type)
+        detail = f"{type(exc).__name__}: {exc}"
+        if isinstance(exc, PermissionDeniedError):
+            detail += " Check credentials and command permissions."
+        _fail(detail, exit_code_for_exception(exc), exit_type)
     return _check_response(response, exit_type)
 
 

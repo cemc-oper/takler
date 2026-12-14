@@ -402,7 +402,7 @@ class ShellScriptTask(Task):
                     f"render job script failed for {self.node_path}: {exc}",
                     self.job_password,
                 )
-            ) from exc
+            ) from None
         return run_command
 
     def check_job_creation(self) -> bool:
