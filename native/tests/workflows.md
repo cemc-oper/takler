@@ -87,3 +87,29 @@ These include missing and rejected credentials, disconnect, delayed
 responses and invalidation. The transport tests also confirmed idle
 lease reclamation. See [the installed receiver matrix](default-core.md#summary-and-live-transports)
 for page counts.
+
+## Recovery and jobs
+
+Recheck the five [M13 scenario reports](default-core.md#scenarios)
+against their job outcomes and cleanup histories. The scheduler, server,
+bindings and Cargo sources are unchanged from `b56fef51b`. The three
+Python/gRPC fault cases use isolated working directories. The clean
+restart also ran on Go/HTTP. The [local Orvix cases](#downstream-execution)
+independently exercise a lost acknowledgement, stale completion and
+prelaunch cancellation.
+
+| Case | Local evidence |
+| --- | --- |
+| RCV-001 twice | Three jobs each. Restart restored a halted service, accepted an in-flight child and left queued work blocked until resume. No rerun of completed work. Final limit zero. |
+| RCV-002 | Two jobs. A damaged primary selected the previous backup and omitted primary-only nodes. Damage to both files refused startup with exit 1. |
+| RCV-003 | Three jobs. SIGKILL ended the service with exit −9. The last durable file was unchanged. The restored image lacked a later completion and submission. The external process was reconciled separately and no automatic resubmission occurred. |
+| RCV-004 | Four jobs. Two write failures preserved the primary and backup. Child reports remained valid during the halt. A successful save cleared the checkpoint failure and preserved a manual halt. Final limit zero. |
+
+All 15 job identities were distinct. Fourteen had two successful child
+commands each. The deliberately quiet process in RCV-003 had one, and
+was reclaimed without a final report. All 11 server exits matched their
+expected status and released their listeners without forced cleanup.
+None of the 15 separate Orvix script PIDs across the M13 and M14
+paired runs remained in the local process table at review time.
+These checks cover the last durable state. They do not guarantee
+exactly-once execution of an unrecorded external effect after a crash.
