@@ -13,7 +13,7 @@ from takler.serialization.definition import _parameters
 class Layout:
     """The original objects stay in preorder. Only scheduling fields cross to Rust."""
 
-    def __init__(self, bunch: Bunch, flows=None):
+    def __init__(self, bunch: Bunch, flows=None, *, bind_flows=()):
         if flows is None:
             flows = bunch.flows
         self.nodes = []
@@ -23,6 +23,8 @@ class Layout:
         self.stopping = bunch._service_stopping
         self.halted = bunch.server_state.status.value == "halted"
         self.deferred = []
+        self.bind_flows = bind_flows
+        self.validated_expressions = []
         self.paths = []
         self._seen = set()
         self.calendar_hooks = set()
@@ -120,10 +122,14 @@ class Layout:
         ):
             if expr is None:
                 continue
-            if "_validated_owner" not in vars(expr) and expr.ast is None:
+            if self.bind_flows and path.split("/", 2)[1] in self.bind_flows:
+                # A complete batch can resolve absolute paths across its flows.
+                # Leave all Python expression caches alone until Rust accepts it.
+                self.validated_expressions.append((expr, n))
+            elif "_validated_owner" not in vars(expr) and expr.ast is None:
                 self.deferred.append((index, complete, expr.expression_str))
-            else:
-                row["complete_trigger" if complete else "trigger"] = expr.expression_str
+                continue
+            row["complete_trigger" if complete else "trigger"] = expr.expression_str
         if n.events:
             row["events"] = [
                 {"name": e.name, "initial_value": e.initial_value} for e in n.events

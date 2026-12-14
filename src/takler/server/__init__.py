@@ -12,6 +12,8 @@ from takler.exceptions import FlowStateError, SecurityConfigError, TaklerError
 from takler.logging import configure, get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from takler.core import Flow
 
     from .connect_config import ConnectConfig, ExceptionPolicy, SecuritySettings
@@ -604,14 +606,40 @@ class TaklerServer:
 
         if not isinstance(flow, (Flow, str)):
             raise TypeError("add_flow expects a Flow or a name")
-        name = flow if isinstance(flow, str) else flow.name
+        self._check_new_flow(flow if isinstance(flow, str) else flow.name)
+        return self.bunch.add_flow(flow)
+
+    def _check_new_flow(self, name: str) -> None:
         if self._stopped or self._startup_failed or self._shutdown_task is not None:
             raise FlowStateError("Cannot add a Flow to a stopped server", name)
         if self.bunch.find_flow(name) is not None:
             raise FlowStateError(
                 f"Flow {name!r} already exists. Use Replace to change it.", name
             )
-        return self.bunch.add_flow(flow)
+
+    def add_flows(self, flows: "Iterable[Flow]") -> "tuple[Flow, ...]":
+        """Attach existing Flow objects together in one synchronous registration.
+
+        Pass complete definitions so that absolute trigger paths and limit
+        claims can be checked across the batch and existing flows. Returns
+        the same objects in input order. If registration fails no Flow joins
+        the service. Like :meth:`add_flow`, this does not begin the workflows.
+        Build large sets before serving to keep the event loop responsive.
+        """
+        from takler.core import Flow
+
+        additions = tuple(flows)
+        names = set()
+        for flow in additions:
+            if not isinstance(flow, Flow):
+                raise TypeError("add_flows expects an iterable of Flow objects")
+            self._check_new_flow(flow.name)
+            if flow.name in names:
+                raise FlowStateError("Duplicate Flow in batch", flow.name)
+            names.add(flow.name)
+        if additions:
+            self.bunch._native_tree.attach(additions, complete=True)
+        return additions
 
     async def serve(self, *, until_complete: bool = False) -> None:
         """Start this server and run it until stopped.

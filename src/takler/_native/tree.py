@@ -201,14 +201,14 @@ class LiveTree:
     def install(self, flows):
         self.activate(self.prepare(flows))
 
-    def prepare(self, flows, root=None):
+    def prepare(self, flows, root=None, *, bind_flows=()):
         if self.closed:
             raise RuntimeError("detached Bunch")
         if self.core is not None and self.core.pending():
             raise FlowStateError("cannot replace a tree during submission")
         previous_core, serial = self.core, self.serial
         root = self.bunch if root is None else root
-        layout = Layout(root, flows)
+        layout = Layout(root, flows, bind_flows=bind_flows)
         staged = []
         seen = set()
         for index, node in enumerate(layout.nodes):
@@ -256,6 +256,8 @@ class LiveTree:
                 detach(obj, fields)
         for obj, fields, ref in staged:
             bind(obj, fields, ref)
+        for expr, node in layout.validated_expressions:
+            expr._validated_in_core(node)
         self.components = staged
         self.nodes = layout.nodes
         self.calendar_hooks = layout.calendar_hooks
@@ -397,29 +399,76 @@ class LiveTree:
         self.bunch = self.core = None
         self.closed = True
 
-    def attach(self, flow):
-        source = flow.bunch
-        remaining = None
-        if source is not None and source is not self.bunch:
-            # Builders can populate a server by iterating source.flows.values().
-            # Never steal a flow from a live Python or Rust scheduler.
-            if (
-                getattr(source, "_native_tree", None) is not None
-                or getattr(source, "_query_tracker", None) is not None
-                or source.flows.get(flow.name) is not flow
-            ):
-                raise ValueError("Flow already belongs to another Bunch")
-            remaining = source.flows.copy()
-            del remaining[flow.name]
+    def attach(self, additions, *, complete=False):
+        """Register the joint candidate before moving any builder-owned Flow."""
         flows = self.bunch.flows.copy()
-        previous = flows.get(flow.name)
-        flows[flow.name] = flow
-        self.install(flows)
-        if remaining is not None:
+        sources = {}
+        for flow in additions:
+            source = flow.bunch
+            if source is not None and source is not self.bunch:
+                if (
+                    getattr(source, "_native_tree", None) is not None
+                    or getattr(source, "_query_tracker", None) is not None
+                    or source.flows.get(flow.name) is not flow
+                ):
+                    raise ValueError("Flow already belongs to another Bunch")
+                if id(source) not in sources:
+                    sources[id(source)] = source, source.flows.copy()
+                del sources[id(source)][1][flow.name]
+            flows[flow.name] = flow
+
+        if complete:
+            self._install_batch(flows, additions)
+        else:
+            for flow in additions:
+                flow.ensure_definition_generation()
+            self.install(flows)
+
+        # Replacing the source map preserves any active builder iterator.
+        for source, remaining in sources.values():
             source.flows = remaining
             source._artifact_path_index = None
-        if previous is not None and previous is not flow:
-            previous.bunch = None
+        for flow in additions:
+            previous = self.bunch.flows.get(flow.name)
+            if previous is not None and previous is not flow:
+                previous.bunch = None
+            self.bunch.flows[flow.name] = flow
+            flow.bunch = self.bunch
+        self.bunch._artifact_path_index = None
+        tracker = getattr(self.bunch, "_query_tracker", None)
+        if tracker is not None:
+            tracker.begin()
+            try:
+                for flow in additions:
+                    tracker.mark("/" + flow.name, invalidate=True)
+            finally:
+                tracker.end()
+
+    def _install_batch(self, flows, additions):
+        from takler.core import Bunch, Flow, Task
+        from takler.serialization.builder import reference_bindings, walk
+
+        candidate = Bunch()
+        candidate.flows = {flow.name: flow for flow in additions}
+        claims = list(reference_bindings(candidate, self.bunch))
+        # Until activation these fields belong to the caller's detached objects.
+        # Keep retries after malformed definitions indistinguishable from fresh input.
+        fresh = [
+            node
+            for node in walk(candidate)
+            if isinstance(node, (Flow, Task)) and node.definition_generation is None
+        ]
+        try:
+            for flow in additions:
+                flow.ensure_definition_generation()
+            plan = self.prepare(flows, bind_flows=candidate.flows.keys())
+        except BaseException:
+            for node in fresh:
+                node.definition_generation = None
+            raise
+        self.activate(plan)
+        for item, target in claims:
+            item.limit = target
 
     def detach(self, name):
         flows = self.bunch.flows.copy()

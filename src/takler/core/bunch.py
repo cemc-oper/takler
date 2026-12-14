@@ -148,11 +148,12 @@ class Bunch(NodeContainer):
             flow = Flow(name=flow)
         tree = getattr(self, "_native_tree", None)
         # A plain builder must not reparent objects still owned by a live core.
-        if tree is None and getattr(flow.bunch, "_native_tree", None) is not None:
+        if tree is not None:
+            tree.attach((flow,))
+            return flow
+        if getattr(flow.bunch, "_native_tree", None) is not None:
             raise FlowStateError("Flow already belongs to another Bunch")
         flow.ensure_definition_generation()
-        if tree is not None:
-            tree.attach(flow)
         self.flows[flow.name] = flow
         flow.bunch = self
         self._artifact_path_index = None

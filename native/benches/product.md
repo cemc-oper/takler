@@ -129,3 +129,121 @@ produced 1,042 bytecode files. The documented `compileall` command and
 the installed Init help also succeeded. Missing bytecode still exceeded
 200 ms in each tracer batch. The earlier cached outlier remains unexplained.
 No representative production or cluster tail follows from this sample.
+
+## Workflow registration and Load
+
+**Question.** Preparing the two 100-flow CLI controls took much longer
+than the twelve timed reports. Each in-process addition currently
+registers all previous flows again. The [application regression](../tests/default-core.md#application-regression)
+also identified a 10,000-task fixture. Its roughly 34-second test duration
+includes changes and verification. Separate those from Load and Begin.
+
+**Plan and stopping rule.** Time the fixture, registration, document
+creation, handler and verification separately. On one host compare
+three runs on ten flows of 1,000 tasks in the same order. Track local
+construction, attachment, validation and binding, boundary transfer,
+publication, Begin and maximum delay of a 5 ms event-loop probe. For the
+client path use the same serialized definitions in the normal command
+handler. Include a cross-flow gate, a shared limit and a failed candidate.
+Accept a batch registration path if median attachment cost and the
+corresponding worst loop delay both drop by at least 20% without losing
+original object identity, definition order or failure atomicity. Otherwise
+retain the current path. Keep structural writes separate from load times.
+
+### Loading results
+
+The original [structural regression](../../tests/extended/scripts/test_r3_14_perf04_completion.py)
+spent 0.712 s in the 10k fixture, 0.916 s in scheduler construction,
+0.255 s generating the documents and 0.166 / 0.175 s in the two
+Load handlers (2.252 s total). In the 32.705 s event-set test,
+the Force handler alone took 30.885 s. Keep that case for the
+scheduling and write investigation.
+
+For this experiment all three paths used the same new Python wheel
+built over `3227bafada91` with the M17-02 edits
+(SHA-256 `2189f93dcacb362e3a7760422feb4d73e1777ad9cec0de28f1cf531db49223e6`)
+and the unchanged [native wheels](product.sha256). Run
+`python -B -m native.benches.workflow_load` and repeat with
+`--plain` to omit triggers. Rotate the order of the three methods.
+Each has ten flows, 10,000 tasks, a shared limit, one claim per flow
+and 4,999 trigger expressions when enabled. Exported definitions total
+2,927,338 bytes with expressions or 2,842,355 bytes without them.
+
+The [probe](workflow_load.py) compares direct Python attachment with
+the actual Load command handler in memory, excluding transport.
+Attachment ends at the first pinned version. All paths use the same
+Begin handler. Total includes construction, attachment and Begin, plus
+export only for Load. Duration columns are medians in milliseconds.
+Lag columns show the largest delay in the three trials, including a
+synchronous call which did not yield to the probe.
+
+| Path | Build | Attach and pin | Attach lag | Begin | Begin lag | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single | 443.53 | 2,353.80 | 2,387.45 | 1,340.25 | 57.94 | 4,158.72 |
+| Batch | 432.55 | 1,251.06 | 1,296.65 | 1,346.32 | 37.14 | 3,040.86 |
+| Load | 433.88 | 2,193.67 | 35.74 | 1,306.36 | 30.86 | 4,105.00 |
+| Single without triggers | 415.74 | 1,963.23 | 1,993.43 | 1,326.18 | 36.46 | 3,736.59 |
+| Batch without triggers | 435.19 | 1,255.89 | 1,305.33 | 1,335.14 | 34.48 | 3,014.44 |
+| Load without triggers | 424.00 | 2,165.05 | 39.79 | 1,256.59 | 27.65 | 4,023.60 |
+
+With triggers, individual registrations bound references across the
+builder in Python before attaching. Expression binding took 320.33 ms.
+Batch registration validated the trigger strings in Rust and deferred
+Python AST materialization. Its native registration cost includes
+binding and transfer. The no-trigger control isolates the change in
+input and is not a pure binding timer. Selected median spans follow.
+Some are nested, so they cannot be added.
+
+| Stage (ms) | Single | Batch | Load |
+| --- | ---: | ---: | ---: |
+| Validate limit claims | 33.78 | 32.97 | 47.01 |
+| Project scheduling fields | 224.18 | 27.07 | 28.87 |
+| Encode initial or replacement arenas | 54.80 | 12.10 | 1.09 |
+| Construct Rust arenas | 125.59 | 28.96 | 2.51 |
+| Activate Python handles | 239.36 | 42.28 | 3.83 |
+| Final pin | 1,032.73 | 1,030.38 | 0.003 |
+
+Load exported in 174.42 ms. Document construction took 741.04 ms,
+including 77.31 ms of schema checks. The first version rebuild took
+109.44 ms. The remaining nine publications took 102.09 ms including
+17.29 ms of native appends. Async bulk version preparation took
+1,148.34 ms across all calls. The local paths paid much of this
+cost on their first pin.
+
+### Begin at 100,000 tasks
+
+A separate batch check with `--flows 100 --size 1000 --rounds 1 --modes batch`
+kept the same gate and resource checks. Construction took 4.681 s.
+Attachment through the first pin took 13.509 s, including 11.028 s for
+that pin. Begin took 13.746 s and delayed the loop by up to 269.49 ms.
+A 20,000-task profile before the first yield found 20,020 calls to
+`QueryChanges.mark`, even after the bounded journal had collapsed to
+one root invalidation. The version store still needs every notification.
+
+**Additional decision rule.** Keep a shortcut for subsequent native
+batches only when the root is already invalidated, each state notification
+still arrives, the same 100,000-task check improves its largest Begin
+delay by at least 10% and total Begin time stays within 10%. Count all
+runs. The isolated comparison cannot certify a mixed-load latency bound.
+
+The experimental shortcut kept every fixed-version callback and skipped
+repeated journal validation after root invalidation. Begin took 13.816 s
+with a 286.155 ms peak, missing the delay criterion. **Discarded.**
+The follow-up on the original wheel took 13.848 s with 276.215 ms
+maximum delay. The first event-loop callback arrived at 278.169 ms.
+The largest delay ended at 281.215 ms, with 22.562 ms of overlapping
+GC. The longest collection anywhere in Begin took 195.786 ms.
+Keep the 100-flow Begin pause open. This synthetic case exceeds the
+historical 250 ms maximum reference even without other requests.
+
+**Decision.** Keep synchronous [batch registration](../../doc/source/develop/api/server.rst)
+for complete local definitions before starting the listener. With
+expressions it reduced median attachment through first pin by 46.8%
+and the largest delay by 45.7%. Individual construction remains available
+for incomplete definitions. Use the existing client Load command to
+add complete definitions to a running service. The [regressions](../tests/python/test_flow_batch.py)
+check input order, forward references, a single visible revision, transfer
+from detached builders, live reservations, failed candidates, restart
+and unrelated deferred triggers. We also checked the 162 API signatures,
+307 binding cases and a further selection of 641 checks including the
+strict documentation build. Test selections overlap.

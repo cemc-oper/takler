@@ -6,12 +6,42 @@ Python 应用可以从 ``takler.server`` 导入 ``TaklerServer``。
 完整示例见 :doc:`/tutorial/getting-started/first-workflow`。
 
 .. autoclass:: takler.server.TaklerServer
-   :members: add_flow, serve, start, run, stop, port
+   :members: add_flow, add_flows, serve, start, run, stop, port
 
 在已有事件循环中可用 ``async with server`` 管理启动和停止。手动启动时，
 先调用 ``await server.start()``，再调用 ``await server.run()``。
 每次重启都应创建一个新的实例。下文介绍服务的内部实现，这些模块的接口仍可能调整。
 生成的 gRPC stub 以 ``takler.proto`` 与 :doc:`/develop/protocol` 为准。
+
+一次添加多个工作流
+------------------
+
+已准备好一组定义时，可以在启动前调用 ``server.add_flows(flows)``。
+它一次注册整组对象，检查跨工作流的绝对触发器路径和共享限额引用。
+下面的消费者依赖生产者，给出的顺序不影响引用解析。
+
+.. code-block:: python
+
+    from takler.core import Flow
+    from takler.server import TaklerServer
+
+    producer = Flow("producer")
+    producer.add_limit("worker", 1)
+    producer.add_task("gate").add_event("ready")
+    consumer = Flow("consumer")
+    job = consumer.add_task("job")
+    job.add_trigger("/producer/gate:ready == set")
+    job.add_in_limit("worker", "/producer")
+
+    server = TaklerServer()
+    registered = server.add_flows([consumer, producer])
+    for flow in registered:
+        flow.begin()
+
+返回值按输入顺序保留原 Python 对象。注册失败时服务不会接收其中任何一个
+工作流。已有同名定义时请用 Replace。需要边构建边添加节点时，可继续
+使用 ``server.add_flow("name")``。批量注册是同步操作，建议在启动监听前完成。
+已在接收请求的大型服务可通过客户端 Load 逐条提交完整定义。
 
 调度与网络服务
 --------------

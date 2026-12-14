@@ -27,6 +27,12 @@ def walk(root):
 
 def validate_references(root, existing_bunch=None):
     """Bind only candidate references; the existing tree is read-only."""
+    for item, target in reference_bindings(root, existing_bunch):
+        item.limit = target
+
+
+def reference_bindings(root, existing_bunch=None):
+    """Resolve claims without changing their owners or reserving capacity."""
     nodes = {node.node_path: node for node in walk(root)}
     for node in walk(root):
         for item in node.in_limit_manager.in_limit_list:
@@ -67,7 +73,7 @@ def validate_references(root, existing_bunch=None):
                 raise DefinitionError("unresolved_reference")
             if item.tokens > target.limit:
                 raise DefinitionError("invalid_reference")
-            item.limit = target
+            yield item, target
 
 
 def _construct(data, registry):
