@@ -1,4 +1,4 @@
-"""Controlled RUN evidence must agree with legacy snapshots, or fall back."""
+"""Controlled RUN and event evidence must agree with snapshots or fall back."""
 
 from unittest.mock import Mock
 
@@ -8,9 +8,9 @@ from takler.core import Bunch, NodeStatus, Task
 from takler.core.node import Node
 from takler.exceptions import FlowStateError
 from takler.logging import configure
-from takler.protocol.commands import RunCommand
+from takler.protocol.commands import ForceCommand, RunCommand
 from takler.server import batch
-from takler.server.run_effect import controlled_run
+from takler.server.run_effect import controlled_event, controlled_run
 from takler.server.scheduler import Scheduler
 
 
@@ -432,3 +432,112 @@ def test_instance_scheduler_hook_keeps_complete_compatibility(builtin, monkeypat
     assert controlled_run(scheduler, source.node_path) is None
     result = scheduler.run_command_run(RunCommand(node_paths=[source.node_path]))
     assert result.results[0].effect == "partial" and snapshot.call_count == 2
+
+
+@pytest.fixture
+def event_tree(monkeypatch):
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    group = flow.add_container("g")
+    task = group.add_task("t")
+    task.add_meter("count", 0, 10)
+    for node in (flow, group, task):
+        node.add_event("first")
+        node.add_event("open")
+    other = flow.add_task("other")
+    flow.begin()
+    scheduler = Scheduler(bunch)
+    snapshot = Mock(wraps=batch._snapshot)
+    monkeypatch.setattr(batch, "_snapshot", snapshot)
+    yield scheduler, task, other, snapshot
+    scheduler.query_service.close()
+
+
+@pytest.mark.parametrize("recursive", [True, False])
+def test_force_events_track_each_effect_and_preserve_history(event_tree, recursive):
+    scheduler, task, _, snapshot = event_tree
+    targets = ["/f:first", "/f/g:open", "/f/g/t:open", "/f/g/t:open"]
+    before = scheduler.version_store.pin()
+    for state in ("set", "clear"):
+        response = scheduler.run_command_force(
+            ForceCommand(paths=targets, state=state, recursive=recursive)
+        )
+        assert response.flag == 0
+        assert [r.target for r in response.results] == targets
+        assert [r.effect for r in response.results] == ["applied"] * 3 + ["none"]
+        current = scheduler.version_store.pin()
+        assert current.state_version > before.state_version
+        for version, expected in (
+            (before, state == "clear"),
+            (current, state == "set"),
+        ):
+            assert version.public_node(task.node_path)["events"][1]["value"] is expected
+        before = current
+    snapshot.assert_not_called()
+
+
+def test_force_rejections_leave_the_next_event_eligible(event_tree):
+    scheduler, task, _, snapshot = event_tree
+    target = task.node_path + ":open"
+    command = ForceCommand(paths=[target], state="set")
+    invalid = ForceCommand(paths=[target], state="complete")
+    response = scheduler.run_command_force(invalid)
+    assert response.flag and response.results[0].effect == "none"
+    flow = task.get_flow()
+    flow.begun = False
+    response = scheduler.run_command_force(command)
+    assert response.flag and response.results[0].effect == "none"
+    assert not task.find_event("open").value
+    flow.begun = True
+    snapshot.assert_not_called()
+    mixed = ForceCommand(paths=["/f/g/t:count", "/f/missing:x", target], state="set")
+    response = scheduler.run_command_force(mixed)
+    assert [r.effect for r in response.results] == ["none", "none", "applied"]
+    assert [bool(r.flag) for r in response.results] == [True, True, False]
+    assert snapshot.call_count == 4
+    assert controlled_event(scheduler, target) is not None
+
+
+def test_custom_lookup_runs_once_and_keeps_off_target_evidence(event_tree, monkeypatch):
+    scheduler, task, other, snapshot = event_tree
+    calls = []
+
+    def fail(name):
+        calls.append(name)
+        other.suspend()
+        raise FlowStateError("lookup interrupted")
+
+    monkeypatch.setattr(task, "find_event", fail)
+    response = scheduler.run_command_force(
+        ForceCommand(paths=["/f/g/t:open"], state="set")
+    )
+    assert calls == ["open"]
+    assert other.state.suspended and response.results[0].effect == "partial"
+    assert snapshot.call_count == 2
+
+
+@pytest.mark.parametrize("change", ["logger", "scheduler", "callback", "field", "tree"])
+def test_event_qualification_rejects_unproven_dispatch(event_tree, monkeypatch, change):
+    from takler.core.event import Event
+    from takler.server import scheduler as scheduler_module
+
+    scheduler, task, _, snapshot = event_tree
+    path = task.node_path + ":open"
+    assert controlled_event(scheduler, path) is not None
+    if change == "logger":
+        scheduler_module.logger._logger.add(lambda _: None, level="INFO")
+    elif change == "scheduler":
+        monkeypatch.setattr(scheduler, "_force_path", Mock(wraps=scheduler._force_path))
+    elif change == "callback":
+        tracker = scheduler.query_changes
+        monkeypatch.setattr(tracker, "on_mark", Mock(wraps=tracker.on_mark))
+    elif change == "field":
+        previous = Event.value
+        monkeypatch.setattr(
+            Event, "value", previous.setter(lambda e, v: previous.fset(e, v))
+        )
+    else:
+        monkeypatch.setattr(scheduler.core_backend.tree, "dirty", True)
+    assert controlled_event(scheduler, path) is None
+    response = scheduler.run_command_force(ForceCommand(paths=[path], state="set"))
+    assert response.results[0].effect == "applied" and snapshot.call_count == 2

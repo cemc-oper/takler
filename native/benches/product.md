@@ -326,3 +326,124 @@ establish a smaller peak or guarantee a drop in process RSS after a read.
 The installed snapshot, pressure, example and strict documentation
 selection passed 209 tests. All six client tests passed again on the
 final source. Both checks used a host with working asyncio socket pairs.
+
+## Scheduling under batch event pressure
+
+**Trigger.** The 10,000-task PERF-04 structural regression took about
+34 s each for a 100-target set and clear. A split control on the frozen
+build measured 30.885 s in the set handler out of 32.705 s total.
+Fixture construction, scheduler construction, definition generation
+and verification took 0.613, 0.940, 0.261 and 0.006 s. Each target
+can cause two whole-tree copies to classify the effect. This synchronous
+work blocks scheduling even when all triggered jobs are ready.
+
+**Plan and stopping rule.** Compare a pre-change installed client
+and service with the same native wheels and a candidate on the same
+host. Keep logging at WARNING in both, so no INFO sinks run user code.
+Repeat the 10,000-task set and clear. Require identical item order,
+effects, visible changes and pinned history. Separately release 32
+local shell tasks at once using one batch, with a shared four-slot
+limit, eight admission waves and 1,000 background tasks. Use three
+fresh processes per build, the same order, one current attempt per task
+and the same resource checks. Measure the batch, scan, native admission,
+hook, process creation, time to submission and report latency. Check real
+script entry, every acknowledgement and final cleanup.
+
+Keep a specialized path only if the large batch handler time drops at
+least 50%, with no missed or duplicate jobs, incorrect effects, identity
+or capacity differences. Exclude extensions, enabled INFO sinks and
+unproven targets from the optimization. Investigate any repeatable scan
+or launch slowdown above 20% separately. Stop after a decision on this
+workload. The historical sustained mixed load stays a separate test.
+
+**Tail control.** In the first three shell rounds, pooled scan p95
+rose from 7.654 to 9.447 ms and hook p95 rose from 1.756 to 2.346 ms.
+One hook took 12.780 ms. Check repeatability with six more paired
+rounds, reversing the order of builds on alternate pairs, and record
+collections during the scans. Keep these samples separate. Compare pooled
+p95 and the median of per-process p95 values. Retain the initial outlier.
+
+### Event and submission results
+
+Use the M17-03 wheel above and the candidate based on `7078119d9ac3`
+(SHA-256 `cf01190c3c12d868d5b7188b4fbedacb1da25e9163c7ee1e9368ee9abf56e076`).
+Both used the [same Core and Summary](product.sha256). Run
+`python -B -m native.benches.event_pressure set`, then repeat with
+`clear`. The [driver](event_pressure.py) builds the original dispersed
+PERF-04 fixture and times the in-process Force handler. Both runs for
+each client applied all 100 events in order. Both preserved the original
+values at revision 1, exposed the new values at revision 2 and passed
+the limit audit.
+
+| Operation | Copies before / after | Handler ms before / after | Targets/s before / after |
+| --- | ---: | ---: | ---: |
+| Set | 200 / 0 | 28,428.766 / 163.859 | 3.5 / 610.3 |
+| Clear | 200 / 0 | 28,948.598 / 153.486 | 3.5 / 651.5 |
+
+Run `python -B -m native.benches.shell_waves` three times per build.
+[The driver](shell_waves.py) warms a blocked scan, releases 32 distinct
+gates, then drives the normal Rust cursor from Python. Each wave must
+hold exactly the next four paths. It checks the order of the hooks and
+subprocess creation requests, successful wrapper exits, one actual
+script entry for each task and attempt, its current generation, and
+the Init and Complete acknowledgements through the local handler.
+Random credentials and attempt IDs are never fixed or printed. The
+entry order of the four concurrent scripts may vary. Each completion
+must release its slot. A final scan must leave no pending work.
+
+Times are in ms, shown as median / p95 / max across each group. The
+scan includes native visits, preparation, authorization and synchronous
+hooks. The admission row sums the timed prepare and authorize calls
+within a wave. Hook time includes rendering and enqueueing. Spawn time
+runs from the subprocess request to process creation. Concurrent spawns
+overlap. Do not sum these rows.
+
+| Interval | Samples per build | Before | After |
+| --- | ---: | ---: | ---: |
+| Batch of 32 | 3 | 897.397 / 925.011 / 925.011 | 46.883 / 48.438 / 48.438 |
+| Native visits per wave | 24 | 0.069 / 0.082 / 0.119 | 0.070 / 0.123 / 0.185 |
+| Whole scan per wave | 24 | 6.021 / 7.654 / 7.747 | 6.142 / 9.447 / 17.358 |
+| Native admission per wave | 24 | 0.011 / 0.014 / 0.026 | 0.012 / 0.014 / 0.028 |
+| Shell hook | 96 | 1.145 / 1.756 / 3.120 | 1.165 / 2.346 / 12.780 |
+| Spawn | 96 | 2.163 / 4.133 / 4.985 | 2.161 / 4.465 / 5.217 |
+| Batch start to process creation | 96 | 1,000.812 / 1,075.162 / 1,091.880 | 144.220 / 213.953 / 232.263 |
+| Child report | 192 | 0.909 / 2.761 / 4.698 | 0.871 / 2.620 / 4.437 |
+
+Pooled throughput from batch start to last creation rose from 29.8 to
+146.7 jobs/s. Including the final reports gave 29.4 and 139.4 jobs/s.
+Excluding the initial batch gave 188.3 and 186.8 jobs/s through last
+creation. Dividing the 96 admissions by time spent in each synchronous
+stage gives these rates in jobs per second of stage time.
+
+| Stage | Before | After |
+| --- | ---: | ---: |
+| Whole scan | 635.7 | 574.9 |
+| Native prepare + authorize | 328,185 | 321,360 |
+| Shell hook | 805.6 | 716.2 |
+
+In the six alternating pairs per build (192 jobs, 48 scans each),
+pooled scan / hook / spawn p95 changed from 9.290 / 2.362 / 4.165 to
+8.053 / 2.035 / 4.015 ms. The medians of the six per-process p95s
+changed from 9.097 / 2.377 / 4.198 to 8.050 / 2.017 / 3.984 ms. A
+`gc.callbacks` observer timed collections whose stack included the scan.
+It saw eight and eleven collections, all under 0.026 ms. This did not
+explain the initial outlier. Time to process creation p95 fell from
+1,095.154 to 215.255 ms and throughput including reports rose from
+29.3 to 140.3 jobs/s. All 576 entries across the two sets of comparisons
+matched their attempts. The scan and hook slowdown did not recur.
+
+**Decision.** Use the native commit serial to classify eligible event
+writes. Qualify each target independently. An identical write leaves the
+serial unchanged. A changed value publishes before the next target.
+Keep whole snapshots for node force, other attributes, dirty trees,
+extensions, overridden lookups, custom tracking or active INFO sinks.
+In particular, a default INFO setup can still incur the original cost.
+The results support shorter synchronous release time with suppressed
+INFO. They do not establish faster subprocess creation or higher
+sustained throughput in an external scheduler.
+
+The installed regression selection passed 232 tests, including the
+original PERF-04 cases. With INFO handling enabled the complete set
+and clear cases still took 31.10 and 33.22 seconds respectively.
+The isolated effect selection passed 139 tests on source. The strict
+documentation build also passed.

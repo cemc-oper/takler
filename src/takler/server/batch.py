@@ -67,11 +67,16 @@ def batch_targets(field):
                         raise InvalidNodePathError(
                             "invalid target path", node_path=target
                         )
-                    if operation.__name__ == "run_command_run":
-                        from takler.server.run_effect import controlled_run
+                    run = operation.__name__ == "run_command_run"
+                    if run or attribute:
+                        from takler.server.run_effect import (
+                            controlled_event,
+                            controlled_run,
+                        )
 
                         try:
-                            evidence = controlled_run(scheduler, target)
+                            qualify = controlled_run if run else controlled_event
+                            evidence = qualify(scheduler, target)
                         except Exception:
                             # Qualification, like snapshots, is optional evidence.
                             evidence = None
@@ -97,7 +102,7 @@ def batch_targets(field):
                     operation(scheduler, single)
                     # Successful run represents acceptance even when a custom
                     # synchronous implementation leaves no serialized changes.
-                    if operation.__name__ == "run_command_run":
+                    if run:
                         effect = "applied"
                     elif evidence is not None:
                         effect = "none" if evidence.effect() == "none" else "applied"

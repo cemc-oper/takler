@@ -1,6 +1,6 @@
-"""Complete, bounded RUN write-set evidence for conservatively checked builtins.
+"""Bounded effect evidence for conservatively checked builtin operations.
 
-Qualification deliberately walks the live tree on each target. Extensions can
+RUN qualification walks the live tree on each target. Extensions can
 replace hooks/serializers without notifying the query journal; a cached query
 revision or a Task type check cannot certify this operation.
 """
@@ -207,7 +207,7 @@ def controlled_native(scheduler, target, operation):
     if tree is None or tree.dirty or tree.closed or tree.quarantined:
         return None
     # Restrict the proof to commands that never delegate to descendant
-    # methods. In particular RUN, recursive requeue and FORCE still have
+    # methods. In particular RUN, recursive requeue and node FORCE still have
     # their existing extension and partial-effect semantics.
     for cls in (
         Bunch,
@@ -264,13 +264,8 @@ def controlled_native(scheduler, target, operation):
     return NativeEffect(tree)
 
 
-def controlled_run(scheduler, target):
-    """Return complete evidence, or None to retain the original full snapshots.
-
-    No extension callable is invoked during qualification. A prepared generation
-    and absent limits/repeats bound the write set to target runtime and ancestor
-    statuses. Builtin tracking changes only ephemeral query/version metadata.
-    """
+def _controlled_bunch(scheduler, target):
+    """Check shared dispatch, logger, registration and tracking assumptions."""
     if (
         _SCHEDULER is None
         or type(scheduler) is not _SCHEDULER
@@ -325,6 +320,92 @@ def controlled_run(scheduler, target):
         type(name) is not str or type(flow) is not Flow or flow.parent is not None
         for name, flow in bunch.flows.items()
     ):
+        return None
+    return bunch
+
+
+def controlled_event(scheduler, target):
+    """Prove a single native event write without calling a custom lookup."""
+    from takler._native.tree import LiveTree, Reference
+
+    bunch = _controlled_bunch(scheduler, target)
+    if bunch is None:
+        return None
+    tree = vars(bunch).get("_native_tree")
+    if (
+        type(tree) is not LiveTree
+        or tree.bunch is not bunch
+        or not tree.builtin_nodes
+        or tree.dirty
+        or tree.closed
+        or tree.quarantined
+    ):
+        return None
+    # The batch adapter has already checked path syntax. Check every
+    # object the builtin find_node / find_event loops can encounter.
+    path, _, name = target.partition(":")
+    root, *parts = path[1:].split("/")
+    node = bunch.flows.get(root)
+    if (
+        not _plain(node, Flow)
+        or node.bunch is not bunch
+        or type(node.name) is not str
+        or node.name != root
+        or "_begun_hook" in vars(node)
+    ):
+        return None
+    for part in parts:
+        if type(node.children) is not list:
+            return None
+        for child in node.children:
+            if (
+                type(child) not in (NodeContainer, Task)
+                or not _plain(child, type(child))
+                or type(child.name) is not str
+                or child.parent is not node
+            ):
+                return None
+            if child.name == part:
+                node = child
+                break
+        else:
+            return None
+    owner = vars(node).get("_native_ref")
+    if (
+        type(owner) is not Reference
+        or owner.tree is not tree
+        or owner.resolve() is not node
+        or type(node.events) is not list
+    ):
+        return None
+    for pos, event in enumerate(node.events):
+        if not _plain(event, Event) or type(event.name) is not str:
+            return None
+        if event.name == name:
+            ref = vars(event).get("_native_ref")
+            if (
+                type(ref) is Reference
+                and ref.tree is tree
+                and ref.index == owner.index
+                and ref.pos == pos
+                and "_native_generated" not in vars(event)
+            ):
+                # Field skips identical values. A real write publishes the
+                # native journal before the next item, including duplicates.
+                return NativeEffect(tree)
+            break
+    return None
+
+
+def controlled_run(scheduler, target):
+    """Return complete evidence, or None to retain the original full snapshots.
+
+    No extension callable is invoked during qualification. A prepared generation
+    and absent limits/repeats bound the write set to target runtime and ancestor
+    statuses. Builtin tracking changes only ephemeral query/version metadata.
+    """
+    bunch = _controlled_bunch(scheduler, target)
+    if bunch is None:
         return None
     pending = [bunch, *bunch.flows.values()]
     seen = set()
