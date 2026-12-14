@@ -30,6 +30,13 @@ recovered task is complete with one attempt. Run from the checkout root with
 
 ## Initially empty service
 
+Run `uv run --locked python -m pytest -q native/tests/python/test_entrypoints.py`
+with the default environment. Each transport starts both an empty service
+and a preloaded one. After shutdown a new instance reads the primary
+checkpoint in the same directory. The client checks both terminal tasks,
+and the server checks the two distinct original execution identities,
+one attempt per task and zero remaining slot holders.
+
 [The paired test](python/test_entrypoints.py) runs twice per transport against the same public API. It waits for several scheduler intervals on an empty Bunch, reads a one-row root, loads the definition, and verifies the two tasks remain unbegun. The preloaded case starts with the same definition. The original Python reference, the development Python backend and the Rust backend all produced the following observations over both HTTP and gRPC.
 
 | Operation | First | Next | Owner of the single token |
