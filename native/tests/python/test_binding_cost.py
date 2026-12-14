@@ -97,3 +97,41 @@ def test_live_costs_track_the_first_pin_and_each_client_page(
     assert result["native"] == (0 if pure else result["rpc_calls"])
     assert result["fallback"] == 0
     assert result["checkpoint_pin_calls"] == result["publish_calls"] == 1
+
+
+def test_prepared_fields_are_visible_without_rewriting_identity(monkeypatch):
+    root = Bunch()
+    flow = root.add_flow("f")
+    job = flow.add_task("work")
+    tree = LiveTree(root, native)
+    flow.begin()
+    tree.core = probe = binding.Probe(tree.core)
+    generated = job.generated_parameters
+    seen = []
+
+    def before():
+        assert generated.task.value == "work"
+        assert generated.takler_name.value == "/f/work"
+        assert generated.takler_try_no.value == job.try_no
+        assert generated.takler_attempt_id.value == job.attempt_id
+        assert generated.takler_rid.value is None
+        if not job.job_password or generated.takler_pass.value != job.job_password:
+            pytest.fail("prepared credential is missing")
+        seen.append(job.try_no)
+
+    monkeypatch.setattr(job, "before_run", before)
+    assert job.run()
+    assert seen == [1]
+    assert probe.calls["prepare"] == probe.calls["authorize"] == 1
+    assert probe.calls["ready"] == 0
+    assert probe.calls["write"] == 1  # submitted_at
+    job.complete()
+    original = job.update_generated_parameters
+
+    def override():
+        seen.append("custom")
+        original()
+
+    monkeypatch.setattr(job, "update_generated_parameters", override)
+    assert job.run()
+    assert seen == [1, "custom", 2]

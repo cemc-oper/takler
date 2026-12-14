@@ -56,10 +56,18 @@ class Reference:
         task = self.resolve()
         tree = self.tree
         core = tree.core
-        if not core.ready(self.index):
-            if task.unresolved_limits_up():
-                raise FlowStateError("task has unresolved in-limit reference")
-            raise FlowStateError("task limit has no capacity")
+
+        def blocked(error):
+            # Prepare and authorize already check the complete claim set. Only
+            # inspect a refused request to retain the public error distinction.
+            if not core.ready(self.index):
+                if task.unresolved_limits_up():
+                    raise FlowStateError(
+                        "task has unresolved in-limit reference"
+                    ) from None
+                raise FlowStateError("task limit has no capacity") from None
+            raise FlowStateError(str(error)) from None
+
         flow = task.get_flow()
         if flow.definition_generation is None:
             flow.ensure_definition_generation()
@@ -72,37 +80,32 @@ class Reference:
                 hooks.secrets.token_urlsafe(32),
             )
         except RuntimeError as exc:
-            raise FlowStateError(str(exc)) from None
+            blocked(exc)
+
         rollback = False
+
+        def authorize():
+            try:
+                core.authorize(self.index, serial)
+            except RuntimeError as exc:
+                blocked(exc)
+
+        def reject():
+            nonlocal rollback
+            rollback = True
+
         try:
-            # The private fields already contain the provisional attempt.
-            # All Python calls below run without an outstanding Rust borrow.
+            # Rust has already installed the provisional identity. Extension
+            # hooks execute without an outstanding borrow of the engine.
             index = tree.bunch._artifact_path_index
             if index is not None and not index.matches(task):
                 tree.bunch._artifact_path_index = None
-            task.update_generated_parameters()
-            task._run_identity_prepared = True
             try:
-                hooks._synchronous_result(task.before_run())
-                task._require_running()
-                if not core.ready(self.index):
-                    raise FlowStateError("task limit has no capacity")
-                try:
-                    core.authorize(self.index, serial)
-                except RuntimeError as exc:
-                    raise FlowStateError(str(exc)) from None
-            except FlowStateError:
-                rollback = True
+                hooks._refresh_prepared(task)
+            except UnsupportedValueError:
+                reject()
                 raise
-            finally:
-                task._run_identity_prepared = False
-            if not hooks._synchronous_result(task.do_run()):
-                return False
-            hooks._synchronous_result(task.after_run())
-            return True
-        except UnsupportedValueError:
-            rollback = True
-            raise
+            return hooks.Task._run_hooks(task, authorize, reject)
         finally:
             # An inline completion may already have settled this ticket and
             # started another task. Never cancel a different preparation.

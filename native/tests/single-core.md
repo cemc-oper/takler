@@ -59,3 +59,22 @@ a document on a client-only installation. The regression selections
 passed 37 owner and registration checks, 329 query and recovery checks
 and six diagnostic tests. A separate launch check covered both entry
 points and a ten-task release. Optional Summary is covered separately.
+
+## Calls and fixed reads
+
+Task subclasses and the built-in execution path share the hook sequence.
+Rust checks capacity during preparation and authorization. A rejected
+submission still obtains the detailed blocking reason. A stale release
+cannot consume a newer attempt. Custom parameter hooks can still change
+the values that the executor sees.
+
+Counting binding calls for one built-in task reduced field reads from
+eight to four, writes from seven to one and commits from nine to three.
+The remaining write records the submission time. These are call counts,
+not a latency estimate. A fixed reader now uses the same revision for
+recursive container status as for its child descriptors. The regression
+reads the submitted snapshot again after the live task completes.
+
+The focused run passed 134 tests. The wider run passed 703, excluding
+one check that needs the optional Summary wheel. Four Orvix cases
+produced five distinct starts and all five processes exited.

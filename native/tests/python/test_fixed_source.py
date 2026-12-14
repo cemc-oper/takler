@@ -80,8 +80,11 @@ def test_only_originating_core_uses_pin_and_callbacks_lose_it(example):
             task.complete()
             other.bunch.add_flow("other").begin()
             assert task.state.node_status is NodeStatus.submitted
+            assert task.parent.computed_status(True) is NodeStatus.submitted
+            assert task.parent.computed_status(False) is NodeStatus.submitted
             assert other.bunch.find_flow("other").begun
         assert copied.run(lambda: task.state.node_status) is NodeStatus.complete
+        assert copied.run(task.parent.computed_status, True) is NodeStatus.complete
     finally:
         other.query_service.close()
 

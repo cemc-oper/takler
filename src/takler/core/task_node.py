@@ -392,21 +392,23 @@ class Task(Node):
         }
         Task.increment_try_no(self)
         self.notify_query_change("summary", "runtime", "artifacts")
-        self._run_identity_prepared = True
 
         def restore_prior_attempt():
             for field, value in prior_attempt.items():
                 setattr(self, field, value)
             self.update_generated_parameters()
 
+        return Task._run_hooks(self, require_limit_capacity, restore_prior_attempt)
+
+    def _run_hooks(self, authorize, reject):
+        """Keep Python callbacks ordered around the owner's final authorization."""
+        self._run_identity_prepared = True
         try:
             _synchronous_result(self.before_run())
-            # A trusted extension hook may change service state. No task body
-            # may start after that transition, and unused identity is restored.
             self._require_running()
-            require_limit_capacity()
+            authorize()
         except (FlowStateError, UnsupportedValueError):
-            restore_prior_attempt()
+            reject()
             raise
         finally:
             self._run_identity_prepared = False
@@ -414,11 +416,10 @@ class Task(Node):
         try:
             if not _synchronous_result(self.do_run()):
                 return False
-
             _synchronous_result(self.after_run())
             return True
         except UnsupportedValueError:
-            restore_prior_attempt()
+            reject()
             raise
 
     def requeue(self, reset_repeat: bool = True):
@@ -591,6 +592,23 @@ class TaskNodeGeneratedParameters(BaseModel):
             TAKLER_TRY_NO: self.takler_try_no,
             TAKLER_PASS: self.takler_pass,
         }
+
+
+_TASK_UPDATE = Task.update_generated_parameters
+_GROUP_UPDATE = TaskNodeGeneratedParameters.update_parameters
+
+
+def _refresh_prepared(task):
+    """Keep extension and Repeat updates after Rust populated the identity."""
+    update = task.update_generated_parameters
+    if (
+        getattr(update, "__func__", None) is _TASK_UPDATE
+        and getattr(task.generated_parameters.update_parameters, "__func__", None)
+        is _GROUP_UPDATE
+    ):
+        Node.update_generated_parameters(task)
+    else:
+        update()
 
 
 def task(name: str):

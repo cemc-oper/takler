@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Union
 
+from ._fixed import reader
 from .node import Node, compute_most_significant_status
 from .state import NodeStatus
 from .task_node import Task
@@ -24,7 +25,11 @@ class NodeContainer(Node):
             return compute_most_significant_status(self.children, immediate)
         ref = vars(self).get("_native_ref")
         if ref is not None and not ref.tree.dirty:
-            return NodeStatus(ref.tree.core.read(ref.index, "computed", 0))
+            core = ref.tree.core
+            if reader(core) is not core:
+                # The live child counts may already describe a later revision.
+                return compute_most_significant_status(self.children, True)
+            return NodeStatus(core.read(ref.index, "computed", 0))
         if self._status_counts is None or self._status_child_count != len(
             self.children
         ):

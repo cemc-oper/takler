@@ -52,6 +52,7 @@ CORE_HELPERS = tuple(
     for module, name in (
         (_task_node, "ensure_synchronous_task"),
         (_task_node, "_synchronous_result"),
+        (_task_node, "_refresh_prepared"),
         (_task_node, "uuid4"),
         (_task_node, "datetime"),
         (_task_node, "timezone"),
