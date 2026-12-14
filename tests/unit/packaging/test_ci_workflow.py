@@ -354,7 +354,12 @@ def test_scheduler_ci_uses_the_default_owner(test_job):
 def test_install_matrix_uses_isolated_wheel_installs(workflow):
     job = workflow["jobs"]["install-matrix"]
     assert job["if"] == "github.event_name == 'workflow_dispatch'"
-    assert job["strategy"]["matrix"]["python-version"] == ["3.11", "3.12"]
+    assert job["strategy"]["matrix"]["python-version"] == [
+        "3.11",
+        "3.12",
+        "3.13",
+        "3.14",
+    ]
     install = next(
         step
         for step in job["steps"]

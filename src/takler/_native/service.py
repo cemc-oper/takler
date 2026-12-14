@@ -26,9 +26,15 @@ def _service_module():
     try:
         native = import_module("takler_core_native")
     except (ImportError, OSError):
+        import sys
+        import sysconfig
+
         raise CoreBindingError(
             "Cannot start server. Rust backend requires takler-core-native. "
-            "Install takler[server] for this interpreter."
+            "Install takler[server] for this interpreter. "
+            f"Select a matching wheel for {sys.implementation.name} "
+            f"{sys.version_info.major}.{sys.version_info.minor} "
+            f"on {sysconfig.get_platform()}."
         ) from None
     if getattr(native, "SERVICE_API", None) != 4 or not all(
         callable(getattr(native, name, None))

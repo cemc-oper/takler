@@ -35,7 +35,8 @@ Stop the server with `Ctrl+C`, then define and run your first workflow in the
 [getting-started tutorial](https://takler.readthedocs.io/zh-cn/latest/tutorial/getting-started/index.html).
 
 For [wheel installations](native/README.md#install-the-scheduler-or-just-the-client),
-select `takler[server]` with its matching binding. The base package supports
+select `takler[server]` with its [matching binding](native/tests/installation-matrix.md).
+The base package supports
 a client without native modules. Install `takler[tui]` for the terminal
 interface. The Go client is available
 separately from [takler-client](https://github.com/cemc-oper/takler-client).

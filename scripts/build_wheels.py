@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import sysconfig
 from tempfile import TemporaryDirectory
 
 PROJECTS = {
@@ -40,14 +41,52 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def build(output, summary):
+def native_target():
+    return {
+        "implementation": sys.implementation.name,
+        "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+        "abi": sysconfig.get_config_var("SOABI"),
+        "platform": sysconfig.get_platform(),
+    }
+
+
+def selected_packages(summary, client_only):
+    yield "takler"
+    if not client_only:
+        yield "takler_core_native"
+        if summary:
+            yield "takler_summary_kernel"
+
+
+def verify(output, summary, client_only=False):
+    """Check a trusted local build before passing its wheels to the installer."""
+    manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+    target = native_target()
+    if not client_only and manifest.get("target") != target:
+        raise ValueError(
+            f"Native wheels target {manifest.get('target')}, expected {target}. "
+            "Build a fresh directory with the target Python or use --client-only."
+        )
+    for name in selected_packages(summary, client_only):
+        record = manifest["packages"].get(name)
+        matches = list(output.glob(f"{name}-*.whl"))
+        if not record or len(matches) != 1 or matches[0].name != record["wheel"]:
+            raise ValueError(
+                f"Expected one matching {name} wheel in {output}. "
+                "Build the required packages in a fresh directory."
+            )
+        path = matches[0]
+        if path.is_symlink() or not path.is_file() or sha256(path) != record["sha256"]:
+            raise ValueError(f"Cannot verify {path.name}. Check the local build.")
+
+
+def build(output, summary, client_only=False):
     output.mkdir(parents=True, exist_ok=False)
     python = sys.executable
     subprocess.run(["uv", "lock", "--check", "--python", python], check=True)
     wheels = {}
-    for name, project in PROJECTS.items():
-        if not summary and name == "takler_summary_kernel":
-            continue
+    for name in selected_packages(summary, client_only):
+        project = PROJECTS[name]
         subprocess.run(
             [
                 "uv",
@@ -107,6 +146,7 @@ def build(output, summary):
         records[name].update(wheel=path.name, sha256=sha256(path))
     manifest = {
         "python": sys.version.split()[0],
+        "target": native_target(),
         "packages": records,
         "locks": {
             name: sha256(Path(name)) for name in ("uv.lock", "native/Cargo.lock")
@@ -127,8 +167,19 @@ if __name__ == "__main__":
     else:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument(
-            "output", type=Path, help="a new directory outside the checkout"
+            "output", type=Path, help="wheel directory outside the checkout"
         )
-        parser.add_argument("--without-summary", action="store_true")
+        selection = parser.add_mutually_exclusive_group()
+        selection.add_argument("--without-summary", action="store_true")
+        selection.add_argument("--client-only", action="store_true")
+        parser.add_argument(
+            "--verify",
+            action="store_true",
+            help="check an existing build without installing",
+        )
         args = parser.parse_args()
-        build(args.output.resolve(), not args.without_summary)
+        operation = verify if args.verify else build
+        try:
+            operation(args.output.resolve(), not args.without_summary, args.client_only)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            parser.error(f"Invalid wheel directory or manifest. {error}")

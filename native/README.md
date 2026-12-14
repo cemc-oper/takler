@@ -23,12 +23,16 @@ Run repository commands from the root of the Takler checkout. Build artifacts, v
 Run `python scripts/build_wheels.py ../wheels` in a clean Git checkout
 with uv, a Rust 2024 toolchain and the target Python interpreter available.
 Use a fresh destination for each interpreter. Pass `--without-summary` to
-omit the optional receiver. Both bindings share `native/Cargo.lock`.
+omit the optional receiver, or `--client-only` to build just the Python
+wheel without compiling Rust. Both bindings share `native/Cargo.lock`.
 The command checks `uv.lock`, builds the wheels and installs them with locked
 runtime constraints in a temporary environment. It checks imports in isolated
 Python and records the installed versions, paths relative to that environment,
-API versions and lock digests in `manifest.json`. Use
-`(cd ../wheels && sha256sum -c SHA256SUMS)` to recheck the artifacts.
+API versions, build target and lock digests in `manifest.json`. Run
+`python scripts/build_wheels.py ../wheels --verify` with the same package
+selection to recheck hashes and the local target before installation.
+See the [installation matrix](tests/installation-matrix.md) for tested platforms,
+upgrade checks and missing wheels.
 Discard an incomplete directory if any step fails.
 
 ## Install the scheduler or just the client
