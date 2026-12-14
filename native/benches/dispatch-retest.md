@@ -507,3 +507,96 @@ The 81,460,023-byte checkpoint matched its recorded digest and
 permissions. Recovery confirmed 11 Flows, 4,716 containers, 100,000
 tasks, the suspended marker, meter 10 and all four completed attempts.
 The server and four windows shut down cleanly.
+
+### Two further ten-cycle runs
+
+Given the 5.159 ms margin in run 1, repeat twice without changing
+the inputs, timing or installation. Each fresh service completed
+the 65 window operations, four disconnects, one expected denial and
+52 successful commands without retry, reset or unexpected failure.
+Both passed all 12 measured comparisons. Only the loop has a save
+population. Report all attempts separately.
+
+| Run | Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | Loop | 70670 | 1.409 | 2.384 | 5.902 | 125.784 | 22722 | 1.335 | 2.267 | 5.325 | 99.039 |
+| 2 | Loop in windows | 60573 | 1.389 | 2.288 | 2.478 | 13.857 | 19843 | 1.313 | 2.195 | 2.340 | 6.812 |
+| 2 | Scheduled first summary | 4 | 1631.919 | 1673.347 | 1673.347 | 1673.347 | 0 | — | — | — | — |
+| 2 | Textual first paint | 1 | 1266.301 | 1266.301 | 1266.301 | 1266.301 | 0 | — | — | — | — |
+| 2 | Marker detail bound | 45 | 2.406 | 3.791 | 9.731 | 9.731 | 0 | — | — | — | — |
+| 2 | Detail RPC | 110 | 2.124 | 11.528 | 16.214 | 19.302 | 0 | — | — | — | — |
+| 2 | Unchanged marker | 4 | 6.906 | 11.826 | 11.826 | 11.826 | 0 | — | — | — | — |
+| 2 | Scheduled equal | 4 | 6.906 | 11.826 | 11.826 | 11.826 | 0 | — | — | — | — |
+| 2 | Scheduled sparse | 48 | 8.847 | 13.298 | 26.570 | 26.570 | 0 | — | — | — | — |
+| 2 | Steady from start | 40 | 7.163 | 10.895 | 24.634 | 24.634 | 0 | — | — | — | — |
+| 2 | Catch-up | 4 | 9.396 | 12.132 | 12.132 | 12.132 | 0 | — | — | — | — |
+| 2 | Expected denial | 1 | 5.076 | 5.076 | 5.076 | 5.076 | 0 | — | — | — | — |
+| 2 | Child CLI | 52 | 107.975 | 149.468 | 162.559 | 162.559 | 0 | — | — | — | — |
+| 2 | Before first RPC | 52 | 86.040 | 114.910 | 118.749 | 118.749 | 0 | — | — | — | — |
+| 2 | Child RPC | 52 | 5.225 | 10.721 | 18.302 | 18.302 | 0 | — | — | — | — |
+| 2 | After last RPC | 52 | 16.570 | 25.509 | 27.627 | 27.627 | 0 | — | — | — | — |
+| 3 | Loop | 70765 | 1.421 | 2.373 | 5.870 | 144.761 | 22858 | 1.334 | 2.281 | 5.380 | 85.720 |
+| 3 | Loop in windows | 60559 | 1.397 | 2.283 | 2.455 | 11.151 | 20028 | 1.304 | 2.208 | 2.349 | 4.049 |
+| 3 | Scheduled first summary | 4 | 1603.812 | 1639.081 | 1639.081 | 1639.081 | 0 | — | — | — | — |
+| 3 | Textual first paint | 1 | 1315.560 | 1315.560 | 1315.560 | 1315.560 | 0 | — | — | — | — |
+| 3 | Marker detail bound | 45 | 2.292 | 3.976 | 5.778 | 5.778 | 0 | — | — | — | — |
+| 3 | Detail RPC | 107 | 2.120 | 8.803 | 15.258 | 25.682 | 0 | — | — | — | — |
+| 3 | Unchanged marker | 4 | 9.045 | 11.197 | 11.197 | 11.197 | 0 | — | — | — | — |
+| 3 | Scheduled equal | 4 | 9.045 | 11.197 | 11.197 | 11.197 | 0 | — | — | — | — |
+| 3 | Scheduled sparse | 48 | 9.865 | 13.579 | 14.920 | 14.920 | 0 | — | — | — | — |
+| 3 | Steady from start | 40 | 8.336 | 11.193 | 11.436 | 11.436 | 0 | — | — | — | — |
+| 3 | Catch-up | 4 | 8.673 | 14.055 | 14.055 | 14.055 | 0 | — | — | — | — |
+| 3 | Expected denial | 1 | 4.894 | 4.894 | 4.894 | 4.894 | 0 | — | — | — | — |
+| 3 | Child CLI | 52 | 108.973 | 136.670 | 148.002 | 148.002 | 0 | — | — | — | — |
+| 3 | Before first RPC | 52 | 87.237 | 105.896 | 112.885 | 112.885 | 0 | — | — | — | — |
+| 3 | Child RPC | 52 | 5.034 | 8.411 | 11.537 | 11.537 | 0 | — | — | — | — |
+| 3 | After last RPC | 52 | 16.286 | 24.339 | 26.640 | 26.640 | 0 | — | — | — | — |
+
+CLI p95 was 194.841, 149.468 and 136.670 ms. Each estimate depends
+on the third slowest of just 52 calls. The four slowest processes
+in every run were the concurrent Init calls. The 209.724 ms call
+in run 1 was the only one above 200 ms in these 156 invocations.
+The single worst observation and variability still matter for
+deployments with synchronized job starts.
+
+| Run | Command | Before RPC | RPC | After RPC | Total |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | init | 142.706 | 10.903 | 56.115 | 209.724 |
+| 1 | init | 140.367 | 9.217 | 48.521 | 198.105 |
+| 1 | init | 135.018 | 19.119 | 40.703 | 194.841 |
+| 1 | init | 136.544 | 8.010 | 44.403 | 188.957 |
+| 2 | init | 118.749 | 18.302 | 25.509 | 162.559 |
+| 2 | init | 114.910 | 10.685 | 27.627 | 153.221 |
+| 2 | init | 118.060 | 5.236 | 26.171 | 149.468 |
+| 2 | init | 109.641 | 10.721 | 24.805 | 145.167 |
+| 3 | init | 109.885 | 11.537 | 26.580 | 148.002 |
+| 3 | init | 112.885 | 11.246 | 23.811 | 147.942 |
+| 3 | init | 105.360 | 4.670 | 26.640 | 136.670 |
+| 3 | init | 105.896 | 5.498 | 24.339 | 135.733 |
+
+Each run used 11 Load calls, one Begin, seven Suspend and six
+Resume commands. The last two maxima include client startup and
+are distinct from the event loop and refresh checks.
+
+| Run | Observed / periodic saves | Recovery bytes | Load total | Begin | Suspend max | Resume max | Checks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 23 / 21 | 81460023 | 17256.327 | 7953.173 | 201.990 | 191.725 | 12 |
+| 2 | 23 / 21 | 81460023 | 17130.953 | 8050.766 | 196.238 | 213.673 | 12 |
+| 3 | 23 / 21 | 81460034 | 16574.254 | 7932.817 | 195.672 | 196.393 | 12 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 695 | 3539.73 | 185.81 | 22 | 140 | 105 | 26.76 | 795.28 | 0.00 |
+| 2 | 694 | 3536.48 | 185.81 | 22 | 140 | 105 | 26.77 | 795.02 | 0.00 |
+| 3 | 696 | 3550.10 | 185.81 | 22 | 140 | 105 | 26.75 | 794.77 | 0.00 |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 705 | 121 | 1 / 0 | 5 / 0 | 3 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 3 / 0 |
+| 2 | 704 | 115 | 1 / 0 | 5 / 0 | 4 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 4 / 0 |
+| 3 | 705 | 127 | 1 / 0 | 5 / 0 | 3 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 3 / 0 |
+
+Every service stopped without intervention. All three files passed
+the digest and mode checks. Each restored the expected 104,728
+nodes, meter 10, the suspended marker and four completed attempts.
+No old root or active full lease remained at the last sample.
