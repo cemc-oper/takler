@@ -150,6 +150,8 @@ def test_contention_requires_all_seven_meter_updates():
             )
     result = summarize(rows, workers)
     assert result["cli"]["n"] == 36
+    assert result["init"]["n"] == 4
+    assert result["init"]["p95"] == 6
     assert [result[name]["p95"] for name in ("cli", "before", "rpc", "after")] == [
         6,
         1,
@@ -160,3 +162,21 @@ def test_contention_requires_all_seven_meter_updates():
     rows[4]["meter_value"] = 2
     with pytest.raises(AssertionError):
         summarize(rows, workers)
+
+
+def test_startup_distinguishes_interpreter_and_rpc_overlap():
+    from native.benches.child_startup import timing
+
+    marks = (
+        b"@ python 10\n@ grpc 20\n@ imports 30\n@ send 40\n@ reply 50\n@ return 60\n"
+    )
+    preparing = timing(0, marks, 70, (5, 40))
+    assert preparing["save_overlap"]
+    assert not preparing["rpc_overlap"]
+    assert timing(0, marks, 70, (49, 50))["rpc_overlap"]
+    assert not timing(0, marks, 70, (70, 80))["save_overlap"]
+    assert not timing(0, marks, 70)["save_overlap"]
+    with pytest.raises(ValueError, match="one successful RPC"):
+        timing(0, marks + b"@ send 61\n@ reply 62\n", 70)
+    with pytest.raises(ValueError, match="out-of-order"):
+        timing(11, marks, 70)

@@ -117,7 +117,8 @@ Run `PYTHONPATH="$REFERENCE_SRC" python -m native.tools.reference.shadow --captu
 ## Verification
 
 Start with the [installed single-core checks](tests/single-core.md#installed-single-core-regression)
-and [local workflows](tests/workflows.md).
+and [local workflows](tests/workflows.md). The [current performance decisions](benches/product.md)
+include bytecode preparation for concurrent Python clients.
 For historical comparison see the [default switch](tests/default-core.md),
 [preview decision and restrictions](tests/preview-review.md),
 [verified CLI repair](tests/performance-revalidation.md#cli-startup-repair)

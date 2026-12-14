@@ -22,6 +22,17 @@ Core 绑定。在已激活的环境中使用同一批构建的 wheel（目录中
 检查点前报错。仅作为客户端时可单装主包。可选 Summary 接收器独立安装，
 缺少它时 Python 客户端仍可读取摘要。源码安装见 :doc:`/tutorial/getting-started/index` 。
 
+如果作业会并发启动多个 Python 客户端，尤其是运行环境只读或禁用了字节码写入，
+可在部署时用目标解释器预编译虚拟环境。使用 uv 时，在安装命令中加上
+``--compile-bytecode``。也可在已激活的专用虚拟环境仍可写时执行下面的命令。
+
+.. code-block:: bash
+
+    python -m compileall -q "$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+
+升级包或更换解释器后重新检查。预编译减少了首次导入的工作量，
+实际延迟还取决于并发度、文件系统和服务负载。
+
 服务只使用进程内 Rust 调度器。旧脚本中的 ``TAKLER_CORE_BACKEND=rust``
 可以删除。若曾设置 ``TAKLER_CORE_BACKEND=python``，请先执行
 ``unset TAKLER_CORE_BACKEND`` 并安装上面的服务依赖。

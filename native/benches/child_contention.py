@@ -36,10 +36,18 @@ def summarize(rows, workers):
         start, end = row["start_ns"], row["end_ns"]
         before, after = rpc["start_ns"], rpc["end_ns"]
         stages.append((end - start, before - start, after - before, end - after))
-    return {
+    results = {
         label: stats([row[i] / 1e6 for row in stages])
         for i, label in enumerate(("cli", "before", "rpc", "after"))
     }
+    results["init"] = stats(
+        [
+            times[0] / 1e6
+            for row, times in zip(rows, stages, strict=True)
+            if row["command"] == "init"
+        ]
+    )
+    return results
 
 
 async def batch(directory, tracer):
@@ -61,7 +69,10 @@ async def batch(directory, tracer):
         )
     )
     server = TaklerServer(
-        host="127.0.0.1", port=port, checkpoint_file=directory / "state.check"
+        host="127.0.0.1",
+        bind_host="127.0.0.1",
+        port=port,
+        checkpoint_file=directory / "state.check",
     )
     server.scheduler.interval_main_loop = 0.01
     flow = Flow("workers")
