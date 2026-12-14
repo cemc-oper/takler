@@ -1,0 +1,36 @@
+"""Run the tutorial unchanged, including child reports from the Python CLI."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+
+EXAMPLE = (
+    Path(__file__).resolve().parents[3]
+    / "doc/examples/getting_started/first_workflow.py"
+)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("args", [(), ("--empty",)], ids=["preloaded", "empty"])
+def test_first_workflow(args, tmp_path):
+    env = os.environ.copy()
+    env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), env["PATH"]])
+    env["TMPDIR"] = str(tmp_path)
+    result = subprocess.run(
+        [sys.executable, "-B", str(EXAMPLE), *args],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines.count("/demo/hello complete") == 1
+    assert lines.count("Restored /demo/hello complete") == 1
+    assert lines.count("Hello from Takler") == 1
+    assert not list(tmp_path.glob("**/demo.check*"))

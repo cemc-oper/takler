@@ -87,3 +87,28 @@ run found a missing Sphinx exception target and lacked the optional
 takflow source path. After indexing the new exception and supplying the
 isolated path, all six follow-up checks passed including the strict
 build and four real Orvix cases. All five job processes exited.
+
+## First workflow
+
+The [standalone example](../../doc/examples/getting_started/first_workflow.py)
+runs a local ShellScriptTask. With no options it attaches the Flow and
+calls Begin in the Python process. With `--empty` it starts the same
+service first, then loads and begins the exported definition over gRPC.
+The example queries completion and checks the attempt after a normal
+checkpoint restart. Both paths use the installed Python CLI in the
+job and remove the temporary directory at the end.
+
+On Linux x86-64 and CPython 3.14.3 the two commands in the
+[getting-started page](../../doc/source/tutorial/getting-started/first-workflow.rst)
+ran in each of two fresh environments. One used
+`uv sync --locked --no-default-groups --extra server` and one used the
+[local wheels](installation-matrix.md#results). Each of the four runs
+returned one greeting, a complete task before and after restart and
+the same attempt ID. Neither environment had a Go client on PATH.
+
+The [two integration cases](../../tests/integration/doc/test_first_workflow.py)
+and [three existing service cases](python/test_same_process.py) passed.
+The strict HTML build, example and contract checks passed together
+(154 tests). A separate CLI service on a temporary loopback port replied
+to Ping after a startup retry, handled SIGINT, saved a final checkpoint
+and exited with status zero.

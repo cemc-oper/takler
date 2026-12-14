@@ -17,18 +17,29 @@ status from the command line or a terminal interface.
 
 From a source checkout, use Python 3.11 or newer, uv and a Rust toolchain
 with edition 2024 support. The server runs the Rust scheduler inside Python.
-Use the [same Python API](doc/examples/getting_started/step3_start_server.py)
-to define a Flow in your program or start an empty service for a client.
+Run [one Python file](doc/examples/getting_started/first_workflow.py) with
+an attached Flow, then try the same service with a client loading the Flow.
+Both commands run a local shell job using the bundled Python client, query
+its status, stop the server and restart from its checkpoint.
 
 ```bash
 uv sync --locked --no-default-groups --extra server
-uv run --no-sync takler-server
+uv run --no-sync python doc/examples/getting_started/first_workflow.py
+uv run --no-sync python doc/examples/getting_started/first_workflow.py --empty
+```
+
+Each run uses a fresh temporary directory and a loopback port. Look for
+`Restored /demo/hello complete` and `Hello from Takler`. To leave a server
+running for interactive use on a local machine, start it separately.
+
+```bash
+uv run --no-sync takler-server --host 127.0.0.1 --bind-host 127.0.0.1
 ```
 
 In another terminal, verify the connection with the bundled Python client.
 
 ```bash
-uv run --no-sync takler-client-py ping
+uv run --no-sync takler-client-py ping --host 127.0.0.1
 ```
 
 Stop the server with `Ctrl+C`, then define and run your first workflow in the

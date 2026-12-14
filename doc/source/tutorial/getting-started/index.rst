@@ -33,6 +33,10 @@
 Python 创建 ``TaklerServer`` 时会在进程内创建调度核心。预先添加 Flow 与
 先启动空服务再由客户端加载使用同一个 API。无需配置后端或管理额外的 Rust 进程。
 
+现在可以直接在仓库根目录运行 :doc:`first-workflow`。它使用随包安装的 Python
+客户端运行本机作业、查询结果并重启服务。后续分步教程会把它用到的
+脚本、参数、服务和客户端操作逐个展开。
+
 安装 takler 客户端（可选，Go 版本）
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -66,6 +70,7 @@ Python 创建 ``TaklerServer`` 时会在进程内创建调度核心。预先添�
    :hidden:
    :maxdepth: 2
 
+   first-workflow
    define-a-new-flow
    understanding-includes
    define-the-first-task

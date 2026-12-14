@@ -1,15 +1,17 @@
 服务端
 ======
 
-本页收录 ``takler.server`` 包的主要模块。**这些模块是服务的内部实
-现** ，接口稳定性弱于 ``takler.core`` 与 ``takler.client`` —— 模块
-内的类与函数可能在不发 major 版本的情况下调整，外部代码只应依赖前两者
-。
+Python 应用可以从 ``takler.server`` 导入 ``TaklerServer``。
+在同一进程中挂接工作流和等待客户端加载都使用这个服务类。
+完整示例见 :doc:`/tutorial/getting-started/first-workflow`。
 
-收录采用 ``automodule`` 粗粒度方式：每个模块一页一节，列出全部公开成
-员。生成的 gRPC stub （ ``takler.server.protocol.takler_pb2*`` ）不
-在收录范围，其内容以 ``takler.proto`` 与 :doc:`/develop/protocol` 为
-准。
+.. autoclass:: takler.server.TaklerServer
+   :members: add_flow, serve, start, run, stop, port
+
+在已有事件循环中可用 ``async with server`` 管理启动和停止。手动启动时，
+先调用 ``await server.start()``，再调用 ``await server.run()``。
+每次重启都应创建一个新的实例。下文介绍服务的内部实现，这些模块的接口仍可能调整。
+生成的 gRPC stub 以 ``takler.proto`` 与 :doc:`/develop/protocol` 为准。
 
 调度与网络服务
 --------------

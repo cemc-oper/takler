@@ -20,18 +20,17 @@ def create_flow():
 
 
 async def run_takler(server):
-    await server.start()
-    await server.run()
+    await server.serve()
 
 
 def main():
     flow = create_flow()
     pre_order_travel(flow, PrintVisitor(sys.stdout))
 
-    server = TaklerServer()
+    server = TaklerServer(host="127.0.0.1", bind_host="127.0.0.1")
     # Adding a Flow attaches the original objects to this process's scheduler.
     # Omit this call to start empty and load a definition through a client.
-    server.bunch.add_flow(flow)
+    server.add_flow(flow)
     # Call flow.begin() here for immediate execution, or send Begin later.
     asyncio.run(run_takler(server))
 
