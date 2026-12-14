@@ -31,3 +31,25 @@ without exporting them.
 Both executions matched all five submissions. A late completion from
 the first daily attempt failed before releasing the second reservation.
 Each valid completion released its own slot. The final Bunch was complete.
+
+## Downstream execution
+
+Repeat [the export and paired job commands](downstream.md#export-and-execution)
+with the [M13 host](default-core.md), once with the setting unset and
+once with `python`. Use the four real local tests in the second command
+and independent evidence directories. Both passed all 18 takflow
+contracts at `16a5acdddcb3` and all four paired cases. These runs used
+the Go client at `c8e2a25bfc8c` and Orvix at `59855f64e3c2`.
+
+| Case | Observed per host |
+| --- | --- |
+| Completion and restart | Both receipts matched the script PIDs. Both output files contained their expected markers. Two starts before and after restart, with a halted checkpoint, zero slots and a rejected stale report. |
+| Pending requeue | Queued with no sidecar, no process marker and zero slots. |
+| Missing source | Only the second child started. The failed submission released the only slot. |
+| Lost acknowledgement | The first receipt matched the running job before Init. Its slot blocked the second child until confirmation. Both completed, leaving zero slots. |
+
+The ten starts across the two fresh runs had distinct attempt IDs. Keep
+the raw ledgers private. The separate EXE-003 run used takflow
+`1e108ecdf`, ran seven jobs with at most two simultaneous holders and
+left the merge queued after an injected exit 7. Local Orvix ran the
+scripts. Slurm and Donau coverage ends at command rendering.
