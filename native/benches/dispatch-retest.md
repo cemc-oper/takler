@@ -404,3 +404,45 @@ summaries, captures, query and full leases, waiting work and
 reservations were all zero then. The probe created one new
 snapshot and one query lease. All owned listeners closed and the
 server exited normally. This run bounds growth over two hours only.
+
+## CAP-004 small monitor
+
+The 34-node service executed all 25 scheduled actions across four
+windows including four disconnects and the expected denial. No
+retries, resets or unexpected failures occurred. One real Shell job
+completed Init, Meter and Complete in one successful RPC each. Both
+observed publications missed all CLI and window operations. Only
+loop delay has a save subset. All 12 available checks passed.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 2112 | 1.386 | 2.393 | 3.202 | 65.954 | 31 | 1.137 | 2.354 | 2.367 | 2.367 |
+| Loop in windows | 239 | 1.152 | 2.179 | 2.339 | 2.366 | 0 | — | — | — | — |
+| Scheduled first summary | 4 | 26.165 | 205.057 | 205.057 | 205.057 | 0 | — | — | — | — |
+| Textual first paint | 1 | 500.681 | 500.681 | 500.681 | 500.681 | 0 | — | — | — | — |
+| Marker detail bound | 15 | 1.794 | 4.661 | 4.661 | 4.661 | 0 | — | — | — | — |
+| Detail RPC | 36 | 1.679 | 4.351 | 5.790 | 5.790 | 0 | — | — | — | — |
+| Unchanged marker | 4 | 9.759 | 14.527 | 14.527 | 14.527 | 0 | — | — | — | — |
+| Scheduled equal | 4 | 9.759 | 14.527 | 14.527 | 14.527 | 0 | — | — | — | — |
+| Scheduled sparse | 8 | 8.681 | 13.249 | 13.249 | 13.249 | 0 | — | — | — | — |
+| Catch-up | 4 | 8.217 | 13.412 | 13.412 | 13.412 | 0 | — | — | — | — |
+| Expected denial | 1 | 2.251 | 2.251 | 2.251 | 2.251 | 0 | — | — | — | — |
+| Child CLI | 3 | 131.741 | 165.058 | 165.058 | 165.058 | 0 | — | — | — | — |
+| Before first RPC | 3 | 103.710 | 126.085 | 126.085 | 126.085 | 0 | — | — | — | — |
+| Child RPC | 3 | 6.378 | 8.501 | 8.501 | 8.501 | 0 | — | — | — | — |
+| After last RPC | 3 | 19.529 | 32.989 | 32.989 | 32.989 | 0 | — | — | — | — |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Small | 20 | 364.35 | 0.01 | 10 | 106 | 92 | 29.90 | 795.54 | 0.00 |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Small | 22 | 10 | 0 / 0 | 17 / 17 | 0 / 0 | 8 / 8 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+The first physical Textual paint took 500.681 ms. The three child
+commands are too few for a stable tail estimate. The last sample
+still had 17 summaries and eight query leases. This short workload
+does not exercise their expiry. The suite verified one completion,
+meter 100 and the suspended marker in a 28,304-byte checkpoint.
+This small case records its digest without a retained recovery copy.
