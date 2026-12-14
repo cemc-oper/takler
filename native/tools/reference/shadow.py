@@ -66,6 +66,30 @@ def compare(case):
     return len(case["steps"])
 
 
+def frozen_cases():
+    """Rebuild the original Python trace from its definition and scan records."""
+    fixtures = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
+    baseline = json.loads((fixtures / "chain.json").read_bytes())
+    scans = json.loads((fixtures / "shadow-scans.json").read_bytes())
+    if scans["revision"] != baseline["revision"]:
+        raise Incomplete("reference revision")
+    by_name = scans["cases"]
+    for case in baseline["cases"]:
+        ticks = by_name.pop(case["name"], {})
+        for step in case["steps"]:
+            command = step["command"]
+            if command["op"] == "scan":
+                record = ticks.pop(str(command["tick"]), None)
+                if not record or set(record) != {"clock", "slices"}:
+                    raise Incomplete("scan record")
+                command.update(record)
+        if ticks:
+            raise Incomplete("unused scan records")
+    if by_name:
+        raise Incomplete("unused cases")
+    return baseline["cases"]
+
+
 def capture():
     from .chain import cases, trace
 

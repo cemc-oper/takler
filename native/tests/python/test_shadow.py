@@ -1,6 +1,10 @@
 import pytest
-from native.tools.reference.shadow import compare, capture, Incomplete
+from native.tools.reference.shadow import compare, capture, frozen_cases, Incomplete
 from takler.core import Task
+
+
+def test_frozen_python_trace():
+    assert sum(map(compare, frozen_cases())) == 80
 
 
 def test_shadow_cannot_execute_and_does_not_guess(monkeypatch):

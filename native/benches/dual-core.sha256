@@ -1,0 +1,9 @@
+073db424e40c75d0fce44b198d506997846e0eda95634c0141d806a436d28b84  dual.bundle
+2db576c81bdf5989fd07648c80f14ae2d85743dea4173ef2fab270686f920f83  wheels/takler-0.1.1.dev398+g2466d28a5-py3-none-any.whl
+e98d60b57635e6bb2dea1be18ceb10eb3974017f10d083ec4977c61e39eb2cd3  wheels/takler_core_native-0.1.1-cp314-cp314-linux_x86_64.whl
+40c7e1dc6a4056238b3cb9362958a8707da5cbae9c8d08ac1c876f7568f68b24  wheels/takler_summary_kernel-0.1.0-cp314-cp314-linux_x86_64.whl
+b336c70b8a21e1ac6a9301479ec84c7ce59e68779d2dfb4b0178dc7427144d15  release/old/takler-0.1.1.dev196+g16e11efc9-py3-none-any.whl
+3127873675b0f6972b8ac1c5fcab4e4f8b10241bb86136829cd2e52360d1d898  release/3.14/old/takler_summary_kernel-0.1.0-cp314-cp314-linux_x86_64.whl
+8a9a0d5697a6fa015539463fe9a0c621bc8c47b4c07168d8f67d7f2367adb743  takler/uv.lock
+8e0cfe1d27952f06a3aaac63ef5c442abad4545cde6f3de8064a601e48fb5526  takler/native/Cargo.lock
+a1e8d685d02fdc1f1e3b3aa66a0a6fa4169e3a90801f3b4068914ab3c14a7373  takler/native/tests/fixtures/chain.json
