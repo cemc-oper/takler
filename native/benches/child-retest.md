@@ -236,3 +236,55 @@ the final snapshot and query lease. The service stopped normally
 and released the listener. Keep the [interrupted attempt](#interrupted-traced-cap-003)
 and the [unmodified endurance result](checkpoint-retest.md#cap-003-endurance)
 separate from this repeat.
+
+## Repeats with the CLI repair
+
+Use the [frozen CLI installation](../tests/performance-revalidation.md#cli-startup-repair),
+[unchanged scenario settings](dispatch-retest.md#method) and the
+[receipt procedure](#method). Add `-X faulthandler` to the suite
+interpreter only, as in the [uninterrupted retry](#uninterrupted-traced-cap-003).
+Keep the unmodified [short](dispatch-retest.md#cap-002-mixed-load)
+and [long](dispatch-retest.md#cap-003-endurance) runs separate.
+
+### Short mixed run
+
+In 120.0008 s four rounds completed 16 distinct Shell attempts.
+Each emitted Init, Meter 50, Meter 100 and Complete in order.
+Every process made a single successful RPC. Both readers completed
+59 queries without retry or failure. Neither reader nor any CLI
+call overlapped the five observed publications. This leaves command
+overlap unmeasured in the short run.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 12060 | 1.410 | 2.386 | 2.581 | 26.180 | 60 | 1.166 | 2.188 | 2.401 | 2.401 |
+| Summary | 59 | 10.027 | 23.743 | 26.330 | 26.330 | 0 | — | — | — | — |
+| Full stream | 59 | 70.271 | 107.609 | 115.878 | 115.878 | 0 | — | — | — | — |
+| Child CLI | 64 | 112.084 | 154.876 | 171.614 | 171.614 | 0 | — | — | — | — |
+| Before first RPC | 64 | 88.738 | 110.737 | 118.207 | 118.207 | 0 | — | — | — | — |
+| Child RPC | 64 | 5.496 | 20.408 | 27.478 | 27.478 | 0 | — | — | — | — |
+| After last RPC | 64 | 18.284 | 32.500 | 37.443 | 37.443 | 0 | — | — | — | — |
+| Init | 16 | 147.465 | 171.614 | 171.614 | 171.614 | 0 | — | — | — | — |
+| Meter 50 | 16 | 111.747 | 119.174 | 119.174 | 119.174 | 0 | — | — | — | — |
+| Meter 100 | 16 | 111.305 | 113.849 | 113.849 | 113.849 | 0 | — | — | — | — |
+| Complete | 16 | 111.047 | 118.861 | 118.861 | 118.861 | 0 | — | — | — | — |
+
+| Read | RPCs | Reply bytes |
+| --- | ---: | ---: |
+| Summary | 59 | 6630476 |
+| Full stream | 413 | 45596392 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Traced CAP-002 | 117 | 356.15 | 3.48 | 25 | 144 | 93 | 29.91 | — | — |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Traced CAP-002 | 120 | 34 | 1 / 0 | 19 / 19 | 0 / 0 | 1 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+All seven available threshold checks passed. CLI p95 went from
+184.716 ms on the [checkpoint repair](#traced-cap-002) to 154.876 ms.
+The slowest call was an Init taking 113.543 ms before the RPC,
+25.572 ms for the RPC and 32.500 ms afterwards. The last sample
+still had 19 summaries and one query lease. This workload has no
+expiry phase. The service stopped and released the port.
