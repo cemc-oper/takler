@@ -21,6 +21,15 @@ from takler.visitor import NodeVisitor, pre_order_travel
 FIXTURE = Path(__file__).parents[2] / "tests" / "fixtures" / "python-api.json"
 
 
+def expected(*, original=False):
+    """Keep the pre-migration fixture intact when the product API grows."""
+    data = json.loads(FIXTURE.read_text())
+    if not original:
+        updates = json.loads(FIXTURE.with_name("python-service-api.json").read_text())
+        data["signatures"].update(updates)
+    return data
+
+
 class Collector(NodeVisitor):
     def __init__(self):
         self.rows = []
@@ -153,8 +162,14 @@ def exercise(bunch):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true")
+    parser.add_argument(
+        "--original", action="store_true", help="Check the pinned Python revision"
+    )
+    args = parser.parse_args()
     data = {**contract(), "example": exercise(Bunch())}
-    if parser.parse_args().write:
+    if args.write:
+        if not args.original:
+            parser.error("--write is reserved for the --original fixture")
         lines = [
             f"    {json.dumps(k)}: {json.dumps(v)}"
             for k, v in data["signatures"].items()
@@ -168,7 +183,7 @@ def main():
             + ",\n".join(lines)
             + "\n  }\n}\n"
         )
-    assert data == json.loads(FIXTURE.read_text())
+    assert data == expected(original=args.original)
     print(len(data["signatures"]), data["example"])
 
 

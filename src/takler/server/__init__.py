@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 import os
 import ssl
 import stat
@@ -8,10 +7,12 @@ from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Union, Optional
 
-from takler.exceptions import SecurityConfigError, TaklerError
+from takler.exceptions import FlowStateError, SecurityConfigError, TaklerError
 from takler.logging import configure, get_logger
 
 if TYPE_CHECKING:
+    from takler.core import Flow
+
     from .connect_config import ConnectConfig, ExceptionPolicy, SecuritySettings
 
     # Imported lazily where it is used: fastapi/uvicorn sit behind the
@@ -548,6 +549,38 @@ class TaklerServer:
                 f"{AuthMode.ENABLED.value!r} to require operator credentials"
             )
 
+    def add_flow(self, flow: "Union[Flow, str]") -> "Flow":
+        """Attach a Flow or create one by name, leaving Begin to the caller.
+
+        Returns the live Python object. Use Replace to change an existing
+        definition. A checkpoint restored at startup supersedes preloaded flows.
+        """
+        from takler.core import Flow
+
+        if not isinstance(flow, (Flow, str)):
+            raise TypeError("add_flow expects a Flow or a name")
+        name = flow if isinstance(flow, str) else flow.name
+        if self._stopped or self._startup_failed or self._shutdown_task is not None:
+            raise FlowStateError("Cannot add a Flow to a stopped server", name)
+        if self.bunch.find_flow(name) is not None:
+            raise FlowStateError(
+                f"Flow {name!r} already exists. Use Replace to change it.", name
+            )
+        return self.bunch.add_flow(flow)
+
+    async def serve(self, *, until_complete: bool = False) -> None:
+        """Start this server and run it until stopped.
+
+        With `until_complete=True`, stop when all flows are complete.
+        An empty service waits for a client to load and begin a flow.
+        This option never begins a flow or resumes a restored service.
+        """
+        if until_complete:
+            await _run_until_complete(self, check_interval=0.25, grace=0)
+        else:
+            await self.start()
+            await self.run()
+
     async def start(self):
         """
         Start services:
@@ -805,6 +838,12 @@ async def run_server_until_complete(server: TaklerServer, check_interval: int = 
     >>> asyncio.run(run_server_until_complete(server))
 
     """
+    await _run_until_complete(server, check_interval, grace=10)
+
+
+async def _run_until_complete(
+    server: TaklerServer, check_interval: float, *, grace: int
+) -> None:
     running = await start_server(server)
     completed = asyncio.create_task(wait_server_until_complete(server, check_interval))
     try:
@@ -815,14 +854,20 @@ async def run_server_until_complete(server: TaklerServer, check_interval: int = 
             await running
         else:
             await completed
-            await stop_server(server)
+            if grace:
+                await stop_server(server, grace)
+            else:
+                await server.stop()
     finally:
         completed.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await completed
-        if server._shutdown_task is None:
-            await server.stop()
-        await running
+        # A failed status read was already awaited above. Re-raising it
+        # here would skip shutdown and leave the listener alive.
+        await asyncio.gather(completed, return_exceptions=True)
+        try:
+            if server._shutdown_task is None:
+                await server.stop()
+        finally:
+            await running
 
 
 async def start_server(server: TaklerServer):
