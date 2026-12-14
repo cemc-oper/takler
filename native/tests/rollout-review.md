@@ -1,5 +1,9 @@
 # M12 rollout decision
 
+This is the original dev291 assessment. See the [M12-P10 local preview
+decision](preview-review.md) for the later CLI repair and the
+[evidence by build](../benches/performance-evidence.md) for retest results.
+
 **2026-12-13 · Keep Python as the default.** The Rust service is available
 for explicit evaluation. No production instance qualifies for a default
 switch. Large-tree event-loop delays and end-to-end child command

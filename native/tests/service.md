@@ -1,8 +1,9 @@
 # In-process service verification
 
 These tests first ran with the M10 binding. The [M12 application run](revalidation.md#behavioral-evidence)
-repeated the entry points with service API 3. See the [current rollout
-decision](rollout-review.md) before evaluating an instance.
+and [CLI repair](performance-revalidation.md#functional-checks-with-the-cli-repair)
+repeated the entry points with service API 3. See the [local preview decision](preview-review.md)
+for the tested scope and restrictions.
 
 ## Original Python example
 

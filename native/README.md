@@ -2,10 +2,13 @@
 
 The scheduler migration starts from Takler `16e11efc9b09c70f59d56f4f0bb162095216852f`. This revision is the Python behavior reference, including the optional [summary receiver](summary/README.md). Keep the reference checkout separate from development builds. When comparing implementations, record the imported package path and revision rather than assuming that a sibling checkout points at the expected version.
 
-**[M12 decision](tests/rollout-review.md) · Keep Python as the default.**
-The `rust-core` branch supports a Rust scheduler in the same Python process.
-The full service missed the event-loop and child latency targets. Evaluation
-remains opt-in. The optional Summary receiver works independently
+**[M12 local review](tests/preview-review.md) · Limited preview, Python default.**
+The `rust-core` branch supports an opt-in Rust scheduler in the same
+Python process. [Preloaded Flows](tests/service.md#original-python-example)
+and an [initially empty service](tests/service.md#initially-empty-service)
+share one `TaklerServer` API. The latest local controls met the loop and
+child latency limits. Cold starts, large assembled reads and deployment
+qualification remain open. The optional Summary receiver works independently
 in a client-only installation.
 
 The [Cargo workspace](Cargo.toml) contains `takler-core`, `takler-protocol`,
@@ -59,9 +62,13 @@ Run `TAKLER_CORE_BACKEND=python python -m native.tools.reference.shadow --captur
 
 ## Verification
 
-Start with the [rollout decision](tests/rollout-review.md) and the
-[revised release pair](tests/revalidation.md#revised-pair). The review
-covers the local Linux x86-64 host and the specified wheels.
+Start with the [preview decision and restrictions](tests/preview-review.md),
+[verified CLI repair](tests/performance-revalidation.md#cli-startup-repair)
+and [performance evidence by build](benches/performance-evidence.md).
+These results cover the specified wheels on the local Linux x86-64 host.
+
+The [first rollout review](tests/rollout-review.md) and the following
+reports document earlier builds and the comparison methods.
 
 - [Regression and coverage](tests/revalidation.md) include both Python entry
   points, both backend selections, the offline checks and first failures.
