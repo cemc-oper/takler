@@ -15,13 +15,15 @@
     $ uv sync --locked
 
 ``uv sync`` 默认安装 ``dev`` 组，其中包括 ``test`` 组、
-``tui`` / ``log`` / ``http`` extra 以及 Ruff、grpcio-tools 等开发工具。
+``server`` / ``tui`` / ``log`` / ``http`` extra 以及 Ruff、grpcio-tools 等开发工具。
 ``--locked`` 会在锁文件与 ``pyproject.toml`` 不一致时失败。
 修改依赖后运行 ``uv lock``，并一并提交 ``uv.lock``。
 
-不用 uv 时的等价物是 ``pip install -e ".[tui,log]"`` ，但请注意本仓
-库的「本地通过 == CI 通过」依赖锁文件（见下节），裸 pip 现场解析的
-环境可能与 CI 不一致。
+源码安装需要支持 Rust 2024 edition 的工具链。uv 从 ``native`` 工作区构建
+服务绑定。若工具链更新，执行
+``uv sync --locked --reinstall-package takler-core-native`` 强制重建。
+常规运行与 CI 均保留默认设置。运行 ``bash scripts/check_install_matrix.sh``
+可在独立环境检查服务、客户端、HTTP、TUI 和可选 Summary。
 
 代码风格
 --------

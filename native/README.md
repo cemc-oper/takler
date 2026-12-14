@@ -82,18 +82,22 @@ Build with `uv build --offline --wheel native/crates/takler-py`, install the mat
 
 The M1 Python replay with a two-node slice budget matched 80 steps. Across six engines, `Core.counts()` recorded 379 calls, 18,906 request bytes and 86,349 reply bytes. This includes six initial definitions, rejected commands, individual ticket exchanges and two diagnostic reads per step. Counters exclude their own reads, Python exception objects and allocator overhead. A step's tick label records order in these untimed workflows. Use explicit clock commands for calendar input.
 
-## Opt-in live scheduler
+## Live scheduler
 
-Install the matching service wheel alongside the Python package, then
-set `TAKLER_CORE_BACKEND=rust` before constructing `TaklerServer`.
+Install the matching service wheel alongside the Python package.
 [Define the Flow in the same Python program](tests/service.md#original-python-example)
 with `server.bunch.add_flow(flow)`, or start the same server empty and
 load a Flow through a client. Both paths use the existing Python API.
 
-Omitting the variable or setting it to `python` selects the Python
-scheduler. An unknown selection, missing module or incompatible service
+An unknown selection, missing module or incompatible service
 API fails before attaching the change tracker. A running instance never
 switches engines on failure.
+
+Run `bash scripts/check_install_matrix.sh` to check a pure client, a
+server, HTTP dependencies, the TUI and optional Summary in separate
+environments. Each server checks the LiveCore owner, reads a real
+snapshot and saves a checkpoint. Client-only environments must reject
+server construction. The binding tests also reject an incompatible API.
 
 Service API 3 binds one `LiveCore` to the server's Bunch. Starting empty and starting with a Python Flow use the same registration path. The Python objects retain their identities, while runtime fields, resource holders, calendar, service gates and task identities live in Rust. The host retains the extension objects, transports, permissions and job launchers. An explicit Python dependency override can control its own subtree. No synchronized mirror is replayed.
 

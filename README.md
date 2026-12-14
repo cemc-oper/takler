@@ -15,23 +15,29 @@ status from the command line or a terminal interface.
 
 ## Quick Start
 
-Install Takler with Python 3.11 or newer and start the scheduler.
+From a source checkout, use Python 3.11 or newer, uv and a Rust toolchain
+with edition 2024 support. The server runs the Rust scheduler inside Python.
+Use the [same Python API](doc/examples/getting_started/step3_start_server.py)
+to define a Flow in your program or start an empty service for a client.
 
 ```bash
-pip install takler
-takler-server
+uv sync --locked --no-default-groups --extra server
+uv run --no-sync takler-server
 ```
 
 In another terminal, verify the connection with the bundled Python client.
 
 ```bash
-takler-client-py ping
+uv run --no-sync takler-client-py ping
 ```
 
 Stop the server with `Ctrl+C`, then define and run your first workflow in the
 [getting-started tutorial](https://takler.readthedocs.io/zh-cn/latest/tutorial/getting-started/index.html).
 
-Install `takler[tui]` for the terminal interface. The Go client is available
+For [wheel installations](native/README.md#install-the-scheduler-or-just-the-client),
+select `takler[server]` with its matching binding. The base package supports
+a client without native modules. Install `takler[tui]` for the terminal
+interface. The Go client is available
 separately from [takler-client](https://github.com/cemc-oper/takler-client).
 
 ## Documentation (中文文档)

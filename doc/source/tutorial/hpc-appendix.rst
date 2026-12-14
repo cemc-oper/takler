@@ -19,19 +19,20 @@
 离线安装
 ------------
 
-在无法直接连接互联网的超算计算节点或登录节点上，需要先在有网络的机器上下载 takler 与 takler-client 的源码或发布包（压缩包形式），再通过内部文件传输方式（如 ``scp``、共享文件系统）拷贝到 HPC 环境中安装：
+在与目标平台和 Python 版本匹配的联网构建机上，使用 uv 和 Rust 在
+Takler 仓库根目录构建服务所需的 wheel，并一并下载 Python 依赖。
 
 .. code-block:: bash
 
-    # 在有网络的机器上下载
-    git clone https://github.com/cemc-oper/takler
-    git clone https://github.com/cemc-oper/takler-client
+    python scripts/build_wheels.py ../wheels --without-summary
+    wheel=$(find ../wheels -name 'takler-*.whl' -print -quit)
+    python -m pip download --only-binary=:all: --find-links ../wheels -d ../wheels "${wheel}[server]"
 
-    # 打包后传输到 HPC 环境，再在 HPC 环境中执行
-    cd takler && pip install .
-    cd takler-client && make
+    # 将整个 wheels 目录传输到目标机后，在已激活的虚拟环境中执行
+    python -m pip install --no-index --find-links ./wheels 'takler[server]'
 
-安装完成后，后续步骤与教程正文一致。
+若脚本使用 Go 客户端，另行准备相应平台的 ``takler_client``。
+上述步骤是离线安装方法，实际集群作业仍需在目标环境验证。
 
 作业调度系统集成
 --------------------
