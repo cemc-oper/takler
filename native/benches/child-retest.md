@@ -288,3 +288,38 @@ The slowest call was an Init taking 113.543 ms before the RPC,
 25.572 ms for the RPC and 32.500 ms afterwards. The last sample
 still had 19 summaries and one query lease. This workload has no
 expiry phase. The service stopped and released the port.
+
+### Interrupted long run with the CLI repair
+
+The first traced attempt on the CLI repair ended with exit 139 after
+221 complete rounds. Its report stayed at `running`. Keep this failure
+separate from the [unmodified run](dispatch-retest.md#cap-003-endurance).
+The suite interpreter's fault dump showed the observer thread in
+`harness/jobs.py` evaluating `path.stem` on a PID file. The Python
+stack continued through `pathlib._parse_path` and `str.split`.
+Local symbols mapped the native stack to CPython's Unicode split
+and a libc copy routine. This narrows the location of the fault.
+The underlying cause of the signal is unknown. The separate server
+was still running and accepting calls.
+
+The last completed round ended at 6,614.157 seconds. The available
+records verified 884 distinct attempts with four ordered commands
+each. A further four Init calls reached the live service for the next
+round. Count all 3,540 calls for the partial timings and exclude the
+last four attempts from the completion count. Each process had one
+successful RPC. The observer had recorded 330 publications, 3,249
+summaries, 3,251 full streams and 44 cancelled slow reads.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Partial CLI | 3540 | 113.917 | 152.223 | 172.847 | 214.043 | 38 | 115.733 | 149.565 | 154.871 | 154.871 |
+| Summary | 3249 | 9.335 | 17.917 | 22.560 | 45.164 | 20 | 10.818 | 14.442 | 16.138 | 16.138 |
+| Full stream | 3251 | 76.265 | 98.336 | 108.404 | 160.061 | 39 | 75.329 | 96.930 | 115.242 | 115.242 |
+| Slow reader | 44 | 2018.092 | 2027.241 | 2039.625 | 2039.625 | 5 | 2015.238 | 2019.897 | 2019.897 | 2019.897 |
+
+After verifying ownership, released the four remaining jobs through
+the run's stop file. Confirmed their exit before sending SIGTERM
+to the server. The final checkpoint completed, the two helper
+processes exited and the listener closed. This was manual cleanup.
+The suite could not complete its process audit or the settling and
+growth checks. None of these partial timings qualify the long run.
