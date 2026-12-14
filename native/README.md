@@ -111,7 +111,8 @@ Run `TAKLER_CORE_BACKEND=python python -m native.tools.reference.shadow --captur
 
 ## Verification
 
-Start with the [preview decision and restrictions](tests/preview-review.md),
+Start with the [default service checks](tests/default-core.md).
+For historical comparison see the [preview decision and restrictions](tests/preview-review.md),
 [verified CLI repair](tests/performance-revalidation.md#cli-startup-repair)
 and [performance evidence by build](benches/performance-evidence.md).
 These results cover the specified wheels on the local Linux x86-64 host.

@@ -102,10 +102,8 @@ async def run(root, port, stage, backend):
     assert sys.flags.isolated and Path(takler.__file__).is_relative_to(sys.prefix)
     print("Release", sys.version.split()[0], version("takler"), backend, flush=True)
     rust = backend == "rust"
-    if rust:
-        os.environ["TAKLER_CORE_BACKEND"] = "rust"
-    else:
-        os.environ.pop("TAKLER_CORE_BACKEND", None)
+    # Exercise each installed version's default and check the actual owner below.
+    os.environ.pop("TAKLER_CORE_BACKEND", None)
     # Before the first accepted write, even the graceful final save stays on a copy.
     state = root / "staging" if stage in {"before", "backup", "corrupt"} else root
     checkpoint = state / "state.check"

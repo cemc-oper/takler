@@ -129,11 +129,11 @@ def main():
     ):
         with tempfile.TemporaryDirectory() as folder:
             env = {**os.environ, "PYTHONPATH": folder}
+            env.pop("TAKLER_CORE_BACKEND", None)
             if server == "reference":
-                env.pop("TAKLER_CORE_BACKEND", None)
                 with ZipFile(args.reference) as archive:
                     archive.extractall(folder)
-            else:
+            elif server == "python":
                 env["TAKLER_CORE_BACKEND"] = server
             if receiver != "python":
                 with ZipFile(

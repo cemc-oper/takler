@@ -8,7 +8,8 @@ import sys
 
 
 def main():
-    os.environ["TAKLER_CORE_BACKEND"] = "rust"
+    if "TAKLER_CORE_BACKEND" in os.environ:
+        raise RuntimeError("the default-owner check requires an unset backend")
     import takler
     import takler_core_native as native
     import takler_summary_kernel as summary

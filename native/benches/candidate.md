@@ -54,8 +54,9 @@ The harness scrubs inherited service variables. Only in this disposable
 environment replace the `bin/takler-server` entry with a shell wrapper that
 executes the absolute environment Python with `-IB`, the absolute path to
 [candidate.py](candidate.py), optional `--sample` for capacity and `"$@"`.
-It records the service's actual selection at construction and rejects any
-other owner. The preflight found the installed application and the
+The M13 launcher requires an unset backend and checks the service's actual
+selection at construction. Use the launcher from the corresponding revision
+to reproduce older opt-in runs. The M12 preflight found the installed application and the
 `takler_core_native/takler_core_native.cpython-314-x86_64-linux-gnu.so` and
 `takler_summary_kernel/takler_summary_kernel.cpython-314-x86_64-linux-gnu.so`
 libraries under `m12-suite/lib/python3.14/site-packages`. Require service
