@@ -31,7 +31,8 @@ import time
 import tempfile
 import shutil
 from datetime import datetime
-from typing import Callable, List, Optional, TypeVar, Union
+from functools import cached_property
+from typing import TYPE_CHECKING, Callable, List, Optional, TypeVar, Union
 
 from takler.client.credentials import (
     resolve_ca_file,
@@ -42,19 +43,20 @@ from takler.client.grpc_transport import (
     SSL_TARGET_NAME_OVERRIDE_OPTION,
     build_channel_credentials,
 )
-from takler.protocol.commands import BatchResponse
 from takler.client.retry import DEFAULT_SINGLE_TIMEOUT
 from takler.client.transport import (
     ClientTransport,
     build_client_transport,
     resolve_transport,
 )
-from takler.client.query_client import QueryClient, QuerySnapshot, print_query_show
 from takler.constant import DEFAULT_HOST, DEFAULT_PORT
 from takler.exceptions import QueryResponseError
-from takler.protocol.commands import Command
+from takler.protocol.names import Command
 from takler.protocol.error_code import error_name_for_code
-from takler.server.connect_config import ConnectConfig
+
+if TYPE_CHECKING:
+    from takler.server.connect_config import ConnectConfig
+    from takler.client.query_client import QueryClient, QuerySnapshot
 
 __all__ = [
     "SSL_TARGET_NAME_OVERRIDE_OPTION",
@@ -168,7 +170,12 @@ class TaklerServiceClient:
                 secret_file=resolve_secret_file(secret_file, connect_config),
             )
         self.transport: ClientTransport = transport
-        self.query_client = QueryClient(transport)
+
+    @cached_property
+    def query_client(self) -> QueryClient:
+        from takler.client.query_client import QueryClient
+
+        return QueryClient(self.transport)
 
     # Address and TLS knobs delegate to the transport, so the long-standing
     # attribute surface stays valid -- and stays writable, which is what the
@@ -300,6 +307,8 @@ class TaklerServiceClient:
         nothing; the classification name is readable both for humans and for
         scripts that grep the output.
         """
+        from takler.protocol.commands import BatchResponse
+
         if isinstance(response, BatchResponse):
             for item in response.results:
                 print(
@@ -309,6 +318,11 @@ class TaklerServiceClient:
         print(f"received: {error_name_for_code(response.flag)}")
 
     # Child command -------------------------------------------------
+
+    def _send_child(self, command, payload):
+        response = self.transport.call(command, payload)
+        self._print_response(response)
+        return response
 
     def init(self, node_path: str, task_id: str, attempt_id: str = ""):
         self._check_attempt_id(attempt_id)
@@ -320,12 +334,10 @@ class TaklerServiceClient:
 
     def run_command_init(self, node_path: str, task_id: str, attempt_id: str = ""):
         self._check_attempt_id(attempt_id)
-        response = self.transport.call(
+        return self._send_child(
             Command.INIT,
             {"node_path": node_path, "task_id": task_id, "attempt_id": attempt_id},
         )
-        self._print_response(response)
-        return response
 
     @staticmethod
     def _check_attempt_id(attempt_id: str) -> None:
@@ -349,12 +361,10 @@ class TaklerServiceClient:
 
     def run_command_complete(self, node_path: str, attempt_id: str = ""):
         self._check_attempt_id(attempt_id)
-        response = self.transport.call(
+        return self._send_child(
             Command.COMPLETE,
             {"node_path": node_path, "attempt_id": attempt_id},
         )
-        self._print_response(response)
-        return response
 
     def abort(self, node_path: str, reason: str, attempt_id: str = ""):
         self._check_attempt_id(attempt_id)
@@ -366,12 +376,10 @@ class TaklerServiceClient:
 
     def run_command_abort(self, node_path: str, reason: str, attempt_id: str = ""):
         self._check_attempt_id(attempt_id)
-        response = self.transport.call(
+        return self._send_child(
             Command.ABORT,
             {"node_path": node_path, "reason": reason, "attempt_id": attempt_id},
         )
-        self._print_response(response)
-        return response
 
     def event(
         self,
@@ -398,7 +406,7 @@ class TaklerServiceClient:
         source_task_path: str = "",
     ):
         self._check_attempt_id(attempt_id)
-        response = self.transport.call(
+        return self._send_child(
             Command.EVENT,
             {
                 "node_path": node_path,
@@ -407,8 +415,6 @@ class TaklerServiceClient:
                 "source_task_path": source_task_path or node_path,
             },
         )
-        self._print_response(response)
-        return response
 
     def meter(
         self,
@@ -438,7 +444,7 @@ class TaklerServiceClient:
         source_task_path: str = "",
     ):
         self._check_attempt_id(attempt_id)
-        response = self.transport.call(
+        return self._send_child(
             Command.METER,
             {
                 "node_path": node_path,
@@ -448,8 +454,6 @@ class TaklerServiceClient:
                 "source_task_path": source_task_path or node_path,
             },
         )
-        self._print_response(response)
-        return response
 
     # Control command ----------------------------------------------------
 
@@ -745,6 +749,8 @@ class TaklerServiceClient:
         with tempfile.SpooledTemporaryFile(
             max_size=1_048_576, mode="w+t", encoding="utf-8"
         ) as output:
+            from takler.client.query_client import print_query_show
+
             print_query_show(
                 snapshot,
                 self.run_query_detail,
@@ -808,4 +814,19 @@ class TaklerServiceClient:
 
         for task in response.coroutines:
             print(f"{task.name}\t{task.description}")
+        return response
+
+
+class _ConsoleClient(TaklerServiceClient):
+    """The CLI consumes a child receipt once and never exposes it to callers."""
+
+    def _send_child(self, command, payload):
+        from takler.client.grpc_transport import GrpcTransport
+
+        if type(self.transport) is not GrpcTransport:
+            return super()._send_child(command, payload)
+        # The generated ServiceResponse already has a typed flag and message.
+        # Reuse the exact request, metadata, channel and retry path of call().
+        response = self.transport._exchange(command, payload)
+        print(f"received: {error_name_for_code(response.flag)}")
         return response

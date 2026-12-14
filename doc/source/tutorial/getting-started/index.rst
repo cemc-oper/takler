@@ -10,7 +10,7 @@
 
 本教程使用 takler 项目的两个软件包：
 
-* `takler <https://github.com/cemc-oper/takler>`_：takler 核心项目 (Python)，用于创建工作流并运行 takler 服务
+* `takler <https://github.com/cemc-oper/takler>`_ 提供 Python API 和同进程 Rust 调度核心，用于创建工作流并运行 takler 服务
 * `takler-client <https://github.com/cemc-oper/takler-client>`_：takler 命令行客户端 (Golang)，用于与 takler 服务进行交互
 
 本教程的客户端命令同时给出两种写法：Go 客户端 ``takler_client`` 与 Python 客户端
@@ -20,15 +20,18 @@
 ^^^^^^^^^^^^^^^^^^^^^^
 
 安装 `Python 环境 <https://www.python.org/downloads/>`_ (要求 3.11 及以上版本)，
-下载最新代码并安装，建议为 takler 创建单独的虚拟环境或 conda 环境。
+准备 uv 和支持 Rust 2024 edition 的工具链。从开发版源码安装时，uv 会创建独立的虚拟环境。
 
 .. code-block:: bash
 
     git clone https://github.com/cemc-oper/takler
     cd takler
-    pip install .
+    uv sync --locked --no-default-groups --extra server
+    source .venv/bin/activate
 
 安装完成后即可使用 Python 客户端 ``takler-client-py``。
+Python 创建 ``TaklerServer`` 时会在进程内创建调度核心。预先添加 Flow 与
+先启动空服务再由客户端加载使用同一个 API。无需配置后端或管理额外的 Rust 进程。
 
 安装 takler 客户端（可选，Go 版本）
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

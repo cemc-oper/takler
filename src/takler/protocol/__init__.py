@@ -7,40 +7,7 @@ transports -- gRPC and HTTP -- and both sides -- server and client -- are
 built against. See the module docstrings for the layering rules.
 """
 
-from takler.protocol.commands import (
-    REQUEST_TYPE_BY_COMMAND,
-    RESPONSE_TYPE_BY_COMMAND,
-    AbortCommand,
-    BeginCommand,
-    ChildCommand,
-    Command,
-    CompleteCommand,
-    Coroutine,
-    CoroutineRequest,
-    CoroutineResponse,
-    DepType,
-    EventCommand,
-    ForceCommand,
-    ForceState,
-    FreeDepCommand,
-    InitCommand,
-    LoadCommand,
-    ReplaceCommand,
-    MeterCommand,
-    NodePathsCommand,
-    PingRequest,
-    PingResponse,
-    ProtocolModel,
-    RequeueCommand,
-    ResumeCommand,
-    RunCommand,
-    ServiceResponse,
-    BatchResponse,
-    BatchItemResult,
-    BATCH_COMMANDS,
-    SuspendCommand,
-)
-from takler.protocol.envelope import PROTOCOL_VERSION, AuthInfo, Envelope
+from .names import Command
 
 __all__ = [
     "PROTOCOL_VERSION",
@@ -78,3 +45,20 @@ __all__ = [
     "AuthInfo",
     "Envelope",
 ]
+
+
+def __getattr__(name):
+    """Leave the request and envelope models unloaded until needed."""
+    if name not in __all__:
+        raise AttributeError(name)
+    if name in {"PROTOCOL_VERSION", "AuthInfo", "Envelope"}:
+        from . import envelope as source
+    else:
+        from . import commands as source
+    value = getattr(source, name)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))

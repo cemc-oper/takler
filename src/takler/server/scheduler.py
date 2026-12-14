@@ -46,6 +46,7 @@ from takler.server.batch import batch_targets
 from takler.server.run_effect import initialize as _initialize_run_effect
 from takler.server.zombie import ChildAction, ZombieDetector
 from takler.server.query_changes import QueryChanges
+from takler.server.core_backend import select_backend
 
 
 logger = get_logger("server.scheduler")
@@ -81,8 +82,11 @@ class Scheduler:
         zombie_detector: Optional[ZombieDetector] = None,
         query_redacted_parameters: tuple[str, ...] = (),
     ):
+        self.core_backend = select_backend(bunch)
         self.query_redacted_parameters = query_redacted_parameters
         self.query_state_lock = asyncio.Lock()
+        self.slice_nodes = FLOW_SCAN_SLICE_NODES
+        self._initial_load = asyncio.Lock()
         self.query_revision = 0
         self.query_changes = QueryChanges()
         bunch._query_tracker = self.query_changes
@@ -97,6 +101,7 @@ class Scheduler:
 
         self.version_store = VersionStore(
             bunch,
+            native_version=getattr(self.core_backend.native, "PublicVersion", None),
             status_provider=lambda: self.server_status_response().model_dump(),
             redacted_parameters=query_redacted_parameters,
             state_version=self.query_changes.revision,
@@ -108,6 +113,8 @@ class Scheduler:
         self.command_queue: Queue = Queue(maxsize=128)
         self.should_stop: bool = False
         self._stop_event = asyncio.Event()
+        self._idle = asyncio.Event()
+        self._idle.set()
         # Exception-handling policy and fatal-shutdown trigger are threaded in
         # from ``TaklerServer`` (task 3.2). They are stored here so the main
         # loop can consult them once the per-flow exception boundary lands in
@@ -132,8 +139,14 @@ class Scheduler:
         """
         Start main loop.
         """
-        await self.main_loop()
-        await self.shutdown()
+        if not self._idle.is_set():
+            raise FlowStateError("scheduler is already running")
+        self._idle.clear()
+        try:
+            await self.main_loop()
+        finally:
+            await self.shutdown()
+            self._idle.set()
 
     async def shutdown(self):
         """
@@ -180,9 +193,11 @@ class Scheduler:
                         try:
                             slice_started = time.monotonic()
                             complete = False
-                            for _ in range(FLOW_SCAN_SLICE_NODES):
+                            remaining = self.slice_nodes
+                            while remaining > 0:
+                                self.core_backend.budget = remaining
                                 try:
-                                    next(steps)
+                                    remaining -= next(steps) or 1
                                 except StopIteration:
                                     complete = True
                                     break
@@ -262,14 +277,15 @@ class Scheduler:
         """
         logger.info("scheduler shutting down...")
         self.begin_shutdown()
+        if self._idle.is_set():
+            return
         self.should_stop = True
         # Wake only once the loop can exit. On Python 3.12+, wait_for on
         # an already-set Event does not yield; waking earlier would spin
         # and prevent the transport shutdown task from reaching stop().
         self._stop_event.set()
 
-        while self.should_stop:
-            await asyncio.sleep(0.1)
+        await self._idle.wait()
         logger.info("scheduler shutting down...done")
 
     def _trigger_fatal_shutdown(self):
@@ -284,6 +300,13 @@ class Scheduler:
             self.fatal_shutdown()
 
     def _process_flow(self, name: str, flow: Flow, time_now: datetime.datetime):
+        if self.core_backend.native is not None:
+            for _ in self._flow_work(name, flow, time_now):
+                pass
+            return
+        self._process_python_flow(name, flow, time_now)
+
+    def _process_python_flow(self, name: str, flow: Flow, time_now: datetime.datetime):
         """Process a single flow: update its calendar and resolve dependencies.
 
         This encapsulates the per-flow work that was previously spread across
@@ -327,6 +350,9 @@ class Scheduler:
         flow.resolve_dependencies()
 
     def _flow_work(self, name: str, flow: Flow, time_now: datetime.datetime):
+        return self.core_backend.flow_work(self, name, flow, time_now)
+
+    def _python_flow_work(self, name: str, flow: Flow, time_now: datetime.datetime):
         """Visit built-in flow nodes incrementally on the single writer.
 
         Extension overrides keep their existing synchronous contract. A hook
@@ -513,11 +539,21 @@ class Scheduler:
     def _guard_attempt(self, node: Task, attempt_id: str) -> None:
         """Reject stale or finished reports before zombie policy can fob/adopt them."""
         self._validate_attempt_id(attempt_id)
-        if (
-            self.bunch.find_node(node.node_path) is not node
-            or node.attempt_id != attempt_id
-            or node.state.node_status not in (NodeStatus.submitted, NodeStatus.active)
-        ):
+        attached = self.bunch.find_node(node.node_path) is node
+        if self.core_backend.native is not None:
+            ref = node._native() if attached else None
+            accepted = (
+                ref is not None
+                and ref.tree is self.core_backend.tree
+                and ref.tree.core.accepts(ref.index, attempt_id)
+            )
+        else:
+            accepted = (
+                attached
+                and node.attempt_id == attempt_id
+                and node.state.node_status in (NodeStatus.submitted, NodeStatus.active)
+            )
+        if not accepted:
             raise AttemptMismatchError(f"attempt_mismatch: {node.node_path}")
 
     def _guard_child_target(
@@ -1066,7 +1102,12 @@ class Scheduler:
         # unresolved external submission in a later one.
         from takler.serialization.builder import walk
 
-        if any(
+        # Each ordinary native begin preflights the full subtree before
+        # changing any state. Avoid reading every task again through PyO3.
+        native_begin = self.core_backend.native is not None and all(
+            type(flow) is Flow and "begin" not in vars(flow) for flow in flows
+        )
+        if not native_begin and any(
             isinstance(node, Task) and node.submission_unknown_reason is not None
             for flow in flows
             for node in walk(flow)

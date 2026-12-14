@@ -7,8 +7,10 @@ revision or a Task type check cannot certify this operation.
 
 from types import MethodType
 import sys
+import inspect
 
 from takler.core import Bunch, Flow, NodeContainer, Task
+from takler.core._fields import Field
 from takler.core._run_effect import CORE_CLASSES, CORE_HELPERS
 from takler._run_effect import class_members as _methods, stamp as _stamp
 from takler.core.bunch import ServerState, ServerConfig
@@ -47,7 +49,16 @@ _RUNTIME = (
 )
 _NODE_TYPES = (Bunch, Flow, NodeContainer, Task)
 _CLASSES = {**CORE_CLASSES, **registry_module._RUN_EFFECT_CLASSES}
-_OVERRIDES = {cls: frozenset(members) for cls, members in _CLASSES.items()}
+# Builder data slots live in instance dictionaries until registration.
+# They are data descriptors and cannot be overridden by an instance value.
+_OVERRIDES = {
+    cls: frozenset(
+        name
+        for name in members
+        if type(inspect.getattr_static(cls, name, None)) is not Field
+    )
+    for cls, members in _CLASSES.items()
+}
 _SCHEDULER = None
 _HELPERS = ()
 
@@ -167,7 +178,7 @@ class RunEffect:
         # Immutable values of the ENTIRE serialized write set. No query hints,
         # serializers, mutable aliases or revision counters are used as evidence.
         return (
-            tuple(vars(self.target)[name] for name in _RUNTIME),
+            tuple(getattr(self.target, name) for name in _RUNTIME),
             tuple(node.state.node_status for node in (self.target, *self.ancestors)),
             # Generated parameters can also be aliased from public parameters
             # on unrelated nodes. Track their values even across those aliases.
@@ -176,6 +187,81 @@ class RunEffect:
 
     def effect(self):
         return "none" if self.current() == self.before else "partial"
+
+
+class NativeEffect:
+    """A builtin control executes one native command with a change journal."""
+
+    def __init__(self, tree):
+        self.tree = tree
+        self.serial = tree.serial
+
+    def effect(self):
+        return "none" if self.tree.serial == self.serial else "partial"
+
+
+def controlled_native(scheduler, target, operation):
+    if type(scheduler) is not _SCHEDULER or type(target) is not str:
+        return None
+    tree = getattr(scheduler.bunch, "_native_tree", None)
+    if tree is None or tree.dirty or tree.closed or tree.quarantined:
+        return None
+    # Restrict the proof to commands that never delegate to descendant
+    # methods. In particular RUN, recursive requeue and FORCE still have
+    # their existing extension and partial-effect semantics.
+    for cls in (
+        Bunch,
+        Flow,
+        NodeContainer,
+        Task,
+        QueryChanges,
+        VersionStore,
+        _SCHEDULER,
+    ):
+        actual = {name: _stamp(value) for name, value in _methods(cls).items()}
+        expected = _CLASSES[cls]
+        if cls is _SCHEDULER:
+            # Begin, Suspend and Resume never enter the scheduling loop
+            # or scan work. Observers of those methods cannot affect this
+            # synchronous command. RUN still uses the full fingerprint.
+            expected = expected.copy()
+            for name in ("run", "_flow_work"):
+                actual.pop(name, None)
+                expected.pop(name, None)
+            if not vars(scheduler).keys().isdisjoint(expected):
+                return None
+        if actual != expected:
+            return None
+    if not _plain(scheduler.bunch, Bunch) or not _builtin_registry(
+        scheduler.version_store.registry
+    ):
+        return None
+    tracker, store = scheduler.query_changes, scheduler.version_store
+    if (
+        tracker is not scheduler.bunch._query_tracker
+        or not _plain(tracker, QueryChanges)
+        or not _plain(store, VersionStore)
+    ):
+        return None
+    for callback, function in (
+        (tracker.on_mark, VersionStore.note),
+        (tracker.on_commit, VersionStore.enqueue),
+    ):
+        if (
+            type(callback) is not MethodType
+            or callback.__self__ is not store
+            or callback.__func__ is not function
+        ):
+            return None
+    node = scheduler.bunch.find_node(target)
+    if type(node) not in (Flow, NodeContainer, Task) or not _plain(node, type(node)):
+        return None
+    if operation == "run_command_begin" and type(node) is not Flow:
+        return None
+    ref = vars(node).get("_native_ref")
+    if ref is None or ref.tree is not tree or ref.resolve() is not node:
+        return None
+    return NativeEffect(tree)
 
 
 def controlled_run(scheduler, target):
@@ -320,7 +406,9 @@ def controlled_run(scheduler, target):
         node = node.parent
     if not ancestors or type(ancestors[-1]) is not Flow:
         return None
-    if any(type(vars(found)[name]) not in (str, int, type(None)) for name in _RUNTIME):
+    if any(
+        type(getattr(found, name)) not in (str, int, type(None)) for name in _RUNTIME
+    ):
         return None
     generated = found.generated_parameters
     if (

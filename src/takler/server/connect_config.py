@@ -7,6 +7,7 @@ from typing import Mapping, Optional, Union
 import yaml
 from pydantic import BaseModel, Field as _Field
 
+from takler.constant import TAKLER_CONNECT_FILE as TAKLER_CONNECT_FILE
 from takler.logging import get_logger
 
 
@@ -14,7 +15,6 @@ logger = get_logger("server.config")
 
 
 # Environment variable names recognized by the server configuration.
-TAKLER_CONNECT_FILE = "TAKLER_CONNECT_FILE"
 TAKLER_EXCEPTION_POLICY = "TAKLER_EXCEPTION_POLICY"
 # Security related environment variables (Requirement 3.7).
 TAKLER_AUTH_MODE = "TAKLER_AUTH_MODE"

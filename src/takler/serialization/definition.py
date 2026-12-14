@@ -1,5 +1,7 @@
 """Read-only, allowlisted projection of builtins into a pure definition."""
 
+from pathlib import PurePath
+
 from takler.core import Bunch, Flow, NodeStatus
 from takler.core.repeat import RepeatDate
 from takler.tasks.shell.shell_script_task import ShellScriptTask
@@ -19,6 +21,20 @@ from .registry import (
 )
 
 
+def _parameters(node):
+    """A local builder accepts paths while the v1 document stores strings."""
+    result = []
+    for parameter in node.user_parameters.values():
+        value = parameter.value
+        result.append(
+            dict(
+                name=parameter.name,
+                value=str(value) if isinstance(value, PurePath) else value,
+            )
+        )
+    return result
+
+
 def _project(node, path, *, checkpoint_root=False, recurse=True):
     entry = get_registry().by_type(type(node))
     type_id = entry.type_id
@@ -26,9 +42,7 @@ def _project(node, path, *, checkpoint_root=False, recurse=True):
     result = dict(
         type_id=type_id,
         name=node.name,
-        user_parameters=[
-            dict(name=p.name, value=p.value) for p in node.user_parameters.values()
-        ],
+        user_parameters=_parameters(node),
     )
     if not type_id.startswith("takler."):
         result["type_data"] = entry.definition_schema.model_validate(

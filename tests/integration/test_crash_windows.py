@@ -16,6 +16,7 @@ from uuid import uuid4
 import pytest
 
 from takler.client.service_client import TaklerServiceClient
+from tests.integration.helpers.crash_server import publish_barrier
 
 
 pytestmark = [
@@ -99,14 +100,14 @@ class CrashServer:
     def barrier(self, operation):
         self.sequence += 1
         name = f"{self.sequence:04d}.json"
-        (self.work / "commands" / name).write_text(
-            json.dumps({"operation": operation}), encoding="utf-8"
-        )
+        publish_barrier(self.work / "commands" / name, {"operation": operation})
         ack = self.work / "acks" / name
         _wait_until(lambda: ack.exists() or self.process.poll() is not None)
         if not ack.exists():
             raise AssertionError((self.work / "server.log").read_text())
-        return json.loads(ack.read_text(encoding="utf-8"))["success"]
+        response = json.loads(ack.read_text(encoding="utf-8"))
+        assert response["operation"] == operation
+        return response["success"]
 
     def client(self, transport="grpc"):
         return TaklerServiceClient(
@@ -194,6 +195,22 @@ def _assert_recovered(server, expected_state, count):
     assert server.submissions() == count
     time.sleep(0.15)
     assert server.submissions() == count
+
+
+def test_barrier_is_invisible_until_json_is_complete(tmp_path, monkeypatch):
+    target = tmp_path / "0001.json"
+    payload = {"operation": "checkpoint", "success": True}
+    write_text = Path.write_text
+
+    def interrupted_write(path, text, **kwargs):
+        write_text(path, "", **kwargs)
+        assert not target.exists()
+        return write_text(path, text, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", interrupted_write)
+    publish_barrier(target, payload)
+    assert json.loads(target.read_text(encoding="utf-8")) == payload
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def test_queued_snapshot_then_external_submit_and_lost_log(crashed_server, go_binary):

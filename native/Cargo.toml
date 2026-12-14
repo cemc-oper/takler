@@ -1,0 +1,19 @@
+[workspace]
+members = ["crates/takler-core", "summary", "crates/takler-protocol", "crates/takler-query", "crates/takler-py"]
+default-members = ["crates/takler-core"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+pyo3 = { version = "=0.27.2", features = ["extension-module"] }
+serde = "=1.0.228"
+serde_json = { version = "=1.0.145", features = ["preserve_order"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"

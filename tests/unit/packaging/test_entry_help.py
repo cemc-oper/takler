@@ -1,12 +1,8 @@
 """``--help`` tests for the three console entry points.
 
-The console scripts declared in ``pyproject.toml`` are checked here through the
-objects they point at (``takler.client.cli:app``, ``takler.server.cli:main`` and
-``takler.tui.__main__:app``), not through executables found on ``PATH``: a test
-run inside a source checkout has no guarantee that the installed scripts belong
-to the interpreter running the tests, and spawning three processes to print help
-text buys nothing. ``typer``'s ``CliRunner`` drives the same click command tree
-the console script would build, in process.
+These checks drive the Typer command trees used for help. The client
+console and module entry points both delegate help to takler.client.cli.app.
+The console dispatch tests separately exercise job script invocation.
 
 Two things are asserted beyond "exit code is 0":
 
@@ -277,7 +273,7 @@ def test_tui_entry_is_the_module_entry_point():
 
 
 def test_module_entry_is_the_client_cli_app():
-    """``python -m takler.client`` runs the very same Typer app as the script."""
+    """The module entry keeps the same Typer application for help and commands."""
     import takler.client.__main__ as client_main
     from takler.client.cli import app
 

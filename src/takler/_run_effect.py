@@ -10,7 +10,14 @@ def class_members(cls):
         if base is not object
         for name, value in vars(base).items()
         # Reading __annotations__ can create an empty dictionary on the class.
-        if not (name == "__annotations__" and type(value) is dict and not value)
+        # CPython 3.14 also materializes an empty cache and a null lazy
+        # annotator. Never inspect the truth value of extension objects.
+        if not (
+            name in ("__annotations__", "__annotations_cache__")
+            and type(value) is dict
+            and not value
+        )
+        if not (name == "__annotate_func__" and value is None)
         # copyreg caches slot discovery on ordinary classes during deepcopy.
         if not (
             name == "__slotnames__"

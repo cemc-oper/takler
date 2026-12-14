@@ -1,0 +1,424 @@
+"""Instance-local registration and publication of Python object handles."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import weakref
+
+from takler.core import HaltCause, NodeStatus
+from takler.core import task_node as hooks
+from takler.core._fields import LIMIT
+from takler.exceptions import FlowStateError, UnsupportedValueError
+
+from .builder import Layout
+from .fields import bind, capture, components, detach
+
+
+class RegistryOwner:
+    """A prepared, unpublished set of handles can move as one unit."""
+
+    __slots__ = ("target",)
+
+    def __init__(self, tree):
+        self.target = weakref.ref(tree)
+
+    def __call__(self):
+        return self.target()
+
+
+@dataclass(frozen=True, slots=True)
+class Reference:
+    owner: RegistryOwner
+    index: int
+    pos: int = 0
+
+    @property
+    def tree(self):
+        tree = self.owner()
+        if tree is None or tree.closed:
+            raise RuntimeError("detached node")
+        return tree
+
+    def command(self, operation, **args):
+        self.resolve()
+        try:
+            return self.tree.core.command(self.index, operation, **args)
+        except RuntimeError as exc:
+            if str(exc) == "unresolved submission":
+                raise FlowStateError(
+                    "unknown external submission requires operator verification"
+                ) from None
+            raise FlowStateError(str(exc)) from None
+        finally:
+            self.tree.publish()
+
+    def run(self):
+        task = self.resolve()
+        tree = self.tree
+        core = tree.core
+        if not core.ready(self.index):
+            if task.unresolved_limits_up():
+                raise FlowStateError("task has unresolved in-limit reference")
+            raise FlowStateError("task limit has no capacity")
+        flow = task.get_flow()
+        if flow.definition_generation is None:
+            flow.ensure_definition_generation()
+        generation = flow.definition_generation
+        try:
+            serial = core.prepare(
+                self.index,
+                generation,
+                str(hooks.uuid4()),
+                hooks.secrets.token_urlsafe(32),
+            )
+        except RuntimeError as exc:
+            raise FlowStateError(str(exc)) from None
+        rollback = False
+        try:
+            # The private fields already contain the provisional attempt.
+            # All Python calls below run without an outstanding Rust borrow.
+            index = tree.bunch._artifact_path_index
+            if index is not None and not index.matches(task):
+                tree.bunch._artifact_path_index = None
+            task.update_generated_parameters()
+            task._run_identity_prepared = True
+            try:
+                hooks._synchronous_result(task.before_run())
+                task._require_running()
+                if not core.ready(self.index):
+                    raise FlowStateError("task limit has no capacity")
+                try:
+                    core.authorize(self.index, serial)
+                except RuntimeError as exc:
+                    raise FlowStateError(str(exc)) from None
+            except FlowStateError:
+                rollback = True
+                raise
+            finally:
+                task._run_identity_prepared = False
+            if not hooks._synchronous_result(task.do_run()):
+                return False
+            hooks._synchronous_result(task.after_run())
+            return True
+        except UnsupportedValueError:
+            rollback = True
+            raise
+        finally:
+            # An inline completion may already have settled this ticket and
+            # started another task. Never cancel a different preparation.
+            core.release(self.index, serial, rollback)
+            if rollback:
+                tree.bunch._artifact_path_index = None
+            tree.publish()
+
+    def report(self, kind, detail=""):
+        task = self.resolve()
+        tree = self.tree
+        now = hooks.datetime.now(hooks.timezone.utc).isoformat()
+        if kind == "abort" and tree.core.pending():
+            task.ended_at = now
+            if tree.core.settled(self.index, detail):
+                tree.publish()
+                return True
+        if (
+            task.state.node_status not in (NodeStatus.submitted, NodeStatus.active)
+            or not task.attempt_id
+            or not task.definition_generation
+        ):
+            return False
+        tree.core.report(
+            self.index, task.definition_generation, task.attempt_id, kind, detail, now
+        )
+        if "_submission_token" in vars(task) and kind != "init":
+            task._submission_token = None
+        tree.publish()
+        return True
+
+    def resolve(self):
+        tree = self.tree
+        if self.index >= len(tree.nodes):
+            raise RuntimeError("detached node")
+        node = tree.nodes[self.index]
+        if vars(node).get("_native_ref") is not self:
+            raise RuntimeError("detached node")
+        return node
+
+
+@dataclass(slots=True)
+class Registration:
+    prior: object
+    serial: int
+    core: object
+    layout: Layout
+    components: list
+    seen: set
+
+
+class LiveTree:
+    """Stage every fallible operation before publishing a complete registry.
+
+    Layout is temporary. The registry holds only original objects in native
+    preorder. A chain of edits after add_flow(name) is batched until the
+    next operation that needs the updated definition.
+    """
+
+    def __init__(self, bunch, native):
+        if getattr(bunch, "_native_tree", None) is not None:
+            raise ValueError("Bunch already has an owner")
+        self.bunch = bunch
+        self.closed = False
+        self.serial = 0
+        self.owner = RegistryOwner(self)
+        self.native = native
+        self.nodes = []
+        self.components = []
+        self.dirty = False
+        self.core = None
+        self.quarantined = False
+        try:
+            self.install(bunch.flows)
+        except (RuntimeError, ValueError) as exc:
+            # A scheduler can be constructed for diagnostics *after* a
+            # checkpoint validation failure. Keep the rejected builder out
+            # of the engine. Resuming must revalidate the full registration.
+            if (
+                HaltCause.checkpoint_failure not in bunch.server_state.halt_causes
+                or not (
+                    str(exc).startswith("duplicate_name at ")
+                    or str(exc) == "capacity unavailable"
+                )
+            ):
+                raise
+            self.install({})
+            self.quarantined = self.dirty = True
+        bunch._native_tree = self
+        vars(bunch).pop("_host_service", None)
+        vars(bunch).pop("_host_stopping", None)
+
+    def install(self, flows):
+        self.activate(self.prepare(flows))
+
+    def prepare(self, flows, root=None):
+        if self.closed:
+            raise RuntimeError("detached Bunch")
+        if self.core is not None and self.core.pending():
+            raise FlowStateError("cannot replace a tree during submission")
+        previous_core, serial = self.core, self.serial
+        root = self.bunch if root is None else root
+        layout = Layout(root, flows)
+        staged = []
+        seen = set()
+        for index, node in enumerate(layout.nodes):
+            ref = vars(node).get("_native_ref")
+            if ref is not None:
+                if ref.tree is not self:
+                    raise ValueError("node belongs to another Bunch")
+                layout.previous.append((index, ref.index))
+            main = Reference(self.owner, index)
+            for obj, fields, pos in components(node):
+                prior = vars(obj).get("_native_ref")
+                if id(obj) in seen or (prior is not None and prior.tree is not self):
+                    raise ValueError("a mutable field cannot belong to two nodes")
+                seen.add(id(obj))
+                capture(layout, node, index, obj, fields, pos)
+                staged.append(
+                    (
+                        obj,
+                        fields,
+                        main if not pos else Reference(self.owner, index, pos),
+                    )
+                )
+        for pos, pool in enumerate(root.limits):
+            prior = vars(pool).get("_native_ref")
+            if id(pool) in seen or (prior is not None and prior.tree is not self):
+                raise ValueError("a mutable field cannot belong to two nodes")
+            seen.add(id(pool))
+            staged.append((pool, LIMIT, Reference(self.owner, len(layout.nodes), pos)))
+        for obj, fields, ref in staged:
+            if fields is LIMIT:
+                owner = None if ref.index == len(layout.nodes) else ref.index
+                if obj.value or obj.node_paths:
+                    layout.usage.append(
+                        (owner, obj.name, obj.value, sorted(obj.node_paths))
+                    )
+        candidate = self.native.LiveCore(layout.encode(), previous_core)
+        return Registration(previous_core, serial, candidate, layout, staged, seen)
+
+    def activate(self, plan):
+        if self.core is not plan.prior or self.serial != plan.serial or self.closed:
+            raise FlowStateError("registration changed during preparation")
+        layout, staged, seen = plan.layout, plan.components, plan.seen
+        for obj, fields, _ in self.components:
+            if id(obj) not in seen:
+                detach(obj, fields)
+        for obj, fields, ref in staged:
+            bind(obj, fields, ref)
+        self.components = staged
+        self.nodes = layout.nodes
+        self.calendar_hooks = layout.calendar_hooks
+        self.builtin_nodes = layout.builtin_nodes
+        self.core = plan.core
+        self.serial += 1
+        self.quarantined = self.dirty = False
+
+    def adopt_initial(self, candidate):
+        """Publish one detached, fully bound registry into an empty server."""
+        if self.closed or self.components or self.bunch.flows or self.dirty:
+            raise FlowStateError("initial registration is stale")
+        self.core, self.owner = candidate.core, candidate.owner
+        self.owner.target = weakref.ref(self)
+        self.nodes, self.components = candidate.nodes, candidate.components
+        self.calendar_hooks = candidate.calendar_hooks
+        self.builtin_nodes = candidate.builtin_nodes
+        self.serial += 1
+        candidate.closed = True
+        candidate.nodes, candidate.components = [], []
+        candidate.core = candidate.bunch = None
+
+    def artifact_owners(self):
+        """Return a sparse view for an exact built-in registration, else walk."""
+        if (
+            self.closed
+            or self.dirty
+            or not self.builtin_nodes
+            or self.bunch.children
+            or not hasattr(self.core, "artifact_owners")
+        ):
+            return None
+        return [self.nodes[i] for i in self.core.artifact_owners()]
+
+    def _check_artifacts(self, changes):
+        index = self.bunch._artifact_path_index
+        if index is None:
+            return
+        # Rust can clear a whole attempt without going through Task.__setattr__.
+        # Keep normal host edits and receipts incremental. Rebuild lazily
+        # after any reset that changed file ownership or registry layout.
+        for path, groups, invalidate in changes:
+            if invalidate or ("artifacts" in groups and not self.builtin_nodes):
+                self.bunch._artifact_path_index = None
+                return
+            if "artifacts" in groups:
+                task = self.bunch.find_node(path)
+                if isinstance(task, hooks.Task) and not index.matches(task):
+                    self.bunch._artifact_path_index = None
+                    return
+
+    def publish(self):
+        changes = self.core.commit()
+        if changes:
+            self.serial += 1
+            self._check_artifacts(changes)
+        tracker = getattr(self.bunch, "_query_tracker", None)
+        if tracker is None or not changes:
+            return
+        tracker.begin()
+        try:
+            for path, groups, invalidate in changes:
+                tracker.mark(path, *groups, invalidate=invalidate)
+        finally:
+            tracker.end()
+
+    def flush(self):
+        if self.closed:
+            raise RuntimeError("detached Bunch")
+        if self.dirty:
+            self.install(self.bunch.flows)
+        return self.core
+
+    def steps(self, flow, budget):
+        """Yield consumed child slots, stopping at each synchronous host effect."""
+        core = self.flush()
+        walk = core.walk(flow._native_ref.index)
+        while self.core is core and not self.closed:
+            try:
+                visited, action, path = core.visit(
+                    walk, budget() if callable(budget) else budget
+                )
+            finally:
+                self.publish()
+            if action in {"submit", "host"}:
+                node = self.bunch.find_node(path)
+                if node is None:
+                    raise RuntimeError("detached scheduling target")
+                if action == "submit":
+                    index = node._native_ref.index
+                    try:
+                        hooks.ensure_synchronous_task(node)
+                        hooks._synchronous_result(node.run())
+                    finally:
+                        core.release(index, 0, True)
+                        self.publish()
+                else:
+                    hooks._synchronous_result(node.resolve_dependencies())
+            if visited:
+                yield visited
+            if action == "done" or self.dirty:
+                return
+
+    def prepare_restore(self, candidate, runtime, attempts):
+        """Require a complete, already halted registry before revoking any handle."""
+        plan = self.prepare(candidate.flows, candidate)
+        if len(plan.layout.paths) + 1 != len(runtime) or any(
+            path not in runtime for path in plan.layout.paths
+        ):
+            raise FlowStateError("incomplete recovery layout")
+        plan.core.audit_recovery(
+            {
+                path: state["definition_generation"]
+                for path, state in runtime.items()
+                if state["kind"] == "flow"
+            },
+            {
+                path: (secret["attempt_id"], secret["password"])
+                for path, secret in attempts.items()
+            },
+        )
+        return plan
+
+    def restore(self, plan):
+        self.activate(plan)
+        for flow in self.bunch.flows.values():
+            vars(flow)["bunch"] = None
+
+    def close(self):
+        if self.closed:
+            return
+        for obj, fields, _ in self.components:
+            detach(obj, fields)
+        self.bunch._host_service = self.bunch.server_state
+        self.bunch._host_stopping = self.bunch._service_stopping
+        vars(self.bunch).pop("_native_tree", None)
+        self.components.clear()
+        self.nodes.clear()
+        self.bunch = self.core = None
+        self.closed = True
+
+    def attach(self, flow):
+        source = flow.bunch
+        remaining = None
+        if source is not None and source is not self.bunch:
+            # Builders can populate a server by iterating source.flows.values().
+            # Never steal a flow from a live Python or Rust scheduler.
+            if (
+                getattr(source, "_native_tree", None) is not None
+                or getattr(source, "_query_tracker", None) is not None
+                or source.flows.get(flow.name) is not flow
+            ):
+                raise ValueError("Flow already belongs to another Bunch")
+            remaining = source.flows.copy()
+            del remaining[flow.name]
+        flows = self.bunch.flows.copy()
+        previous = flows.get(flow.name)
+        flows[flow.name] = flow
+        self.install(flows)
+        if remaining is not None:
+            source.flows = remaining
+            source._artifact_path_index = None
+        if previous is not None and previous is not flow:
+            previous.bunch = None
+
+    def detach(self, name):
+        flows = self.bunch.flows.copy()
+        del flows[name]
+        self.install(flows)

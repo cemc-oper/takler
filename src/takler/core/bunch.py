@@ -11,6 +11,7 @@ from takler.exceptions import (
     InvalidRequestError,
 )
 
+from ._fixed import reader
 from .node_container import NodeContainer
 from .flow import Flow
 from .node import Node
@@ -32,6 +33,49 @@ class Bunch(NodeContainer):
         self._service_stopping = False
         # Derived from retained task paths on demand; never checkpointed.
         self._artifact_path_index = None
+
+    @property
+    def server_state(self) -> "ServerState":
+        tree = vars(self).get("_native_tree")
+        if tree is None:
+            return self._host_service
+        causes, halted, _ = reader(tree.core).service()
+        if halted and not causes:
+            return ServerState(status=ServerStatus.halted)
+        return ServerState.from_causes([HaltCause(cause) for cause in causes])
+
+    @server_state.setter
+    def server_state(self, value: "ServerState"):
+        tree = vars(self).get("_native_tree")
+        if tree is None:
+            self._host_service = value
+        else:
+            if (
+                tree.quarantined
+                and HaltCause.checkpoint_failure not in value.halt_causes
+            ):
+                tree.flush()
+            tree.core.set_service(
+                [cause.value for cause in value.halt_causes],
+                value.status is ServerStatus.halted,
+                self._service_stopping,
+            )
+            tree.publish()
+
+    @property
+    def _service_stopping(self):
+        tree = vars(self).get("_native_tree")
+        return self._host_stopping if tree is None else tree.core.service()[2]
+
+    @_service_stopping.setter
+    def _service_stopping(self, value):
+        tree = vars(self).get("_native_tree")
+        if tree is None:
+            self._host_stopping = value
+        else:
+            causes, halted, _ = tree.core.service()
+            tree.core.set_service(causes, halted, value)
+            tree.publish()
 
     # Serialization ---------------------------------------
 
@@ -102,7 +146,13 @@ class Bunch(NodeContainer):
     def add_flow(self, flow: Union[Flow, str]) -> Flow:
         if isinstance(flow, str):
             flow = Flow(name=flow)
+        tree = getattr(self, "_native_tree", None)
+        # A plain builder must not reparent objects still owned by a live core.
+        if tree is None and getattr(flow.bunch, "_native_tree", None) is not None:
+            raise FlowStateError("Flow already belongs to another Bunch")
         flow.ensure_definition_generation()
+        if tree is not None:
+            tree.attach(flow)
         self.flows[flow.name] = flow
         flow.bunch = self
         self._artifact_path_index = None
@@ -132,6 +182,9 @@ class Bunch(NodeContainer):
                 node_path=f"/{flow_name}",
             )
 
+        tree = getattr(self, "_native_tree", None)
+        if tree is not None:
+            tree.detach(flow_name)
         flow = self.flows.pop(flow_name)
         flow.bunch = None
         self._artifact_path_index = None

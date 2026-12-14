@@ -339,6 +339,18 @@ def test_manual_pair_defaults_to_main_and_runs_contracts(workflow):
     assert "paired_check.py" not in commands
 
 
+def test_scheduler_ci_uses_the_default_owner(test_job):
+    assert "TAKLER_CORE_BACKEND" not in str(test_job)
+    commands = _run_commands(test_job)
+    assert any(
+        "test_entrypoints.py" in cmd and "test_owner.py" in cmd for cmd in commands
+    )
+    assert any("test_selection.py" in cmd for cmd in commands)
+    assert any(
+        "cargo test" in cmd and "--workspace --locked" in cmd for cmd in commands
+    )
+
+
 def test_install_matrix_uses_isolated_wheel_installs(workflow):
     job = workflow["jobs"]["install-matrix"]
     assert job["if"] == "github.event_name == 'workflow_dispatch'"

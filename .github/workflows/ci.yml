@@ -67,7 +67,19 @@ jobs:
         uv sync --locked
       # `--locked`：锁文件与 `pyproject.toml` 不一致时直接失败，而不是就地重新解析。
       # 忘记提交 `uv lock` 的改动会在这一步暴露，而不是变成一次隐式的依赖升级。
-      # 默认 dev 组包含 test 组及 TUI、日志和 HTTP 所需的 extra。
+      # 默认 dev 组会从同一 Cargo 工作区构建服务绑定。
+    - name: Verify the default service and both Python entry points
+      run: |
+        uv run python -m pytest -q native/tests/python/test_owner.py native/tests/python/test_entrypoints.py
+    - name: Compare the explicit Python scheduler in isolation
+      run: |
+        uv run python -m pytest -q native/tests/python/test_selection.py
+    - name: Check the locked Rust workspace
+      if: matrix.python-version == '3.12'
+      run: |
+        cargo fmt --manifest-path native/Cargo.toml --all -- --check
+        cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --locked -- -D warnings
+        cargo test --manifest-path native/Cargo.toml --workspace --locked
     - name: Lint with ruff
       run: |
         uv run ruff check .
@@ -142,7 +154,7 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
         enable-cache: true
-    - name: Build wheel and test isolated default, HTTP and TUI installs
+    - name: Check client, server, HTTP, TUI, Summary and binding failures
       env:
         TAKLER_INSTALL_PYTHON: ${{ matrix.python-version }}
       run: bash scripts/check_install_matrix.sh

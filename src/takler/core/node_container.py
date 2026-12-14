@@ -22,6 +22,9 @@ class NodeContainer(Node):
             return self.state.node_status
         if not immediate:
             return compute_most_significant_status(self.children, immediate)
+        ref = vars(self).get("_native_ref")
+        if ref is not None and not ref.tree.dirty:
+            return NodeStatus(ref.tree.core.read(ref.index, "computed", 0))
         if self._status_counts is None or self._status_child_count != len(
             self.children
         ):
@@ -160,6 +163,12 @@ class NodeContainer(Node):
         -------
 
         """
+        if (ref := self._native()) is not None and not any(
+            "requeue" in vars(child)
+            or type(child).requeue not in (Task.requeue, NodeContainer.requeue)
+            for child in self.children
+        ):
+            return ref.command("reset", flag=reset_repeat)
         pending = list(self.children)
         while pending:
             node = pending.pop()

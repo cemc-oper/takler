@@ -545,6 +545,23 @@ class QueryService:
             nodes, generations, estimated = [], {}, 1200
             page_index += 1
 
+        native = getattr(version, "native", None)
+        if native is not None:
+            offset = None
+            depth = min(request.depth, 2**31 - 1) if request.depth is not None else None
+            while True:
+                payload, items, offset = native.page(
+                    scope,
+                    depth,
+                    offset,
+                    (MAX_PAGE_NODES, PAGE_TARGET_BYTES, MAX_PAGE_BYTES),
+                )
+                nodes = [payload]
+                generations = dict(items)
+                flush(offset is None)
+                if offset is None:
+                    return scope, tuple(pages), total_size
+
         source = (
             _iter_fixed_summaries(version, scope, request.depth, encoded=True)
             if version is not None
@@ -665,7 +682,7 @@ class QueryService:
                 return _error("invalid_request", "cursor index out of range")
             return self._snapshot_page(snapshot_id, snapshot, index)
         try:
-            version = self.scheduler.version_store.pin()
+            version = self.scheduler.version_store.pin_query()
         except VersionUnavailable as exc:
             return _error("resource_exhausted", str(exc))
         base_revision = self.scheduler.query_changes.revision
@@ -885,6 +902,21 @@ class QueryService:
         )
 
     def _delta_paths(self, batches, scope: str, depth: int | None):
+        native = self.scheduler.core_backend.native
+        if native is not None:
+            changes = [
+                (
+                    change.path,
+                    change.invalidate
+                    or not change.groups.isdisjoint({"definition", "parameters"}),
+                    "summary" in change.groups,
+                )
+                for batch in batches
+                for change in batch.changes
+            ]
+            return native.delta_paths(
+                scope, min(depth, 2**31 - 1) if depth is not None else None, changes
+            )
         paths: set[str] = set()
         invalidations: set[str] = set()
         for batch in batches:
@@ -924,6 +956,19 @@ class QueryService:
             )
             for path in sorted(invalidations)
         ]
+        native = getattr(version, "native", None)
+        if native is not None:
+            for data, generation in native.upserts(sorted(paths)):
+                node = SummaryNode.model_validate_json(data)
+                operations.append(
+                    UpsertSummary(
+                        op="upsert_summary",
+                        path=node.path,
+                        flow_generation=generation,
+                        node=node,
+                    )
+                )
+            return operations
         for path in sorted(paths):
             node, generation = (
                 _fixed_summary(version, path)
@@ -1054,7 +1099,7 @@ class QueryService:
             if request.query_id not in self._query_leases:
                 return self._reset(request, "history_expired")
             try:
-                version = self.scheduler.version_store.pin()
+                version = self.scheduler.version_store.pin_query()
             except VersionUnavailable as exc:
                 return _error("resource_exhausted", str(exc))
             if selection is None or target != self.scheduler.query_changes.revision:
@@ -1077,11 +1122,16 @@ class QueryService:
                 invalidations,
                 version,
             )
-            work.add_done_callback(self._delta_worker_done)
             return await asyncio.shield(work)
         finally:
+            # Deliver an available result before waking the next FIFO waiter.
+            # A cancelled request still owns its worker until that worker exits.
             if work is None:
                 self._capture_slots.release()
+            elif work.done():
+                self._delta_worker_done(work)
+            else:
+                work.add_done_callback(self._delta_worker_done)
 
     async def since(self, request: SinceRequest) -> QueryModel:
         if request.field_groups != ["summary"]:
@@ -1127,7 +1177,7 @@ class QueryService:
 
         batch_id = secrets.token_urlsafe(24)
         try:
-            self.scheduler.version_store.pin()
+            self.scheduler.version_store.pin_query()
         except VersionUnavailable as exc:
             return _error("resource_exhausted", str(exc))
         try:

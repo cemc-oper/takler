@@ -1,0 +1,135 @@
+# Takler native components
+
+The scheduler migration starts from Takler `16e11efc9b09c70f59d56f4f0bb162095216852f`. This revision is the Python behavior reference, including the optional [summary receiver](summary/README.md). Keep the reference checkout separate from development builds. When comparing implementations, record the imported package path and revision rather than assuming that a sibling checkout points at the expected version.
+
+**Development default · Rust scheduler in the Python process.**
+Install the [server extra](#install-the-scheduler-or-just-the-client) before
+creating a server. The [M12 local review](tests/preview-review.md) records
+the earlier preview. [Preloaded Flows](tests/service.md#original-python-example)
+and an [initially empty service](tests/service.md#initially-empty-service)
+share one `TaklerServer` API. The latest local controls met the loop and
+child latency limits. Cold starts, large assembled reads and deployment
+qualification remain open. The optional Summary receiver works independently
+in a client-only installation.
+
+The [Cargo workspace](Cargo.toml) contains `takler-core`, `takler-protocol`,
+`takler-query`, the `takler-py` service binding and the [Summary receiver](summary/README.md).
+Keep scheduling state transitions free of I/O.
+
+Run repository commands from the root of the Takler checkout. Build artifacts, virtual environments, credentials and private scenario evidence stay out of version control.
+
+## Build a local wheel set
+
+Run `python scripts/build_wheels.py ../wheels` in a clean Git checkout
+with uv, a Rust 2024 toolchain and the target Python interpreter available.
+Use a fresh destination for each interpreter. Pass `--without-summary` to
+omit the optional receiver. Both bindings share `native/Cargo.lock`.
+The command checks `uv.lock`, builds the wheels and installs them with locked
+runtime constraints in a temporary environment. It checks imports in isolated
+Python and records the installed versions, paths relative to that environment,
+API versions and lock digests in `manifest.json`. Use
+`(cd ../wheels && sha256sum -c SHA256SUMS)` to recheck the artifacts.
+Discard an incomplete directory if any step fails.
+
+## Install the scheduler or just the client
+
+Use `uv sync --locked --all-groups` for development. The server extra pins
+the binding version, and uv builds it from `native/crates/takler-py`. Run
+`uv sync --locked --all-groups --reinstall-package takler-core-native`
+to force a rebuild after a toolchain change. A smaller service environment
+can use `uv sync --locked --no-default-groups --extra server`.
+
+For a wheel installation select the Python wheel from the same build and
+provide the directory containing its matching binding, for example
+
+```bash
+wheel=$(find ../wheels -name 'takler-*.whl' -print -quit)
+python -m pip install --find-links ../wheels "${wheel}[server]"
+```
+
+Use `python -m pip install "$wheel"` for a pure Python client. The Summary
+wheel can be installed and removed independently. Remove the scheduler
+with `python -m pip uninstall takler takler-core-native`. Installing just
+the Python wheel again leaves the client able to read Summary pages.
+
+## Transitional scheduler comparison
+
+Create a new Python process with `TAKLER_CORE_BACKEND=python` for a
+comparison with the previous scheduler. It works with the base installation
+alone. Leave the variable unset for normal use. The explicit value `rust`
+selects that same default. Other values fail during construction. Changing
+the environment never transfers an attached Bunch to a different scheduler.
+Replay one exported definition in separate directories with separate
+checkpoint paths. Never share a live job directory between the runs.
+
+## Offline reference
+
+Run `PYTHONPATH=../../repo/takler/src .venv/bin/python -B native/tools/reference/chain.py` from the development clone to compare against the pinned checkout. Use `--write` only when deliberately regenerating [the fixture](tests/fixtures/chain.json). Each case contains the exported definition and ordered inputs with their expected results. The runner records identities by order of first observation. Attempt zero denotes a syntactically valid stale identifier. Timestamp flags mean submitted, started and ended, respectively. No credential, job body or private snapshot is exported.
+
+Run `cargo test --locked --manifest-path native/Cargo.toml -p takler-core` for offline tests. The replay binary embeds the fixture at build time. It matched all 80 steps across six traces and the rejected reference with no Python executable on PATH or Python runtime linked. The negative control changes the expected state of `/chain/left` at step 5. Its assertion checks the case, step, path, field and both values.
+
+The first milestone covers built-in tasks and immediate in-memory submission only. Attempt numbers in this fixture are labels within one trace. They cannot be used to authenticate service commands.
+
+## Generated differential checks
+
+Build the trace driver with `cargo build --locked --manifest-path native/Cargo.toml -p takler-core --example trace`. Run `PYTHONPATH=../../repo/takler/src .venv/bin/python -B native/tools/reference/differential.py` in the development clone. Pass `--failure` with a private file outside the checkout to keep the last shrinking example.
+
+The default deterministic Hypothesis run compares 150 small flat or nested flows. Inputs vary the task count, dependency edges, slot capacity and command interleavings. The first run matched 752 steps, including node and parent states, suspension, retry counts, identity presence and holder sets. No counterexample was found. Generated traces use local single-token limits and built-in tasks. Cross-flow resources, dates, late reports, replacement and execution hooks have separate hand-written tests. These samples do not exercise real processes or persistence.
+
+## Service binding
+
+Build with `uv build --offline --wheel native/crates/takler-py`, install the matching wheel and run `python -m pytest -qs native/tests/python`. The private `takler_core_native` module uses typed commands and byte strings. Keep external execution and authentication in the Python host. The optional client receiver has no dependency on this module.
+
+The M1 Python replay with a two-node slice budget matched 80 steps. Across six engines, `Core.counts()` recorded 379 calls, 18,906 request bytes and 86,349 reply bytes. This includes six initial definitions, rejected commands, individual ticket exchanges and two diagnostic reads per step. Counters exclude their own reads, Python exception objects and allocator overhead. A step's tick label records order in these untimed workflows. Use explicit clock commands for calendar input.
+
+## Live scheduler
+
+Install the matching service wheel alongside the Python package.
+[Define the Flow in the same Python program](tests/service.md#original-python-example)
+with `server.bunch.add_flow(flow)`, or start the same server empty and
+load a Flow through a client. Both paths use the existing Python API.
+
+An unknown selection, missing module or incompatible service
+API fails before attaching the change tracker. A running instance never
+switches engines on failure.
+
+Run `bash scripts/check_install_matrix.sh` to check a pure client, a
+server, HTTP dependencies, the TUI and optional Summary in separate
+environments. Each server checks the LiveCore owner, reads a real
+snapshot and saves a checkpoint. Client-only environments must reject
+server construction. The binding tests also reject an incompatible API.
+
+Service API 3 binds one `LiveCore` to the server's Bunch. Starting empty and starting with a Python Flow use the same registration path. The Python objects retain their identities, while runtime fields, resource holders, calendar, service gates and task identities live in Rust. The host retains the extension objects, transports, permissions and job launchers. An explicit Python dependency override can control its own subtree. No synchronized mirror is replayed.
+
+A malformed local builder is rejected on registration. If a previous checkpoint validation failure has *already* halted the service, duplicate or unresolved active definitions can be inspected in quarantine. The engine remains halted with no scheduled flows until a full registration succeeds. This diagnostic path does not accept a corrupted recovery file.
+
+The [binding measurements](benches/binding.md) cover batched registration and native traversal. Reports from M1 through M5 describe the earlier implementation.
+
+## Offline shadow
+
+Run `TAKLER_CORE_BACKEND=python python -m native.tools.reference.shadow --capture PRIVATE.json` with a new path outside the checkout, then `python -m native.tools.reference.shadow --replay PRIVATE.json` in another process. Capture uses the actual Python command handlers and a one-leaf slice per yield. It records the flow clock, observed submissions, normalized identities and per-step expectations for six built-in workflows. The replayer only imports the binding and pure comparison code. The first recording matched all 80 steps with no incomplete cases. A negative control changed step 5 and was detected. Missing clock, slice and execution data are reported separately. This check does not qualify unrecorded live workloads or custom task effects.
+
+## Verification
+
+Start with the [default service checks](tests/default-core.md).
+For historical comparison see the [preview decision and restrictions](tests/preview-review.md),
+[verified CLI repair](tests/performance-revalidation.md#cli-startup-repair)
+and [performance evidence by build](benches/performance-evidence.md).
+These results cover the specified wheels on the local Linux x86-64 host.
+
+The [first rollout review](tests/rollout-review.md) and the following
+reports document earlier builds and the comparison methods.
+
+- [Regression and coverage](tests/revalidation.md) include both Python entry
+  points, both backend selections, the offline checks and first failures.
+- [Downstream and transport](tests/downstream.md) covers local jobs,
+  HTTP and gRPC with three client configurations. [Fixed reads and recovery](tests/versions.md)
+  explains version lifetimes and checkpoint v3.
+- [Scheduling and service costs](benches/service-costs.md) separate tree
+  construction, binding, scans, publication, queries and job startup.
+- [Capacity and retention](benches/service-capacity.md) and the
+  [joint latency review](benches/joint.md) compare all observations and
+  checkpoint overlap against the [frozen criteria](benches/acceptance.md).
+- [Installation](tests/installations.md) and [rollback](tests/rollback-revalidation.md)
+  cover both extensions, restarts, acknowledged work, failed saves, crashes
+  and damage on CPython 3.11 through 3.14.

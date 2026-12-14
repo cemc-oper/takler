@@ -29,7 +29,10 @@ def main():
     pre_order_travel(flow, PrintVisitor(sys.stdout))
 
     server = TaklerServer()
+    # Adding a Flow attaches the original objects to this process's scheduler.
+    # Omit this call to start empty and load a definition through a client.
     server.bunch.add_flow(flow)
+    # Call flow.begin() here for immediate execution, or send Begin later.
     asyncio.run(run_takler(server))
 
 

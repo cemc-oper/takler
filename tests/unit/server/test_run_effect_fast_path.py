@@ -72,6 +72,12 @@ def test_controlled_run_survives_lazy_empty_class_annotations(builtin):
     assert controlled_run(scheduler, source.node_path) is not None
 
 
+def test_nonempty_annotation_cache_still_revokes_eligibility(builtin, monkeypatch):
+    scheduler, source, _, _ = builtin
+    monkeypatch.setattr(Node, "__annotations_cache__", {"added": str}, raising=False)
+    assert controlled_run(scheduler, source.node_path) is None
+
+
 def test_controlled_rejection_and_force_preserve_order_and_identity(builtin):
     scheduler, source, other, snapshot = builtin
     scheduler.run_command_run(RunCommand(node_paths=[source.node_path]))

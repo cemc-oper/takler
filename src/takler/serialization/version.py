@@ -7,17 +7,20 @@ module neither reads files nor constructs execution nodes from frozen data.
 
 from __future__ import annotations
 
+import asyncio
+import time
 import json
 import os
 import pickle
 import zlib
 from types import SimpleNamespace
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Callable, Mapping
 
-from takler.core import Bunch, Task
+from takler.core import Bunch, Flow, NodeContainer, Task, RepeatDate
+from takler.core._fixed import fixed_fields, reader
 from takler.core._run_effect import fingerprint as _run_effect_fingerprint
 from takler.core.state import NodeStatus
 from takler.protocol.query_v1 import SummaryNode
@@ -29,6 +32,7 @@ from takler.serialization.checkpoint import (
     RuntimeDocument,
     SecretsDocument,
     SourceAddress,
+    _capture_calendar,
     _capture_node,
     _validate_checkpoint_nodes,
     _validate_checkpoint_view,
@@ -37,16 +41,25 @@ from takler.serialization.definition import _project
 from takler.serialization.query import project_show, query_hidden_parameters
 from takler.serialization.registry import (
     TypeRegistry,
+    _snapshot_type_checks,
     get_registry,
     require_codec,
     using_registry,
 )
 from takler.serialization.runtime import RuntimeServerState
+from takler.tasks.shell.shell_script_task import ShellScriptTask
 
 if TYPE_CHECKING:
     from takler.server.query_changes import ChangeBatch
 
 
+_BUILTIN_TYPES = {
+    Task: "takler.task",
+    NodeContainer: "takler.container",
+    Flow: "takler.flow",
+    ShellScriptTask: "takler.shell",
+}
+_PROJECT_SHOW = project_show
 SHARD_NODES = 256
 MAX_VERSION_BYTES = 768 * 1024 * 1024
 MAX_FIELD_BYTES = 16 * 1024 * 1024
@@ -120,12 +133,18 @@ class _SummaryEncoding:
 
     path: str
     data: bytes
+    type_id: str
 
     def __init__(self, fields):
-        node = SummaryNode.model_validate(fields)
+        node = (
+            SummaryNode.model_validate_json(fields)
+            if type(fields) is bytes
+            else SummaryNode.model_validate(fields)
+        )
         object.__setattr__(self, "path", node.path)
+        object.__setattr__(self, "type_id", node.type_id)
         object.__setattr__(
-            self, "data", _encode(node.model_dump(mode="json", exclude_unset=True))
+            self, "data", node.model_dump_json(exclude_unset=True).encode("utf-8")
         )
 
 
@@ -135,8 +154,8 @@ class FrozenNode:
     parent: str | None
     children: tuple[str, ...]
     identity: int
-    definition: bytes
-    runtime: bytes
+    definition: bytes = field(repr=False)
+    runtime: bytes = field(repr=False)
     public: bytes | None
     summary: bytes | None = None
     summary_encoding: _SummaryEncoding | None = None
@@ -147,12 +166,23 @@ class StateVersion:
     state_version: int
     as_of: str
     nodes: tuple[tuple[FrozenNode, ...], ...]
-    secrets: tuple[tuple[bytes | None, ...], ...]
+    secrets: tuple[tuple[bytes | None, ...], ...] = field(repr=False)
     index: Mapping[str, tuple[int, int]]
     server_state: bytes
     source_address: bytes
     cwd: str
     retained_bytes: int
+    _projection: tuple | None = None
+    _native_checkpoint: bool = False
+
+    @property
+    def native(self):
+        # A replacement root or revision cannot reuse another root's proof.
+        if self._projection is not None:
+            source, view = self._projection
+            if source is self.nodes and view.revision == self.state_version:
+                return view
+        return None
 
     def _slot(self, path: str) -> tuple[int, int]:
         try:
@@ -283,7 +313,9 @@ class StateVersion:
             secrets=SecretsDocument(job_passwords=passwords),
             source_address=SourceAddress.model_validate_json(self.source_address),
         )
-        _validate_checkpoint_view(document, definition, registry)
+        _validate_checkpoint_view(
+            document, definition, registry, native=self._native_checkpoint
+        )
         return document
 
     def checkpoint_stream(
@@ -425,7 +457,9 @@ class StateVersion:
             runtime=SimpleNamespace(nodes=runtime),
             secrets=SimpleNamespace(job_passwords=passwords),
         )
-        _validate_checkpoint_nodes(view, definitions, registry)
+        _validate_checkpoint_nodes(
+            view, definitions, registry, native=self._native_checkpoint
+        )
         del view, runtime, passwords, definitions
 
         def compact(value):
@@ -514,7 +548,14 @@ class StateVersion:
 
 
 def _unpickle_checkpoint_shards(
-    state_version, as_of, compressed, server_state, source_address, cwd, retained_bytes
+    state_version,
+    as_of,
+    compressed,
+    server_state,
+    source_address,
+    cwd,
+    retained_bytes,
+    native_checkpoint=False,
 ) -> StateVersion:
     nodes = []
     secrets = []
@@ -537,6 +578,7 @@ def _unpickle_checkpoint_shards(
         source_address,
         cwd,
         retained_bytes,
+        _native_checkpoint=native_checkpoint,
     )
 
 
@@ -579,8 +621,18 @@ class CheckpointTransfer:
                 version.source_address,
                 version.cwd,
                 version.retained_bytes,
+                version._native_checkpoint,
             ),
         )
+
+
+@dataclass(slots=True)
+class _Delta:
+    """Rows captured from one pin, for synchronous or sliced publication."""
+
+    updates: dict[str, tuple[FrozenNode, bytes | None]] = field(default_factory=dict)
+    removed: set[str] = field(default_factory=set)
+    structural: bool = False
 
 
 class VersionStore:
@@ -596,7 +648,10 @@ class VersionStore:
         max_bytes: int = MAX_VERSION_BYTES,
         state_version: int = 1,
         transaction_open: Callable[[], bool] = lambda: False,
+        native_version=None,
     ) -> None:
+        self.native_version = native_version
+        self._tree = getattr(bunch, "_native_tree", None)
         self.bunch = bunch
         self.registry = registry or get_registry()
         self.status_provider = status_provider
@@ -609,6 +664,9 @@ class VersionStore:
         self._pending_bytes = 0
         self._needs_rebuild = False
         self._pending_revision = state_version
+        self._mark_serial = 0
+        self._assembling = False
+        self._refresh_root = False
         self.rebuild(state_version=state_version)
 
     @property
@@ -616,10 +674,17 @@ class VersionStore:
         return self.current is not None and self.error is None
 
     def note(self, path: str, invalidate: bool) -> None:
+        if self._assembling and path == "/" and not invalidate:
+            # Checkpoint outcomes can arrive between projection slices.
+            # Refresh this one row and its metadata on a fresh pin at
+            # commit. Structural and descendant edits still abort the build.
+            self._refresh_root = True
+            return
+        self._mark_serial += 1
         if self._needs_rebuild:
             return
         encoded = len(path.encode("utf-8"))
-        if encoded > 4096:
+        if encoded > 4096 or (path == "/" and invalidate):
             self._needs_rebuild = True
             self._pending.clear()
             return
@@ -634,6 +699,44 @@ class VersionStore:
         """Record the revision after every marked mutation has committed."""
         self._pending_revision = batch.revision
 
+    def _builtin(self, node, path, entry):
+        # Leaf and container records do not cross the binding one field at
+        # a time. Keep the Python timezone adapter and registry validation.
+        require_codec(entry, "definition_schema", "export_definition")
+        for time_attr in node.times:
+            t = time_attr.time
+            if t.second or t.microsecond or t.tzinfo is not None:
+                raise DefinitionError("invalid_field", "$.root.times")
+        if node.repeat is not None and type(node.repeat.r) is not RepeatDate:
+            raise DefinitionError("unregistered_type", "$.root.repeat")
+        calendar = (
+            _encode(_capture_calendar(node.calendar)) if type(node) is Flow else None
+        )
+        script = (
+            str(node.script_path)
+            if type(node) is ShellScriptTask and node.script_path is not None
+            else None
+        )
+        source = reader(self._tree.core)
+        data = source.capture(
+            node._native_ref.index,
+            path,
+            not self.redacted_parameters and project_show is _PROJECT_SHOW,
+            calendar,
+            script,
+        )
+        definition, runtime, secret, plain = data
+        item = NodeRuntime.model_validate_json(runtime)
+        if item.kind == "task" and NodeStatus(item.state.status) in _IN_FLIGHT:
+            if not secret:
+                raise DefinitionError("incomplete_checkpoint")
+            if JobSecret.model_validate_json(secret).attempt_id != item.attempt_id:
+                raise DefinitionError("invalid_secret")
+        for encoded in (definition, runtime, secret, *(plain or ())):
+            if encoded is not None and len(encoded) > MAX_FIELD_BYTES:
+                _encode(json.loads(encoded))
+        return data
+
     def _capture(self, node, path: str) -> tuple[FrozenNode, bytes | None]:
         try:
             entry = self.registry.by_type(type(node))
@@ -641,7 +744,16 @@ class VersionStore:
             if exc.code != "unregistered_type":
                 raise
             entry = None
-        if entry is None:
+        plain = None
+        secret = None
+        builtin = (
+            self._tree is not None
+            and entry is not None
+            and _BUILTIN_TYPES.get(type(node)) == entry.type_id
+        )
+        if builtin:
+            definition, runtime, secret, plain = self._builtin(node, path, entry)
+        elif entry is None:
             # Public queries have always supported safe base fields on an
             # unregistered subclass. Keep that view fixed while making the
             # private checkpoint view explicitly unusable.
@@ -656,33 +768,37 @@ class VersionStore:
                     mode="json", exclude_unset=True
                 )
             )
-        status = self.status_provider() if path == "/" else None
-        value = project_show(
-            node,
-            self.redacted_parameters,
-            server_status=status,
-            shallow=True,
-        )
-        # Shell job paths are rederived from fixed ancestors at read time.
-        if entry is not None and entry.type_id == "takler.shell":
-            value["generated_parameters"] = [
-                item
-                for item in value["generated_parameters"]
-                if item["name"] not in {"TAKLER_JOB", "TAKLER_JOBOUT"}
-            ]
-        public = _encode(value)
-        summary_fields = {
-            "path": path,
-            "node_kind": value["node_kind"],
-            "type_id": value["type_id"],
-            "status": NodeStatus(value["state"]["status"]).name,
-            "suspended": value["state"]["suspended"],
-        }
-        if value["node_kind"] == "task" and value.get("attempt_id") is not None:
-            summary_fields["attempt_id"] = value["attempt_id"]
-            if value.get("submission_unknown_reason") is not None:
-                summary_fields["submission_unknown"] = True
-        summary = _encode(summary_fields)
+        if plain is not None:
+            public, summary = plain
+            summary_fields = None
+        else:
+            status = self.status_provider() if path == "/" else None
+            value = project_show(
+                node,
+                self.redacted_parameters,
+                server_status=status,
+                shallow=True,
+            )
+            # Shell job paths are rederived from fixed ancestors at read time.
+            if entry is not None and entry.type_id == "takler.shell":
+                value["generated_parameters"] = [
+                    item
+                    for item in value["generated_parameters"]
+                    if item["name"] not in {"TAKLER_JOB", "TAKLER_JOBOUT"}
+                ]
+            public = _encode(value)
+            summary_fields = {
+                "path": path,
+                "node_kind": value["node_kind"],
+                "type_id": value["type_id"],
+                "status": NodeStatus(value["state"]["status"]).name,
+                "suspended": value["state"]["suspended"],
+            }
+            if value["node_kind"] == "task" and value.get("attempt_id") is not None:
+                summary_fields["attempt_id"] = value["attempt_id"]
+                if value.get("submission_unknown_reason") is not None:
+                    summary_fields["submission_unknown"] = True
+            summary = _encode(summary_fields)
         previous = (
             self.current.node(path)
             if self.current is not None and path in self.current.index
@@ -700,14 +816,19 @@ class VersionStore:
             summary = proof.data
         else:
             try:
-                summary_encoding = _SummaryEncoding(summary_fields)
+                summary_encoding = _SummaryEncoding(
+                    summary if summary_fields is None else summary_fields
+                )
                 summary = summary_encoding.data
             except ValueError:
                 # Keep unsupported/custom projections available to their
                 # existing consumers; queries retain their legacy validation.
                 summary_encoding = None
-        secret = None
-        if isinstance(node, Task) and node.state.node_status in _IN_FLIGHT:
+        if (
+            not builtin
+            and isinstance(node, Task)
+            and node.state.node_status in _IN_FLIGHT
+        ):
             if not node.attempt_id or not node.job_password:
                 raise DefinitionError("incomplete_checkpoint")
             secret = _encode(
@@ -745,6 +866,39 @@ class VersionStore:
             _encode(self.bunch.server_config.to_dict()),
         )
 
+    @staticmethod
+    def _label(row):
+        # The Bunch has no arena slot. All other Summary fields except
+        # the registry's type label are read directly from the Rust pin.
+        return (
+            row.path,
+            row.summary_encoding.type_id,
+            row.summary if row.path == "/" else None,
+        )
+
+    @staticmethod
+    def _append_cost(old, rows, secrets, metadata):
+        # The Bunch and the new suffix are the only new rows. The previous
+        # native charge is replaced by _make_version after projection.
+        retained = (
+            old.retained_bytes
+            + len(metadata[0])
+            - len(old.server_state)
+            + len(metadata[1])
+            - len(old.source_address)
+            - _row_bytes(old.nodes[0][0], old.secrets[0][0])
+            + _row_bytes(rows[0][0], secrets[0][0])
+        )
+        candidates = [rows[0][0]]
+        start, offset = divmod(len(old.index), SHARD_NODES)
+        for i in range(start, len(rows)):
+            for j in range(offset, len(rows[i])):
+                row = rows[i][j]
+                retained += _row_bytes(row, secrets[i][j])
+                candidates.append(row)
+            offset = 0
+        return retained, candidates
+
     def _make_version(
         self,
         rows: tuple[tuple[FrozenNode, ...], ...],
@@ -752,9 +906,22 @@ class VersionStore:
         index: Mapping[str, tuple[int, int]],
         state_version: int,
         retained_bytes: int | None = None,
+        updates=None,
+        metadata=None,
+        appended_from: StateVersion | None = None,
     ) -> StateVersion:
-        server_state, source_address = self._root_metadata()
+        server_state, source_address = (
+            metadata if metadata is not None else self._root_metadata()
+        )
         retained = retained_bytes
+        extension = None
+        if appended_from is not None and appended_from.native is not None:
+            # API 3 wheels predating append_public rebuild the public index.
+            extension = getattr(reader(self._tree.core), "append_public", None)
+            if extension is not None:
+                retained, candidates = self._append_cost(
+                    appended_from, rows, secrets, (server_state, source_address)
+                )
         if retained is None:
             retained = len(server_state) + len(source_address)
             for shard, private in zip(rows, secrets, strict=True):
@@ -762,6 +929,31 @@ class VersionStore:
                     _row_bytes(row, secret)
                     for row, secret in zip(shard, private, strict=True)
                 )
+        native = None
+        if self.native_version is not None:
+            previous = self.current.native if updates is not None else None
+            if extension is not None:
+                previous = appended_from.native
+                retained -= previous.retained
+            elif previous is not None:
+                retained -= previous.retained
+                candidates = [
+                    row
+                    for row, _ in updates.values()
+                    if row.parent == "/"
+                    or row.summary_encoding
+                    is not self.current.node(row.path).summary_encoding
+                ]
+            else:
+                candidates = [row for shard in rows for row in shard]
+            # Custom rows without a validated projection still support
+            # private checkpoints and retain the original query validation.
+            if all(row.summary_encoding is not None for row in candidates):
+                project = extension or reader(self._tree.core).public
+                native = project(
+                    state_version, [self._label(row) for row in candidates], previous
+                )
+                retained += native.retained
         if retained > self.max_bytes:
             raise VersionUnavailable("version_memory_limit")
         return StateVersion(
@@ -776,13 +968,20 @@ class VersionStore:
             source_address,
             os.getcwd(),
             retained,
+            (rows, native) if native is not None else None,
+            self.native_version is not None,
         )
 
     def rebuild(self, *, state_version: int) -> None:
         """Build a candidate off-root; publish only when complete and bounded."""
         self.error = "building"
+        serial = self._mark_serial
         try:
-            with using_registry(self.registry):
+            with (
+                using_registry(self.registry),
+                fixed_fields(self._tree),
+                _snapshot_type_checks(),
+            ):
                 pairs = []
                 for node in _walk_nodes(self.bunch):
                     path = "/" if node is self.bunch else node.node_path
@@ -803,6 +1002,8 @@ class VersionStore:
                 if len(index) != len(pairs) or "/" not in index:
                     raise VersionUnavailable("invalid_structure")
                 candidate = self._make_version(rows, secrets, index, state_version)
+                if serial != self._mark_serial:
+                    raise VersionUnavailable("state_changing")
             self.current = candidate
             self.error = None
             self._pending.clear()
@@ -816,6 +1017,172 @@ class VersionStore:
                 else getattr(exc, "code", "capture_failed")
             )
 
+    async def prepare_bulk(
+        self, revision: int, *, appended: Flow | None = None
+    ) -> None:
+        """Budget a large command's projection under the existing writer lock.
+
+        Only the already published root is visible to query readers during
+        the build. A reentrant local edit invalidates the provisional copy.
+        The normal transaction flush remains responsible for errors.
+        """
+        if self.native_version is None or not self.ready:
+            return
+        old = self.current
+        append_only = (
+            appended is not None
+            and not self._needs_rebuild
+            and self._pending == {appended.node_path: True}
+            and old.node("/").children + (appended.node_path,)
+            == _children(self.bunch, "/")
+        )
+        if not append_only and not (
+            len(old.index) >= 512
+            and (
+                self._needs_rebuild
+                or any(self._pending.values())
+                or len(self._pending) >= 512
+            )
+        ):
+            return
+        serial = self._mark_serial
+        # Narrow Begins and replacements can share the rest of the registry.
+        # A collapsed journal or widespread changes still use one preorder walk.
+        delta = (
+            _Delta()
+            if not append_only
+            and not self._needs_rebuild
+            and len(self._pending) * 2 < len(old.index)
+            else None
+        )
+        rows, secrets, index = [], [], {}
+        shard, private = [], []
+        self._assembling = True
+        try:
+            with (
+                using_registry(self.registry),
+                fixed_fields(self._tree),
+                _snapshot_type_checks(),
+            ):
+                root = self.bunch
+                if append_only:
+                    # A new last Flow preserves every old preorder index.
+                    # Copy only the root and the final partial shard.
+                    root = appended
+                    rows, secrets = list(old.nodes), list(old.secrets)
+                    index = dict(old.index)
+                    row, secret = self._capture(self.bunch, "/")
+                    rows[0] = (row,) + rows[0][1:]
+                    secrets[0] = (secret,) + secrets[0][1:]
+                    if len(rows[-1]) < SHARD_NODES:
+                        shard, private = list(rows.pop()), list(secrets.pop())
+                until = time.monotonic() + 0.003
+                next_poll = until + 0.009
+                targets = (
+                    self._changed_rows(old, delta)
+                    if delta is not None
+                    else (
+                        (n, "/" if n is self.bunch else n.node_path)
+                        for n in _walk_nodes(root)
+                    )
+                )
+                for node, path in targets:
+                    if delta is not None:
+                        delta.updates[path] = self._capture(node, path)
+                    else:
+                        if path in index:
+                            raise VersionUnavailable("invalid_structure")
+                        index[path] = len(rows), len(shard)
+                        row, secret = self._capture(node, path)
+                        shard.append(row)
+                        private.append(secret)
+                        if len(shard) == SHARD_NODES:
+                            rows.append(tuple(shard))
+                            secrets.append(tuple(private))
+                            shard, private = [], []
+                    if time.monotonic() >= until:
+                        # sleep(0) alone may keep CPython continuously ready,
+                        # starving the summary worker that reserves page bytes.
+                        # Periodically let the selector wait for a real event.
+                        poll = time.monotonic() >= next_poll
+                        await asyncio.sleep(0.0001 if poll else 0)
+                        if poll:
+                            next_poll = time.monotonic() + 0.012
+                        if serial != self._mark_serial:
+                            return
+                        until = time.monotonic() + 0.003
+                if shard:
+                    rows.append(tuple(shard))
+                    secrets.append(tuple(private))
+                if serial != self._mark_serial:
+                    return
+                # No callback or lookup against the live tree in the worker.
+                metadata = self._root_metadata()
+                if delta is not None:
+                    work = asyncio.to_thread(
+                        self._merge, old, delta, revision, metadata
+                    )
+                else:
+                    work = asyncio.to_thread(
+                        self._make_version,
+                        tuple(rows),
+                        tuple(secrets),
+                        MappingProxyType(index),
+                        revision,
+                        metadata=metadata,
+                        appended_from=old if append_only else None,
+                    )
+                # A copied fixed_fields context expires on exit. Keep the pin
+                # alive until the worker stops using it even on cancellation.
+                worker = asyncio.create_task(work)
+                try:
+                    prepared = await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    await asyncio.gather(worker, return_exceptions=True)
+                    raise
+                if serial == self._mark_serial:
+                    self.install_prepared(prepared)
+        except Exception as exc:
+            self.error = (
+                str(exc)
+                if isinstance(exc, VersionUnavailable)
+                else getattr(exc, "code", "capture_failed")
+            )
+        finally:
+            self._assembling = False
+            if self._refresh_root:
+                self._refresh_root = False
+                self.note("/", False)
+
+    def pin_query(self) -> StateVersion:
+        """Read the last published revision while its successor is assembled.
+
+        The writer advances the query journal only after bulk assembly. Never
+        pair an older root with a newer committed journal entry, even if a
+        local edit is awaiting flush. Checkpoints continue to use pin().
+        """
+        current = self.current
+        if (
+            self._assembling
+            and current is not None
+            and self.error is None
+            and current.state_version == self._pending_revision
+        ):
+            return current
+        return self.pin()
+
+    # Retain the original summary lookup for callers of the Python store.
+    pin_summary = pin_query
+
+    def install_prepared(self, version: StateVersion) -> None:
+        """Publish an initial detached snapshot before ending its transaction."""
+        self.current = version
+        self._pending.clear()
+        self._pending_bytes = 0
+        self._needs_rebuild = False
+        self.error = None
+        self._pending_revision = version.state_version
+
     def flush(self) -> None:
         """Apply coalesced hints after mutation has finished, including failures."""
         if not self._pending and not self._needs_rebuild:
@@ -828,8 +1195,15 @@ class VersionStore:
             self.rebuild(state_version=self._pending_revision)
             return
         try:
-            with using_registry(self.registry):
+            with (
+                using_registry(self.registry),
+                fixed_fields(self._tree),
+                _snapshot_type_checks(),
+            ):
+                serial = self._mark_serial
                 candidate = self._incremental()
+                if serial != self._mark_serial:
+                    raise VersionUnavailable("state_changing")
             self.current = candidate
             self.error = None
             self._pending.clear()
@@ -846,15 +1220,20 @@ class VersionStore:
     def _incremental(self) -> StateVersion:
         old = self.current
         assert old is not None
-        updates: dict[str, tuple[FrozenNode, bytes | None]] = {}
-        removed: set[str] = set()
-        structural = False
+        delta = _Delta()
+        for node, path in self._changed_rows(old, delta):
+            delta.updates[path] = self._capture(node, path)
+        return self._merge(old, delta, self._pending_revision, self._root_metadata())
+
+    def _changed_rows(self, old: StateVersion, delta: _Delta):
+        """Yield captures on the writer and record subtree invalidations."""
+        removed = delta.removed
 
         def add_subtree(node, path):
             stack = [(node, path)]
             while stack:
                 current, current_path = stack.pop()
-                updates[current_path] = self._capture(current, current_path)
+                yield current, current_path
                 children = (
                     current.flows.values()
                     if isinstance(current, Bunch)
@@ -876,36 +1255,36 @@ class VersionStore:
                 self.bunch if parent_path == "/" else self.bunch.find_node(parent_path)
             )
             if parent_node is not None:
-                updates[parent_path] = self._capture(parent_node, parent_path)
+                yield parent_node, parent_path
 
         for path, invalidate in tuple(self._pending.items()):
             node = self.bunch if path == "/" else self.bunch.find_node(path)
             prior = old.node(path) if path in old.index else None
             if node is None:
                 if prior is not None:
-                    structural = True
+                    delta.structural = True
                     removed.update(
                         name
                         for name in old.index
                         if name == path or name.startswith(path + "/")
                     )
-                    refresh_parent(path)
+                    yield from refresh_parent(path)
                 continue
             children = _children(node, path)
             if prior is None or prior.identity != node._version_identity:
-                structural = True
+                delta.structural = True
                 removed.update(
                     name
                     for name in old.index
                     if name == path or name.startswith(path + "/")
                 )
-                add_subtree(node, path)
+                yield from add_subtree(node, path)
                 if prior is None:
-                    refresh_parent(path)
+                    yield from refresh_parent(path)
             else:
-                updates[path] = self._capture(node, path)
+                yield node, path
                 if children != prior.children:
-                    structural = True
+                    delta.structural = True
                     old_children = set(prior.children)
                     new_children = set(children)
                     for child in old_children - new_children:
@@ -918,7 +1297,7 @@ class VersionStore:
                         target = self.bunch.find_node(child)
                         if target is None:
                             raise VersionUnavailable("invalid_structure")
-                        add_subtree(target, child)
+                        yield from add_subtree(target, child)
                 elif invalidate:
                     # update_child can replace an object at the same path.
                     # The parent's child-name list then stays unchanged.
@@ -928,14 +1307,20 @@ class VersionStore:
                         if target is None or previous is None:
                             raise VersionUnavailable("invalid_structure")
                         if previous.identity != target._version_identity:
-                            structural = True
+                            delta.structural = True
                             removed.update(
                                 name
                                 for name in old.index
                                 if name == child or name.startswith(child + "/")
                             )
-                            add_subtree(target, child)
-        if structural:
+                            yield from add_subtree(target, child)
+
+    def _merge(
+        self, old: StateVersion, delta: _Delta, revision, metadata
+    ) -> StateVersion:
+        updates = delta.updates
+        retained = None
+        if delta.structural:
             kept = {
                 row.path: (
                     row,
@@ -943,7 +1328,7 @@ class VersionStore:
                 )
                 for shard_no, shard in enumerate(old.nodes)
                 for offset, row in enumerate(shard)
-                if row.path not in removed
+                if row.path not in delta.removed
             }
             kept.update(updates)
             # Preorder is stable for readers and checkpoint assembly.
@@ -978,19 +1363,18 @@ class VersionStore:
             changed_secrets = {}
             for path, (row, secret) in updates.items():
                 shard_no, offset = old.index[path]
-                changed_nodes.setdefault(shard_no, list(rows[shard_no]))[offset] = row
-                changed_secrets.setdefault(shard_no, list(secrets[shard_no]))[
-                    offset
-                ] = secret
+                if shard_no not in changed_nodes:
+                    changed_nodes[shard_no] = list(rows[shard_no])
+                    changed_secrets[shard_no] = list(secrets[shard_no])
+                changed_nodes[shard_no][offset] = row
+                changed_secrets[shard_no][offset] = secret
             for shard_no, shard in changed_nodes.items():
                 rows[shard_no] = tuple(shard)
                 secrets[shard_no] = tuple(changed_secrets[shard_no])
             rows = tuple(rows)
             secrets = tuple(secrets)
             index = old.index
-        retained = None
-        if not structural:
-            server_state, source_address = self._root_metadata()
+            server_state, source_address = metadata
             retained = (
                 old.retained_bytes
                 + len(server_state)
@@ -1004,7 +1388,13 @@ class VersionStore:
                     old.nodes[shard_no][offset], old.secrets[shard_no][offset]
                 )
         return self._make_version(
-            rows, secrets, index, self._pending_revision, retained_bytes=retained
+            rows,
+            secrets,
+            index,
+            revision,
+            retained_bytes=retained,
+            updates=None if delta.structural else updates,
+            metadata=metadata,
         )
 
     def pin(self) -> StateVersion:

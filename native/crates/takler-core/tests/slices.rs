@@ -1,0 +1,112 @@
+use serde_json::json;
+use std::collections::VecDeque;
+use takler_core::{Control, Engine, Outcome, Slice, Status};
+
+fn input(count: usize) -> Engine {
+    let flows:Vec<_>=["a","b"].iter().map(|name|json!({
+        "name":name,"type_id":"takler.flow","children":(0..count).map(|i|json!({"name":format!("t{i}"),"type_id":"takler.task"})).collect::<Vec<_>>()
+    })).collect();
+    let mut e = Engine::new(
+        serde_json::from_value(json!({"kind":"takler.definition","schema_version":1,
+        "root":{"type_id":"takler.bunch","name":"","flows":flows}}))
+        .unwrap(),
+    )
+    .unwrap();
+    e.begin().unwrap();
+    e
+}
+
+#[test]
+fn bursts_take_turns_at_the_same_boundaries_as_the_host_deque() {
+    let mut e = input(33);
+    let mut queue: VecDeque<_> = ["/a", "/b"].map(|p| e.flow_cursor(p).unwrap()).into();
+    let mut starts = vec![];
+    while let Some(mut cursor) = queue.pop_front() {
+        let mut left = 16;
+        while left > 0 {
+            let step = e.visit(&mut cursor, left).unwrap();
+            left -= step.visited;
+            match step.action {
+                Slice::Done => break,
+                Slice::Yield => assert_eq!(left, 0),
+                Slice::Submit(t) => {
+                    starts.push(t.path.clone());
+                    e.authorize(&t).unwrap();
+                    e.settle(&t, Outcome::Submitted).unwrap();
+                }
+            }
+        }
+        if left == 0 {
+            queue.push_back(cursor);
+        }
+    }
+    let expected: Vec<_> = (0..33)
+        .step_by(16)
+        .flat_map(|start| {
+            ["a", "b"]
+                .into_iter()
+                .flat_map(move |f| (start..(start + 16).min(33)).map(move |i| format!("/{f}/t{i}")))
+        })
+        .collect();
+    assert_eq!(starts, expected);
+}
+
+#[test]
+fn commands_and_unrelated_index_shifts_between_yields_preserve_tail_progress() {
+    let mut e = input(1031);
+    for i in 0..1030 {
+        e.control(&format!("/b/t{i}"), Control::Suspend).unwrap();
+    }
+    let mut cursor = e.flow_cursor("/b").unwrap();
+    assert!(e.visit(&mut cursor, 0).is_err());
+    let first = e.visit(&mut cursor, 16).unwrap();
+    assert_eq!(first.visited, 16);
+    assert!(matches!(first.action, Slice::Yield));
+    e.control("/b/t0", Control::Resume).unwrap(); // already visited
+    e.control("/b/t1029", Control::Resume).unwrap();
+    e.control("/b/t1030", Control::Suspend).unwrap();
+    e.delete_flow("/a").unwrap();
+    let mut visits = 16;
+    loop {
+        let step = e.visit(&mut cursor, 16).unwrap();
+        assert!(step.visited <= 16);
+        visits += step.visited;
+        match step.action {
+            Slice::Yield => continue,
+            Slice::Submit(t) => {
+                assert_eq!(t.path, "/b/t1029");
+                assert!(e.visit(&mut cursor, 1).is_err());
+                e.authorize(&t).unwrap();
+                e.settle(&t, Outcome::Submitted).unwrap();
+            }
+            Slice::Done => break,
+        }
+    }
+    assert_eq!(visits, 1031);
+    assert_eq!(e.node("/b/t0").unwrap().status(), Status::Queued);
+    assert_eq!(e.scan().unwrap(), ["/b/t0"]);
+}
+
+#[test]
+fn cursors_cannot_cross_replacement_instance_or_stop() {
+    let mut e = input(4);
+    let mut cursor = e.flow_cursor("/b").unwrap();
+    assert!(input(4).visit(&mut cursor, 10).is_err());
+    e.control("/b/t0", Control::Suspend).unwrap();
+    assert!(matches!(
+        e.visit(&mut cursor, 1).unwrap().action,
+        Slice::Yield
+    ));
+    e.replace("/b", e.definition("/b").unwrap()).unwrap();
+    assert!(matches!(
+        e.visit(&mut cursor, 1).unwrap().action,
+        Slice::Done
+    ));
+    let mut cursor = e.flow_cursor("/a").unwrap();
+    e.begin_shutdown();
+    assert!(matches!(
+        e.visit(&mut cursor, 4).unwrap().action,
+        Slice::Done
+    ));
+    assert!(e.nodes().all(|n| n.execution().attempt.is_none()));
+}

@@ -39,7 +39,7 @@ dependencies = [
     'protobuf>=7.35',
 ]
 
-# `pip install takler[tui]` / `[log]`. These are the only user-facing extras:
+# The base distribution supports client-only installs. These are the user-facing extras:
 # runtime options a downstream user may genuinely want. Everything needed to
 # develop or test takler itself (pytest, ruff, sphinx, ...) lives in
 # `[dependency-groups]` below, which is never published in the wheel metadata.
@@ -47,6 +47,7 @@ dependencies = [
 # providing the API used); every one of them is satisfied by the versions
 # pinned in `uv.lock`.
 [project.optional-dependencies]
+server = ["takler-core-native==0.1.1"]
 tui = [
     "textual>=0.60",
     "rich>=13.0",
@@ -71,7 +72,7 @@ http = [
 # client (`go build -o ${BIN_PATH}/takler_client`), so either name would shadow
 # it on PATH or be mistaken for it.
 takler-server = "takler.server.cli:main"
-takler-client-py = "takler.client.cli:app"
+takler-client-py = "takler.client._console:main"
 takler-tui = "takler.tui.__main__:app"
 
 [project.urls]
@@ -105,7 +106,7 @@ dev = [
     # logging code paths (textual/rich/loguru must be importable). Dependency
     # groups never appear in wheel metadata, so this self-reference has no
     # effect on what `pip install takler` resolves.
-    "takler[tui,log,http]",
+    "takler[server,tui,log,http]",
     "build",
     "twine",
     "ipython",
@@ -140,6 +141,9 @@ docs = [
     # 客户端命令的 tab 并列展示（`takler_client` 与 `takler-client-py`）。
     "sphinx-design>=0.7",
 ]
+
+[tool.uv.sources]
+takler-core-native = { path = "native/crates/takler-py" }
 
 [tool.pytest.ini_options]
 # Use importlib import mode so test packages can mirror source package names

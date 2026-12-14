@@ -14,6 +14,13 @@ from takler.server.connect_config import Address, ConnectConfig, HttpSettings, S
 from takler.tasks.shell import ShellScriptTask
 
 
+def publish_barrier(path: Path, payload: dict) -> None:
+    # Each sequence has one writer. The reader treats existence as readiness.
+    pending = path.with_suffix(".tmp")
+    pending.write_text(json.dumps(payload), encoding="utf-8")
+    pending.replace(path)
+
+
 async def main() -> None:
     work = Path(sys.argv[1])
     grpc_port, http_port = map(int, sys.argv[2:4])
@@ -116,10 +123,7 @@ async def main() -> None:
             else:
                 raise ValueError(operation)
             ack = work / "acks" / f"{sequence:04d}.json"
-            ack.write_text(
-                json.dumps({"success": success, "operation": operation}),
-                encoding="utf-8",
-            )
+            publish_barrier(ack, {"success": success, "operation": operation})
             sequence += 1
         await asyncio.sleep(0.01)
     await serving

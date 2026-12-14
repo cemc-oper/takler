@@ -9,11 +9,18 @@ TLS 与鉴权的配置见 :doc:`/operation/security` 。
 安装
 ----
 
-服务端与 Python 客户端同属一个包：
+服务端与 Python 客户端共用主包。开发版需同时安装对应 Python 版本和平台的
+Core 绑定。在已激活的环境中使用同一批构建的 wheel（目录中只放一个主包版本）。
 
 .. code-block:: bash
 
-    pip install takler
+    wheel=$(find ./wheels -name 'takler-*.whl' -print -quit)
+    python -m pip install --find-links ./wheels "${wheel}[server]"
+    python -c 'from takler.server import TaklerServer; print(TaklerServer().scheduler.core_backend.state_owner)'
+
+输出应为 ``takler_core_native.LiveCore``。缺少绑定或接口不匹配时，服务在写入
+检查点前报错。仅作为客户端时可单装主包。可选 Summary 接收器独立安装，
+缺少它时 Python 客户端仍可读取摘要。源码安装见 :doc:`/tutorial/getting-started/index` 。
 
 安装后得到三个命令： ``takler-server`` （服务端）、
 ``takler-client-py`` （命令行客户端）与 ``takler-tui`` （终端界面，

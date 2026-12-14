@@ -20,6 +20,14 @@ class ArtifactPathIndex:
         self.by_path: dict[Path, tuple[Task, str] | set[tuple[Task, str]]] = {}
         self.symlink_fields: dict[tuple[Task, str], Path] = {}
         self.entry_count = 0
+        tree = vars(bunch).get("_native_tree")
+        owners = tree.artifact_owners() if tree is not None else None
+        self._sources = {} if owners is not None else None
+        if owners is not None:
+            for task in owners:
+                for field in ARTIFACT_FIELDS:
+                    self.update(task, field, getattr(task, field))
+            return
         pending = [bunch, *bunch.flows.values()]
         while pending:
             node = pending.pop()
@@ -27,6 +35,13 @@ class ArtifactPathIndex:
                 for field in ARTIFACT_FIELDS:
                     self.update(node, field, getattr(node, field))
             pending.extend(node.children)
+
+    def matches(self, task: Task) -> bool:
+        """Check native changes to the raw references before reusing the index."""
+        return self._sources is not None and all(
+            self._sources.get((task, field)) == getattr(task, field)
+            for field in ARTIFACT_FIELDS
+        )
 
     def update(
         self,
@@ -52,7 +67,11 @@ class ArtifactPathIndex:
                 del self.by_path[old_path]
             self.entry_count -= 1
         if source is None:
+            if self._sources is not None:
+                self._sources.pop(key, None)
             return
+        if self._sources is not None:
+            self._sources[key] = value
         owners = self.by_path.get(resolved)
         if owners is None:
             self.by_path[resolved] = key

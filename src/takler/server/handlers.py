@@ -296,10 +296,69 @@ class CommandHandlers:
         method_name = METHOD_NAME_BY_COMMAND[command]
         holder: Dict[str, ProtocolModel] = {}
 
-        def op():
+        async def op():
             request = parse_request()
             holder["request"] = request
-            return self._run(command, request)
+            scheduler = self.scheduler
+            staged = None
+            if (
+                command is Command.LOAD
+                and isinstance(scheduler, Scheduler)
+                and scheduler.core_backend.name == "rust"
+                and getattr(scheduler.run_command_load, "__func__", None)
+                is Scheduler.run_command_load
+            ):
+                from takler._native import loading
+
+                staged = await loading.prepare(scheduler, request)
+            async with scheduler.query_state_lock:
+                commit_replacement = None
+                if (
+                    command is Command.REPLACE
+                    and isinstance(scheduler, Scheduler)
+                    and scheduler.core_backend.name == "rust"
+                    and getattr(scheduler.run_command_replace, "__func__", None)
+                    is Scheduler.run_command_replace
+                ):
+                    from takler._native.loading import prepare_replacement
+
+                    commit_replacement = await prepare_replacement(scheduler, request)
+                mutates = command not in (
+                    Command.PING,
+                    Command.COROUTINE,
+                    Command.SERVER_STATUS,
+                )
+                if mutates:
+                    scheduler.query_revision += 1
+                    scheduler.query_changes.begin()
+                try:
+                    appended = None
+                    if staged is not None:
+                        appended = loading.apply(scheduler, staged, request)
+                        result = ServiceResponse()
+                    elif commit_replacement is not None:
+                        result = commit_replacement()
+                        scheduler.notify_query_change(
+                            request.target_path, invalidate=True
+                        )
+                    else:
+                        result = self._run(command, request)
+                    if inspect.isawaitable(result):
+                        result = await result
+                    if (
+                        mutates
+                        and isinstance(scheduler, Scheduler)
+                        and scheduler.core_backend.name == "rust"
+                    ):
+                        await scheduler.version_store.prepare_bulk(
+                            scheduler.query_changes.revision + 1, appended=appended
+                        )
+                    return result
+                finally:
+                    if mutates:
+                        scheduler.query_changes.end()
+                        scheduler.version_store.flush()
+                        scheduler.query_revision += 1
 
         def request_info() -> str:
             request = holder.get("request")
@@ -313,63 +372,46 @@ class CommandHandlers:
                 return None
             return _audit_target(command, request)
 
-        async with self.scheduler.query_state_lock:
-            mutates = command not in (
-                Command.PING,
-                Command.COROUTINE,
-                Command.SERVER_STATUS,
-            )
-            if mutates:
-                self.scheduler.query_revision += 1
-                self.scheduler.query_changes.begin()
-            try:
-                return await self._handle_command(
-                    method_name,
-                    request_info,
-                    op,
-                    error_response=(
-                        lambda exc: BatchResponse(
-                            flag=15
-                            if isinstance(exc, ValidationError)
-                            else error_code_for_exception(exc),
-                            message="invalid request"
-                            if isinstance(exc, ValidationError)
-                            else "command failed",
-                            results=[],
-                        )
-                    )
-                    if command in BATCH_COMMANDS
-                    else (lambda exc: _raise_query_error())
-                    if query_errors and command in (Command.PING, Command.COROUTINE)
-                    else (
-                        lambda exc: self.scheduler.server_status_response(
-                            flag=15
-                            if isinstance(exc, ValidationError)
-                            else error_code_for_exception(exc),
-                            message="invalid request"
-                            if isinstance(exc, ValidationError)
-                            else str(exc)
-                            if error_code_for_exception(exc) == 33
-                            else "command failed",
-                        )
-                    )
-                    if command
-                    in (
-                        Command.SERVER_STATUS,
-                        Command.SERVER_HALT,
-                        Command.SERVER_RESUME,
-                    )
-                    else _ERROR_RESPONSE_BY_COMMAND.get(
-                        command, command_error_response
-                    ),
-                    audit_target=audit_target,
-                    peer=peer,
+        return await self._handle_command(
+            method_name,
+            request_info,
+            op,
+            error_response=(
+                lambda exc: BatchResponse(
+                    flag=15
+                    if isinstance(exc, ValidationError)
+                    else error_code_for_exception(exc),
+                    message="invalid request"
+                    if isinstance(exc, ValidationError)
+                    else "command failed",
+                    results=[],
                 )
-            finally:
-                if mutates:
-                    self.scheduler.query_changes.end()
-                    self.scheduler.version_store.flush()
-                    self.scheduler.query_revision += 1
+            )
+            if command in BATCH_COMMANDS
+            else (lambda exc: _raise_query_error())
+            if query_errors and command in (Command.PING, Command.COROUTINE)
+            else (
+                lambda exc: self.scheduler.server_status_response(
+                    flag=15
+                    if isinstance(exc, ValidationError)
+                    else error_code_for_exception(exc),
+                    message="invalid request"
+                    if isinstance(exc, ValidationError)
+                    else str(exc)
+                    if error_code_for_exception(exc) == 33
+                    else "command failed",
+                )
+            )
+            if command
+            in (
+                Command.SERVER_STATUS,
+                Command.SERVER_HALT,
+                Command.SERVER_RESUME,
+            )
+            else _ERROR_RESPONSE_BY_COMMAND.get(command, command_error_response),
+            audit_target=audit_target,
+            peer=peer,
+        )
 
     async def handle(
         self,

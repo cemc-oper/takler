@@ -69,7 +69,7 @@ class Task(Node):
         if name not in ("job_path", "jobout_path", "orvix_info_path"):
             super().__setattr__(name, value)
             return
-        previous = self.__dict__.get(name)
+        previous = getattr(self, name, None)
         if previous != value and self.parent is not None:
             flow = self.get_flow()
             bunch = None if flow is None else flow.bunch
@@ -217,6 +217,8 @@ class Task(Node):
             self.notify_query_change("summary", "runtime")
 
     def handle_status_change(self):
+        if "_native_ref" in vars(self):
+            return  # Resource accounting and propagation run in the same command.
         self.update_limits()
 
         self.swim_status_change()
@@ -242,6 +244,8 @@ class Task(Node):
 
     # Trigger -----------------------------------------------------
     def check_dependencies(self) -> bool:
+        if (ref := self._native()) is not None:
+            return ref.command("dependencies")
         # check node status
         node_status = self.state.node_status
         if node_status in (
@@ -333,6 +337,12 @@ class Task(Node):
         If task has been successfully run, change node status to ``NodeStatus.submitted`` and handle status change.
         """
         self.submitted_at = datetime.now(timezone.utc).isoformat()
+        if (ref := self._native()) is not None and ref.tree.core.settled(
+            ref.index, None
+        ):
+            ref.tree.publish()
+            logger.info(f"run: {self.node_path} with try no {self.try_no}")
+            return
         self.set_node_status(node_status=NodeStatus.submitted)
         logger.info(f"run: {self.node_path} with try no {self.try_no}")
         self.handle_status_change()
@@ -347,6 +357,9 @@ class Task(Node):
             raise FlowStateError(
                 "unknown external submission requires operator verification"
             )
+
+        if (ref := self._native()) is not None:
+            return ref.run()
 
         def require_limit_capacity():
             if self.unresolved_limits_up():
@@ -407,6 +420,8 @@ class Task(Node):
             raise
 
     def requeue(self, reset_repeat: bool = True):
+        if (ref := self._native()) is not None:
+            return ref.command("reset", flag=reset_repeat)
         if self.submission_unknown_reason is not None:
             raise FlowStateError(
                 "unknown external submission requires operator verification"
@@ -459,6 +474,9 @@ class Task(Node):
     #   in order to notify task's status change to takler server.
 
     def init(self, task_id: str = ""):
+        if (ref := self._native()) is not None and ref.report("init", task_id):
+            logger.info(f"init: {self.node_path}")
+            return
         self.submission_unknown_reason = None
         self.task_id = task_id
         self.notify_query_change("runtime", "artifacts")
@@ -469,6 +487,9 @@ class Task(Node):
         self.handle_status_change()
 
     def complete(self):
+        if (ref := self._native()) is not None and ref.report("complete"):
+            logger.info(f"complete: {self.node_path}")
+            return
         self.submission_unknown_reason = None
         self.notify_query_change("runtime")
         if self.attempt_id is not None:
@@ -478,6 +499,9 @@ class Task(Node):
         self.handle_status_change()
 
     def abort(self, reason: str = ""):
+        if (ref := self._native()) is not None and ref.report("abort", reason):
+            logger.info(f"abort: {self.node_path} {reason}")
+            return
         self.submission_unknown_reason = None
         self.notify_query_change("runtime")
         if self.attempt_id is not None:

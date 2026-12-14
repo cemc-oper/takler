@@ -86,6 +86,21 @@ MAX_CHECKPOINT_OUTPUT_BYTES = 768 * 1024 * 1024
 MAX_BACKGROUND_SECONDS = 120
 
 
+def _watch_checkpoint_owner() -> None:
+    """Stop a spawned encoder even if a crashed server cannot close its pool."""
+    owner = multiprocessing.parent_process()
+    if owner is None:
+        raise RuntimeError("checkpoint worker requires a parent process")
+
+    def wait_for_exit() -> None:
+        # An idle pool worker holds both ends of its queue. The parent's
+        # sentinel still closes on SIGKILL. Only the parent can publish.
+        owner.join()
+        os._exit(1)
+
+    threading.Thread(target=wait_for_exit, daemon=True).start()
+
+
 def _prepare_fixed_version(
     version: StateVersion,
     saved_at: str,
@@ -369,6 +384,7 @@ class CheckpointManager:
         self._last_attempted_sequence = 0
         self._last_attempt_succeeded = False
         self._can_link_backup = False
+        self._preserve_recovered_backup = False
         self._last_outcome_sequence = 0
         self._last_success_sequence = 0
         self._write_error_kind: Optional[str] = None
@@ -516,7 +532,10 @@ class CheckpointManager:
                     self.bunch.server_state,
                 ):
                     scheduler.notify_query_change("/", "service")
-                    scheduler.version_store.flush()
+                    # A background write may finish while a bulk command is
+                    # yielding. Its enclosing transaction owns the flush.
+                    if not scheduler.version_store.transaction_open():
+                        scheduler.version_store.flush()
                 scheduler.query_revision += 1
 
     def _apply_outcome(
@@ -621,6 +640,7 @@ class CheckpointManager:
                 return False, False, self._write_error_kind
             self._last_attempt_succeeded = True
             self._can_link_backup = True
+            self._preserve_recovered_backup = False
             self._cleanup_temp_files(backup_temp)
             return True, True, None
 
@@ -655,6 +675,7 @@ class CheckpointManager:
                         self._background_pool = ProcessPoolExecutor(
                             max_workers=1,
                             mp_context=multiprocessing.get_context("spawn"),
+                            initializer=_watch_checkpoint_owner,
                         )
                     preparation = asyncio.get_running_loop().run_in_executor(
                         self._background_pool,
@@ -938,7 +959,10 @@ class CheckpointManager:
         rotated out of a pre-M2 snapshot with wider permissions still ends up at
         0600 (requirement 12.5).
         """
-        if not self.checkpoint_file.exists():
+        # After fallback the rejected primary must never replace the one
+        # known-good file, even if installing the new primary fails or is
+        # interrupted. Resume normal rotation after a successful publication.
+        if self._preserve_recovered_backup or not self.checkpoint_file.exists():
             return
 
         if self._can_link_backup:
@@ -966,7 +990,7 @@ class CheckpointManager:
 
     def _replace_backup(self, backup_temp: Path) -> None:
         """Move the copied snapshot onto the Checkpoint_Backup_File path."""
-        if backup_temp.exists():
+        if not self._preserve_recovered_backup and backup_temp.exists():
             os.replace(backup_temp, self.backup_file)
 
     def _replace_checkpoint(self, main_temp: Path) -> None:
@@ -1063,6 +1087,7 @@ class CheckpointManager:
                 self._cleanup_temp_files(main_temp, backup_temp)
                 return False
 
+        self._preserve_recovered_backup = False
         return True
 
     # Periodic snapshot task ------------------------------
@@ -1261,11 +1286,14 @@ class CheckpointManager:
                 )
                 continue
 
+            self._can_link_backup = False
+            self._preserve_recovered_backup = path == self.backup_file
             snapshot_state = snapshot["runtime"]["server_state"]
             causes = list(self.bunch.server_state.halt_causes)
             if HaltCause.recovery not in causes:
                 causes.append(HaltCause.recovery)
-            self.bunch.server_state = ServerState.from_causes(causes)
+            if self.bunch.server_state.halt_causes != causes:
+                self.bunch.server_state = ServerState.from_causes(causes)
             if HaltCause.checkpoint_failure in causes:
                 self.checkpoint_failure_reason = "previous checkpoint failure"
             in_flight_count = sum(
@@ -1291,6 +1319,14 @@ class CheckpointManager:
                 f"from checkpoint file {path}."
             )
             self._verify_server_address(snapshot)
+            scheduler = getattr(self, "query_scheduler", None)
+            if scheduler is not None:
+                # A restored tree supersedes the entire preloaded definition,
+                # including paths missing from the file. Invalidate the old
+                # root even when a caller restores outside TaklerServer.start.
+                scheduler.last_checkpoint_at = saved_at
+                scheduler.restore_summary = self.restore_summary
+                scheduler.notify_query_change("/", invalidate=True)
             return True
 
         if recovery_mode:
@@ -1373,7 +1409,13 @@ class CheckpointManager:
         Unknown types or invalid runtime reject the complete snapshot, allowing
         restore() to try the backup without any changes to the live tree.
         """
-        candidate = restore_checkpoint(snapshot)
+        scheduler = getattr(self, "query_scheduler", None)
+        if scheduler is not None and scheduler.core_backend.native is not None:
+            from takler.serialization.checkpoint import _restore_checkpoint
+
+            candidate = _restore_checkpoint(snapshot, native=True)
+        else:
+            candidate = restore_checkpoint(snapshot)
         if not isinstance(candidate, Bunch):
             raise DefinitionError("invalid_structure")
         # Rebuild before publishing the candidate. A bad retained path must
@@ -1383,28 +1425,46 @@ class CheckpointManager:
 
         candidate._artifact_path_index = ArtifactPathIndex(candidate)
         mapping = snapshot["secrets"][JOB_PASSWORDS_KEY]
-        deployment = self.bunch.server_config
-        self.bunch.__dict__.update(vars(candidate))
-        self.bunch.server_config = deployment
-        self.bunch.in_limit_manager.node = self.bunch
-        for limit in self.bunch.limits:
+        tree = getattr(self.bunch, "_native_tree", None)
+        candidate.server_config = self.bunch.server_config
+        counts = (
+            len(candidate.flows),
+            sum(_count_nodes(flow) for flow in candidate.flows.values()),
+        )
+        if tree is not None:
+            causes = list(candidate.server_state.halt_causes)
+            if HaltCause.recovery not in causes:
+                causes.append(HaltCause.recovery)
+            candidate.server_state = ServerState.from_causes(causes)
+            plan = tree.prepare_restore(
+                candidate, snapshot["runtime"]["nodes"], mapping
+            )
+
+        # Reparent on the detached candidate. Bad extension attributes and
+        # expression rebinding must fail before the first old handle is revoked.
+        candidate.in_limit_manager.node = self.bunch
+        for limit in candidate.limits:
             limit.node = self.bunch
-        for child in self.bunch.children:
+        for child in candidate.children:
             child.parent = self.bunch
         for expression in (
-            self.bunch.trigger_expression,
-            self.bunch.complete_trigger_expression,
+            candidate.trigger_expression,
+            candidate.complete_trigger_expression,
         ):
             if expression is not None:
                 expression.ast.set_parent_node(self.bunch)
-        for flow in self.bunch.flows.values():
+        for flow in candidate.flows.values():
             flow.bunch = self.bunch
+        if tree is not None:
+            tree.restore(plan)
+        self.bunch.__dict__.update(vars(candidate))
+        if tree is not None:
+            vars(self.bunch).pop("_host_service", None)
+            vars(self.bunch).pop("_host_stopping", None)
         logger.info(
             f"recovered the job password of {len(mapping)} task(s) from checkpoint file {self.checkpoint_file}."
         )
-        return len(self.bunch.flows), sum(
-            _count_nodes(flow) for flow in self.bunch.flows.values()
-        )
+        return counts
 
     def _iter_restored_tasks(self) -> Iterator[Task]:
         """Yield every Task_Node of the restored node tree.

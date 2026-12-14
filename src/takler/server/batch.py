@@ -75,6 +75,19 @@ def batch_targets(field):
                         except Exception:
                             # Qualification, like snapshots, is optional evidence.
                             evidence = None
+                    elif operation.__name__ in (
+                        "run_command_begin",
+                        "run_command_suspend",
+                        "run_command_resume",
+                    ):
+                        from takler.server.run_effect import controlled_native
+
+                        try:
+                            evidence = controlled_native(
+                                scheduler, target, operation.__name__
+                            )
+                        except Exception:
+                            evidence = None
                     if evidence is None:
                         before = _snapshot(scheduler)
                     single = command.model_copy(
@@ -86,6 +99,8 @@ def batch_targets(field):
                     # synchronous implementation leaves no serialized changes.
                     if operation.__name__ == "run_command_run":
                         effect = "applied"
+                    elif evidence is not None:
+                        effect = "none" if evidence.effect() == "none" else "applied"
                     else:
                         effect = (
                             "none"
