@@ -1,4 +1,4 @@
-"""Choose one state owner before installing any service observers."""
+"""Validate the service binding and host the Rust scheduling cursor."""
 
 from importlib import import_module
 import os
@@ -6,15 +6,15 @@ import os
 from takler.core import Flow, ServerStatus
 
 
-def select_backend(bunch):
-    backend = os.environ.get("TAKLER_CORE_BACKEND", "rust")
-    tree = getattr(bunch, "_native_tree", None)
-    if backend == "python":
+def _service_module():
+    # Historical launch scripts may still explicitly name the only engine.
+    setting = os.environ.get("TAKLER_CORE_BACKEND")
+    if setting == "python":
         raise ValueError(
             "TAKLER_CORE_BACKEND=python is no longer supported. "
             "Unset TAKLER_CORE_BACKEND and install takler[server]."
         )
-    if backend != "rust":
+    if setting not in (None, "rust"):
         raise ValueError("Unset TAKLER_CORE_BACKEND or use rust")
     try:
         native = import_module("takler_core_native")
@@ -56,15 +56,7 @@ def select_backend(bunch):
     ):
         if not callable(getattr(native.LiveCore, method, None)):
             raise RuntimeError("incompatible takler-core-native service API")
-    if tree is None:
-        if getattr(bunch, "_query_tracker", None) is not None:
-            raise RuntimeError("the Bunch already has a service observer")
-        from takler._native.tree import LiveTree
-
-        tree = LiveTree(bunch, native)
-    elif tree.native is not native:
-        raise RuntimeError("cannot change takler-core-native during service")
-    return RustBackend(native, tree)
+    return native
 
 
 # Pure scans can visit more waiting nodes than the per-slice host action
@@ -72,13 +64,23 @@ def select_backend(bunch):
 NATIVE_VISITS_PER_SLICE = 256
 
 
-class RustBackend:
+class ServiceCore:
     """The service owns one registry, even when it starts without flows."""
 
     name = "rust"
     state_owner = "takler_core_native.LiveCore"
 
-    def __init__(self, native, tree):
+    def __init__(self, bunch):
+        native = _service_module()
+        tree = getattr(bunch, "_native_tree", None)
+        if tree is None:
+            if getattr(bunch, "_query_tracker", None) is not None:
+                raise RuntimeError("the Bunch already has a service observer")
+            from takler._native.tree import LiveTree
+
+            tree = LiveTree(bunch, native)
+        elif tree.native is not native:
+            raise RuntimeError("cannot change takler-core-native during service")
         self.native = native
         self.tree = tree
         self.calls = 0

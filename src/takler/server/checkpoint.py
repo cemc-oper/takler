@@ -1409,8 +1409,8 @@ class CheckpointManager:
         Unknown types or invalid runtime reject the complete snapshot, allowing
         restore() to try the backup without any changes to the live tree.
         """
-        scheduler = getattr(self, "query_scheduler", None)
-        if scheduler is not None and scheduler.core_backend.native is not None:
+        tree = getattr(self.bunch, "_native_tree", None)
+        if tree is not None:
             from takler.serialization.checkpoint import _restore_checkpoint
 
             candidate = _restore_checkpoint(snapshot, native=True)
@@ -1425,7 +1425,6 @@ class CheckpointManager:
 
         candidate._artifact_path_index = ArtifactPathIndex(candidate)
         mapping = snapshot["secrets"][JOB_PASSWORDS_KEY]
-        tree = getattr(self.bunch, "_native_tree", None)
         candidate.server_config = self.bunch.server_config
         counts = (
             len(candidate.flows),

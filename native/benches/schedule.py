@@ -3,6 +3,7 @@
 import argparse
 from contextlib import ExitStack
 from datetime import datetime
+from importlib.util import find_spec
 import json
 import os
 import sys
@@ -77,7 +78,7 @@ def trial(data, releases, *, profile=(), local=False):
     trials = [(r, False) for r in releases] + [(r, True) for r in profile]
     assert max(r for r, _ in trials) <= len(waiters)
     with ExitStack() as stack:
-        if os.getenv("TAKLER_CORE_BACKEND") == "rust":
+        if find_spec("takler._native") is not None:
             from takler._native.tree import LiveTree
 
             install = LiveTree.install
@@ -99,12 +100,12 @@ def trial(data, releases, *, profile=(), local=False):
     stats["setup_ns"] = now() - t
     tree = getattr(backend, "tree", None)
     if tree is not None:
-        from takler.server.core_backend import NATIVE_VISITS_PER_SLICE
+        from takler._native.service import NATIVE_VISITS_PER_SLICE
 
         # Serial equivalent of a fresh, locked service slice. No other
         # writers and no event-loop sleeps enter this diagnostic.
         backend.budget = stats["budget"] = NATIVE_VISITS_PER_SLICE
-    elif profile or os.getenv("TAKLER_CORE_BACKEND") == "rust":
+    elif profile or backend is not None:
         raise RuntimeError("profiling requires the live Rust owner")
 
     def scan():

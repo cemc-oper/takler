@@ -22,6 +22,11 @@ Core 绑定。在已激活的环境中使用同一批构建的 wheel（目录中
 检查点前报错。仅作为客户端时可单装主包。可选 Summary 接收器独立安装，
 缺少它时 Python 客户端仍可读取摘要。源码安装见 :doc:`/tutorial/getting-started/index` 。
 
+服务只使用进程内 Rust 调度器。旧脚本中的 ``TAKLER_CORE_BACKEND=rust``
+可以删除。若曾设置 ``TAKLER_CORE_BACKEND=python``，请先执行
+``unset TAKLER_CORE_BACKEND`` 并安装上面的服务依赖。
+旧调度器的历史对照需要独立的归档环境。
+
 安装后得到三个命令： ``takler-server`` （服务端）、
 ``takler-client-py`` （命令行客户端）与 ``takler-tui`` （终端界面，
 需 ``pip install takler[tui]`` ）。 Go 客户端 ``takler_client``

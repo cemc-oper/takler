@@ -41,3 +41,21 @@ a reconciliation has no further effect. A status-only edit still requires
 an explicit reconciliation. Tests cover a busy later pool, no partial
 acquisition, recovery of imported claims and a second release. The
 original 159 public signatures are unchanged.
+
+## Configuration and service binding
+
+`TAKLER_CORE_BACKEND` is now checked only to diagnose old
+configurations. An unset variable and the former value `rust` construct
+the same [ServiceCore](../../src/takler/_native/service.py). Remove an
+old `python` setting before starting the service. Unknown values,
+including the empty string, fail before attaching an observer.
+The diagnostic `scheduler.core_backend.state_owner` remains available.
+
+Load, Replace and bulk publication retain their extension and writer
+guards. Native delta selection no longer has a second path. A manager
+attached directly to a live tree also uses Rust recovery validation,
+even when there is no query scheduler. A detached codec can still read
+a document on a client-only installation. The regression selections
+passed 37 owner and registration checks, 329 query and recovery checks
+and six diagnostic tests. A separate launch check covered both entry
+points and a ten-task release. Optional Summary is covered separately.

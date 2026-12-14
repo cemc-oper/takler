@@ -103,3 +103,30 @@ def test_candidate_rejected_before_publication(tmp_path, monkeypatch, damage):
         assert root.find_node("/f/next").check_dependencies()
     finally:
         scheduler.query_service.close()
+
+
+def test_linked_tree_validates_recovery_without_a_query_scheduler(
+    tmp_path, monkeypatch
+):
+    import takler_core_native as native
+
+    path = tmp_path / "state"
+    attempt = original(path)
+    root = Bunch()
+    scheduler = Scheduler(root)
+    tree = scheduler.core_backend.tree
+    manager = CheckpointManager(root, checkpoint_file=path)
+    validated = []
+    original_validate = native.validate_recovery
+
+    def observe(*args):
+        validated.append(len(args[0]))
+        return original_validate(*args)
+
+    monkeypatch.setattr(native, "validate_recovery", observe)
+    assert manager.restore()
+    assert validated == [2]
+    current = root.find_node("/f/work")
+    assert current.attempt_id == attempt
+    assert current._native_ref.tree is tree
+    assert root.find_flow("f").find_limit("shared").node_paths == {current.node_path}

@@ -21,19 +21,19 @@ def main():
     files = [Path(module.__file__).resolve().relative_to(site) for module in modules]
     print("candidate", version("takler"), native.SERVICE_API, site, *files, flush=True)
 
-    select = scheduler.select_backend
+    service_core = scheduler.ServiceCore
 
     def checked(bunch):
-        backend = select(bunch)
+        backend = service_core(bunch)
         if (
             backend.native is not native
             or backend.state_owner != "takler_core_native.LiveCore"
         ):
-            raise RuntimeError("scenario did not select the installed Rust core")
+            raise RuntimeError("scenario did not attach the installed Rust core")
         print("owner", backend.name, backend.state_owner, flush=True)
         return backend
 
-    scheduler.select_backend = checked
+    scheduler.ServiceCore = checked
     if sys.argv[1:2] == ["--sample"]:
         del sys.argv[1]
         runpy.run_path(str(Path(__file__).with_name("observe.py")))["install"]()

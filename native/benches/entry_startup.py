@@ -29,9 +29,8 @@ async def sample(folder, mode, origin):
     path = folder / "boot.check"
     server = TaklerServer(host=host, port=port, checkpoint_file=path)
     times["constructed"] = elapsed()
-    owner = server.scheduler.core_backend
-    assert owner.name == os.environ.get("TAKLER_CORE_BACKEND", "python")
-    if owner.name == "rust":
+    owner = getattr(server.scheduler, "core_backend", None)
+    if owner is not None:
         assert owner.state_owner == "takler_core_native.LiveCore"
 
     def make_flow():
@@ -73,22 +72,22 @@ async def sample(folder, mode, origin):
         await server.stop()
         await running
     assert server.shutdown_checkpoint_ok and path.stat().st_size > 0
-    return dict(version=__version__, owner=owner.name, mode=mode, **times)
+    return dict(
+        version=__version__,
+        owner=getattr(owner, "name", "reference"),
+        mode=mode,
+        **times,
+    )
 
 
 def compare(previous, current):
     cases = [
-        (python, mode, owner)
-        for python in (previous, current)
-        for mode in ("local", "empty")
-        for owner in ("python", "rust")
+        (python, mode) for python in (previous, current) for mode in ("local", "empty")
     ]
     for offset in range(len(cases)):
-        for python, mode, owner in cases[offset:] + cases[:offset]:
+        for python, mode in cases[offset:] + cases[:offset]:
             env = os.environ.copy()
             env.pop("TAKLER_CORE_BACKEND", None)
-            if owner == "rust":
-                env["TAKLER_CORE_BACKEND"] = owner
             subprocess.run(
                 [python, "-IB", __file__, "--sample", mode, str(monotonic_ns())],
                 env=env,

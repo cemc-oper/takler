@@ -45,7 +45,7 @@ from takler.server.batch import batch_targets
 from takler.server.run_effect import initialize as _initialize_run_effect
 from takler.server.zombie import ChildAction, ZombieDetector
 from takler.server.query_changes import QueryChanges
-from takler.server.core_backend import select_backend
+from takler._native.service import ServiceCore
 
 
 logger = get_logger("server.scheduler")
@@ -81,7 +81,7 @@ class Scheduler:
         zombie_detector: Optional[ZombieDetector] = None,
         query_redacted_parameters: tuple[str, ...] = (),
     ):
-        self.core_backend = select_backend(bunch)
+        self.core_backend = ServiceCore(bunch)
         self.query_redacted_parameters = query_redacted_parameters
         self.query_state_lock = asyncio.Lock()
         self.slice_nodes = FLOW_SCAN_SLICE_NODES

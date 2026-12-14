@@ -304,7 +304,6 @@ class CommandHandlers:
             if (
                 command is Command.LOAD
                 and isinstance(scheduler, Scheduler)
-                and scheduler.core_backend.name == "rust"
                 and getattr(scheduler.run_command_load, "__func__", None)
                 is Scheduler.run_command_load
             ):
@@ -316,7 +315,6 @@ class CommandHandlers:
                 if (
                     command is Command.REPLACE
                     and isinstance(scheduler, Scheduler)
-                    and scheduler.core_backend.name == "rust"
                     and getattr(scheduler.run_command_replace, "__func__", None)
                     is Scheduler.run_command_replace
                 ):
@@ -345,11 +343,7 @@ class CommandHandlers:
                         result = self._run(command, request)
                     if inspect.isawaitable(result):
                         result = await result
-                    if (
-                        mutates
-                        and isinstance(scheduler, Scheduler)
-                        and scheduler.core_backend.name == "rust"
-                    ):
+                    if mutates and isinstance(scheduler, Scheduler):
                         await scheduler.version_store.prepare_bulk(
                             scheduler.query_changes.revision + 1, appended=appended
                         )

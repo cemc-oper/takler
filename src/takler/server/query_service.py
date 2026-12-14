@@ -6,7 +6,6 @@ import asyncio
 import base64
 import binascii
 import copy
-from bisect import bisect_right
 import hashlib
 import hmac
 import json
@@ -881,15 +880,6 @@ class QueryService:
             "/" + request.flow_name if request.flow_name else "/"
         )
 
-    @staticmethod
-    def _visible_path(path: str, scope: str, depth: int | None) -> bool:
-        if path != scope and not (scope == "/" or path.startswith(scope + "/")):
-            return False
-        relative_depth = (0 if path == "/" else path.count("/")) - (
-            0 if scope == "/" else scope.count("/")
-        )
-        return depth is None or relative_depth <= depth
-
     def _reset(self, request: SinceRequest, reason: str) -> ResetReply:
         return ResetReply(
             kind="reset",
@@ -903,49 +893,19 @@ class QueryService:
 
     def _delta_paths(self, batches, scope: str, depth: int | None):
         native = self.scheduler.core_backend.native
-        if native is not None:
-            changes = [
-                (
-                    change.path,
-                    change.invalidate
-                    or not change.groups.isdisjoint({"definition", "parameters"}),
-                    "summary" in change.groups,
-                )
-                for batch in batches
-                for change in batch.changes
-            ]
-            return native.delta_paths(
-                scope, min(depth, 2**31 - 1) if depth is not None else None, changes
+        changes = [
+            (
+                change.path,
+                change.invalidate
+                or not change.groups.isdisjoint({"definition", "parameters"}),
+                "summary" in change.groups,
             )
-        paths: set[str] = set()
-        invalidations: set[str] = set()
-        for batch in batches:
-            for change in batch.changes:
-                if change.invalidate or change.groups.intersection(
-                    {"definition", "parameters"}
-                ):
-                    if change.path == scope or scope.startswith(
-                        change.path.rstrip("/") + "/"
-                    ):
-                        return None
-                    if self._visible_path(change.path, scope, depth):
-                        invalidations.add(change.path)
-                if "summary" in change.groups and self._visible_path(
-                    change.path, scope, depth
-                ):
-                    paths.add(change.path)
-        reduced: list[str] = []
-        for path in sorted(invalidations):
-            if not reduced or not path.startswith(reduced[-1] + "/"):
-                reduced.append(path)
-        visible_paths = set()
-        for path in paths:
-            index = bisect_right(reduced, path) - 1
-            if index < 0 or not (
-                path == reduced[index] or path.startswith(reduced[index] + "/")
-            ):
-                visible_paths.add(path)
-        return visible_paths, set(reduced)
+            for batch in batches
+            for change in batch.changes
+        ]
+        return native.delta_paths(
+            scope, min(depth, 2**31 - 1) if depth is not None else None, changes
+        )
 
     def _project_delta(
         self, paths: set[str], invalidations: set[str], version=None
