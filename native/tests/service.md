@@ -7,7 +7,9 @@ for the tested scope and restrictions.
 
 ## Original Python example
 
-The server is always a Python object. Build the matching service wheel as described in [the workspace guide](../README.md). Select the candidate with `TAKLER_CORE_BACKEND=rust` before constructing `TaklerServer`. The ordinary Python installation still defaults to Python.
+The server is always a Python object. Install the matching service binding as
+described in [the workspace guide](../README.md). Leave `TAKLER_CORE_BACKEND`
+unset. Creating `TaklerServer` attaches a Rust LiveCore to that server's Bunch.
 
 [The original step 3 file](../../doc/examples/getting_started/step3_start_server.py) defines a Flow in the same interpreter as the server. Call `server.bunch.add_flow(flow)`. Start immediately with `flow.begin()`, or leave it unbegun and send Begin using a client after startup. Both use the same scheduler. In an existing event loop use `await start_server(server)` and retain the returned task, then `await server.stop()` and await that task. For a finite workflow, `await run_server_until_complete(server)` includes the existing shutdown grace period.
 
@@ -20,6 +22,11 @@ Run [the socket and job regression](python/test_same_process.py) with a local Go
 | Service API 2 with Rust | Passed | Passed | Passed | Saved and restored in all three cases |
 
 The reference run used `TAKLER_TEST_REFERENCE=1` and `PYTHONPATH` pointing to the separate pinned checkout. Its assertion explicitly records the old save failure. The candidate preserves the original Path in memory and writes its string form to the definition, as for shell script paths. No schema or client changes are required. A checkpoint cannot preserve the Python class of a path parameter.
+
+The default service regression also suspends and resumes the original task,
+then opens a new server on the same port and checkpoint. It checks that the
+recovered task is complete with one attempt. Run from the checkout root with
+`TAKLER_CLIENT_BIN=/absolute/path/to/takler_client uv run --locked python -m pytest -q native/tests/python/test_same_process.py`.
 
 ## Initially empty service
 

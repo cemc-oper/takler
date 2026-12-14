@@ -13,7 +13,7 @@ import takler
 from takler.client.service_client import TaklerServiceClient
 from takler.core import NodeStatus
 from takler.serialization.checkpoint import restore_checkpoint
-from takler.server import TaklerServer, run_server_until_complete
+from takler.server import TaklerServer, run_server_until_complete, start_server
 from tests.integration.conftest import free_port
 
 
@@ -52,7 +52,6 @@ def begin(port):
 def test_original_example_same_process(monkeypatch, tmp_path, mode):
     reference = bool(os.environ.get("TAKLER_TEST_REFERENCE"))
     backend = "python" if reference else os.environ.get("TAKLER_CORE_BACKEND", "rust")
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", backend)
     monkeypatch.setenv("HOME", str(tmp_path))
     flow, run_takler = local_flow(tmp_path)
     task = flow.find_node("/test/t1")
@@ -72,6 +71,9 @@ def test_original_example_same_process(monkeypatch, tmp_path, mode):
             host="127.0.0.1", port=port, checkpoint_file=tmp_path / "local.check"
         )
         server.scheduler.interval_main_loop = 0.01
+        server.grpc_transport.host = "127.0.0.1"
+        if not reference:
+            assert server.scheduler.core_backend.name == backend
 
         def forbidden(*args, **kwargs):
             pytest.fail("a local definition must never be loaded over RPC")
@@ -80,6 +82,10 @@ def test_original_example_same_process(monkeypatch, tmp_path, mode):
         assert server.bunch.add_flow(flow) is flow
         if backend == "rust":
             assert task._native_ref.tree is server.scheduler.core_backend.tree
+        task.suspend()
+        assert server.bunch.find_node(task.node_path).state.suspended
+        task.resume()
+        assert not server.bunch.find_node(task.node_path).state.suspended
         if mode != "client":
             flow.begin()
         print("local example", mode, os.getpid(), takler.__file__, backend, tmp_path)
@@ -119,5 +125,25 @@ def test_original_example_same_process(monkeypatch, tmp_path, mode):
         assert restored.find_flow("test").find_parameter("TAKLER_HOME").value == str(
             tmp_path
         )
+        # Reuse the listener and checkpoint with a fresh server in the same
+        # interpreter. Completed work must survive without a second submission.
+        restarted = TaklerServer(
+            host="127.0.0.1", port=port, checkpoint_file=checkpoint
+        )
+        restarted.grpc_transport.host = "127.0.0.1"
+        restarted.scheduler.interval_main_loop = 0.01
+        monkeypatch.setattr(restarted.scheduler, "run_command_load", forbidden)
+        running = await start_server(restarted)
+        try:
+            assert restarted.scheduler.restore_summary["source"] == "primary"
+            recovered = restarted.bunch.find_node(task.node_path)
+            assert recovered is not task
+            assert recovered.state.node_status is NodeStatus.complete
+            await asyncio.sleep(0.04)
+            assert recovered.try_no == 1 and starts == [main]
+        finally:
+            await restarted.stop()
+            await running
+        assert restarted.shutdown_checkpoint_ok
 
     asyncio.run(asyncio.wait_for(scenario(), timeout=23))
