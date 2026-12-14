@@ -66,3 +66,24 @@ allocating an identity. The downstream `@task` then ran on the original
 Python object and released the slot. Changing an old reference after
 replacement left the new task untouched. The native cases also checked
 revocation, rejected hooks, unwinding exceptions and late callbacks.
+
+## Live clients
+
+Set `TAKLER_QUERY_GO_CLIENT` to the paired binary. Run
+[the active attempt test](python/test_workflow_clients.py) and
+[transport checks](python/test_transports.py) with and without the
+Summary wheel. All ten checks passed in each environment, including
+both HTTP and gRPC. The client uses a real Init and Complete for a
+controlled task. The other Flow remains independently controllable
+through the TUI service. The test brackets each Go full read with
+Python snapshots, checks the completion record and compares each
+summary with the TUI view. Cancelling a poll keeps the prior view.
+Reconnect after Replace sees an invalidation and rebuilds the tree.
+
+The separate authentication interceptor and TUI refresh selections
+(`tests/integration/server/test_auth_interceptor.py` and
+`tests/integration/tui/test_query_view.py`) passed 29 checks together.
+These include missing and rejected credentials, disconnect, delayed
+responses and invalidation. The transport tests also confirmed idle
+lease reclamation. See [the installed receiver matrix](default-core.md#summary-and-live-transports)
+for page counts.
