@@ -446,3 +446,64 @@ still had 17 summaries and eight query leases. This short workload
 does not exercise their expiry. The suite verified one completion,
 meter 100 and the suspended marker in a 28,304-byte checkpoint.
 This small case records its digest without a retained recovery copy.
+
+## CAP-004 ten cycles with 100,000 tasks
+
+All 65 window operations ran with four independent windows and four
+jobs. Four disconnects and one expected denial occurred. There were
+no retries, resets or unexpected failures. Each of the 52 CLI calls
+made exactly one successful RPC. Of 23 publications, 21 counted
+toward the periodic check. No CLI or window operation overlapped a
+write. Use the [live controls](#three-live-equal-revision-runs)
+for measured overlap. All 12 available checks passed.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 70776 | 1.400 | 2.392 | 5.900 | 150.320 | 22781 | 1.322 | 2.267 | 5.364 | 88.551 |
+| Loop in windows | 60560 | 1.375 | 2.288 | 2.490 | 8.286 | 20013 | 1.304 | 2.196 | 2.348 | 3.196 |
+| Scheduled first summary | 4 | 1619.833 | 1650.104 | 1650.104 | 1650.104 | 0 | — | — | — | — |
+| Textual first paint | 1 | 1344.582 | 1344.582 | 1344.582 | 1344.582 | 0 | — | — | — | — |
+| Marker detail bound | 45 | 2.316 | 5.930 | 15.300 | 15.300 | 0 | — | — | — | — |
+| Detail RPC | 108 | 2.148 | 12.163 | 17.150 | 23.739 | 0 | — | — | — | — |
+| Unchanged marker | 4 | 8.502 | 11.576 | 11.576 | 11.576 | 0 | — | — | — | — |
+| Scheduled equal | 4 | 8.502 | 11.576 | 11.576 | 11.576 | 0 | — | — | — | — |
+| Scheduled sparse | 48 | 9.716 | 15.184 | 18.167 | 18.167 | 0 | — | — | — | — |
+| Steady from start | 40 | 7.526 | 11.921 | 17.484 | 17.484 | 0 | — | — | — | — |
+| Catch-up | 4 | 8.712 | 12.188 | 12.188 | 12.188 | 0 | — | — | — | — |
+| Expected denial | 1 | 6.264 | 6.264 | 6.264 | 6.264 | 0 | — | — | — | — |
+| Child CLI | 52 | 109.558 | 194.841 | 209.724 | 209.724 | 0 | — | — | — | — |
+| Before first RPC | 52 | 86.803 | 136.544 | 142.706 | 142.706 | 0 | — | — | — | — |
+| Child RPC | 52 | 5.314 | 9.217 | 19.119 | 19.119 | 0 | — | — | — | — |
+| After last RPC | 52 | 16.686 | 44.403 | 56.115 | 56.115 | 0 | — | — | — | — |
+
+Compared with the [original monitor](joint.md#cap-004-100k-with-ten-steady-cycles),
+loop maximum went from 31,580.700 to 150.320 ms overall and from
+3,153.250 to 8.286 ms during window activity. Loop p99 rose from
+2.326 to 5.900 ms. Child p95 went from 478.823 to 194.841 ms
+and p99 from 616.146 to 209.724 ms. The p95 margin is 5.159 ms.
+Of four concurrent Init calls, three took 188.957 through 198.105 ms.
+The fourth took 209.724 ms with 142.706 ms before its RPC, 10.903 ms
+inside it and 56.115 ms after it. All 44 Meter calls finished within
+129.225 ms and all four Complete calls within 110.918 ms.
+
+The following control times include client startup.
+
+| Command | Runs old / new | Total old | Total new | Median old | Median new | p95 old | p95 new |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| load | 11 / 11 | 192511.079 | 17256.327 | 19287.954 | 1591.934 | 21189.646 | 1916.073 |
+| begin | 1 / 1 | 38164.807 | 7953.173 | 38164.807 | 7953.173 | 38164.807 | 7953.173 |
+| suspend | 7 / 7 | 23372.351 | 1320.442 | 3232.856 | 184.923 | 3530.395 | 201.990 |
+| resume | 6 / 6 | 19849.779 | 1124.692 | 3275.043 | 187.195 | 3576.916 | 191.725 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Large | 695 | 3539.73 | 185.81 | 22 | 140 | 105 | 26.76 | 795.28 | 0.00 |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Large | 705 | 121 | 1 / 0 | 5 / 0 | 3 / 0 | 5 / 4 | 0 / 0 | 0 / 0 | 3 / 0 |
+
+The 81,460,023-byte checkpoint matched its recorded digest and
+permissions. Recovery confirmed 11 Flows, 4,716 containers, 100,000
+tasks, the suspended marker, meter 10 and all four completed attempts.
+The server and four windows shut down cleanly.
