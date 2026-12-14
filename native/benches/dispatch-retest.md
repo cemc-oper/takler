@@ -7,6 +7,8 @@ selected Rust service API 3 on CPython 3.14.3, Linux x86-64 under WSL2.
 The [installation checks](../tests/performance-revalidation.md#installed-scenarios-with-the-cli-repair)
 preceded the timed runs. The suite already had bytecode in its environment.
 [Missing bytecode](cli-contention.md#frozen-cli-installation) remains a risk.
+The [M12-P09 evidence table](performance-evidence.md) places these
+measurements alongside the traced attempts and identifies gaps by build.
 
 ## Method
 
@@ -382,7 +384,9 @@ No RPC failed or required a retry. All four loop limits passed.
 
 Recomputed medians for the first and last 600 seconds of steady
 state using 580 and 581 resource samples. The median timestamps were
-1.667040 hours apart.
+1.667040 hours apart. The table uses owned process totals. The
+[server alone](performance-evidence.md#endurance-and-exceptions)
+grew by 3.632 MiB/h over those same windows.
 
 | Measure | First | Last | Change | Limit |
 | --- | ---: | ---: | ---: | ---: |

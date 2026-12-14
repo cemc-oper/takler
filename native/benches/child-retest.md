@@ -220,8 +220,11 @@ give no guarantee for heavier concurrent starts.
 
 The observer recorded 365 periodic publications. The first and
 last steady ten-minute windows contained 581 and 588 samples.
-Their median timestamps were 1.666635 hours apart. The medians
-below use only the server process.
+Their median timestamps were 1.666635 hours apart. The suite sums
+the owned processes at each sample. The table gives those totals.
+Filtering the same samples by the server PID and start time alone
+gave 100.65 to 102.41 MiB (1.057 MiB/h), 26 FDs and 24 threads
+in both windows.
 
 | Measure | First | Last | Change | Limit |
 | --- | ---: | ---: | ---: | ---: |
@@ -323,3 +326,71 @@ to the server. The final checkpoint completed, the two helper
 processes exited and the listener closed. This was manual cleanup.
 The suite could not complete its process audit or the settling and
 growth checks. None of these partial timings qualify the long run.
+
+### Complete long repeat with the CLI repair
+
+The independent repeat started again at round zero with the
+[same CLI build](../tests/performance-revalidation.md#cli-startup-repair),
+suite `077e571c8e44` and [traced protocol](#method). It used the
+original job observer. The experimental observer changes were absent.
+The suite exited 0, recorded a pass and verified normal service exit
+and listener release. This leaves the [earlier crash](#interrupted-long-run-with-the-cli-repair)
+unexplained. The [untraced run](dispatch-retest.md#cap-003-endurance)
+has a separate result.
+
+Rechecked the archived report, rounds and receipts using
+[`mixed_receipts.verify`](mixed_receipts.py). In 7,200.0007 s including
+600 s of warmup, 240 rounds completed with four concurrent Shell jobs.
+All 960 distinct attempts matched the worker and the ordered Init,
+Meter 50, Meter 100 and Complete calls. Every CLI exited successfully
+with one successful RPC. Both readers completed their normal reads
+without retry. All 48 slow reads were cancelled as planned and none
+claimed completion. Summary counts include the final validation read.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 733215 | 1.360 | 2.356 | 2.540 | 33.767 | 4206 | 1.299 | 2.315 | 2.502 | 22.677 |
+| Summary | 3527 | 8.867 | 16.662 | 21.557 | 40.967 | 22 | 7.942 | 14.404 | 15.394 | 15.394 |
+| Full stream | 3526 | 76.543 | 99.194 | 110.049 | 145.035 | 32 | 71.565 | 90.127 | 104.241 | 104.241 |
+| Slow reader | 48 | 2017.699 | 2028.823 | 2034.431 | 2034.431 | 5 | 2015.744 | 2016.281 | 2016.281 | 2016.281 |
+| Child CLI | 3840 | 114.835 | 157.999 | 178.616 | 278.912 | 41 | 115.565 | 157.355 | 163.595 | 163.595 |
+| Before first RPC | 3840 | 90.756 | 115.624 | 131.282 | 191.413 | 33 | 91.294 | 112.799 | 117.998 | 117.998 |
+| Child RPC | 3840 | 5.349 | 18.688 | 26.219 | 34.224 | 17 | 4.946 | 15.203 | 15.203 | 15.203 |
+| After last RPC | 3840 | 18.613 | 30.478 | 40.425 | 68.915 | 24 | 19.999 | 34.405 | 35.494 | 35.494 |
+| Init | 960 | 143.622 | 176.397 | 204.527 | 278.912 | 9 | 145.101 | 163.595 | 163.595 | 163.595 |
+| Meter 50 | 960 | 113.294 | 123.944 | 151.019 | 215.091 | 10 | 114.046 | 139.626 | 139.626 | 139.626 |
+| Meter 100 | 960 | 112.942 | 124.510 | 149.263 | 176.601 | 12 | 116.128 | 128.128 | 128.128 | 128.128 |
+| Complete | 960 | 113.030 | 124.264 | 138.181 | 185.142 | 10 | 113.721 | 124.661 | 124.661 | 124.661 |
+
+All ten measured loop and CLI comparisons passed the
+[original limits](acceptance.md#measurement-and-decision-rules).
+Fourteen Init calls and one Meter 50 took longer than 200 ms.
+The slowest Init spent 189.021 ms before its RPC, 20.976 ms
+in it and 68.915 ms afterwards. Test each phase for possible
+overlap separately. Only 17 RPCs intersected the write windows
+of the 363 publications, compared with 41 whole commands.
+
+| Read | RPCs | Reply bytes |
+| --- | ---: | ---: |
+| Summary | 3527 | 396374710 |
+| Full stream | 24682 | 2725921853 |
+| Slow reader | 144 | 7506328 |
+
+The 7,083 resource samples showed peaks of 591.40 MiB RSS, 65.60 MiB
+of artifacts, 25 processes, 164 FDs and 129 threads, with at least
+29.74 GiB of available memory. The first and last steady ten-minute
+windows held 581 and 577 samples. Their median timestamps were
+1.666684 hours apart. Recomputed both the suite totals and the
+server alone using its recorded PID and process start time.
+
+| Scope | RSS first / last MiB | MiB/h | FDs first / last | Threads first / last |
+| --- | ---: | ---: | ---: | ---: |
+| Owned processes | 261.56 / 295.30 | 20.245 | 62 / 62 | 51 / 51 |
+| Server alone | 100.51 / 105.22 | 2.829 | 26 / 26 | 24 / 25 |
+
+The observer recorded 7,295 samples of live state. Over 135 s of
+settling there were 133 quiet samples. The last, 540.403 ms before
+the validation read, had zero predecessors, snapshots, captures,
+query leases, full leases, waiting or active work and reservations.
+The validation read created a new snapshot and query lease. These
+measurements bound only the observed workload and duration.
