@@ -342,10 +342,15 @@ def test_manual_pair_defaults_to_main_and_runs_contracts(workflow):
 def test_scheduler_ci_uses_the_default_owner(test_job):
     assert "TAKLER_CORE_BACKEND" not in str(test_job)
     commands = _run_commands(test_job)
-    assert any(
-        "test_entrypoints.py" in cmd and "test_owner.py" in cmd for cmd in commands
-    )
-    assert any("test_selection.py" in cmd for cmd in commands)
+    for group in (
+        ("owner", "entrypoints", "service_api"),
+        ("flow_batch", "recovery"),
+        ("selection",),
+    ):
+        assert any(
+            all(f"native/tests/python/test_{module}.py" in cmd for module in group)
+            for cmd in commands
+        )
     assert any(
         "cargo test" in cmd and "--workspace --locked" in cmd for cmd in commands
     )

@@ -70,8 +70,11 @@ jobs:
       # 默认 dev 组会从同一 Cargo 工作区构建服务绑定。
     - name: Verify the default service and both Python entry points
       run: |
-        uv run python -m pytest -q native/tests/python/test_owner.py native/tests/python/test_entrypoints.py
-    - name: Compare the explicit Python scheduler in isolation
+        uv run python -m pytest -q native/tests/python/test_owner.py native/tests/python/test_entrypoints.py native/tests/python/test_service_api.py
+    - name: Check batch registration and in-flight recovery
+      run: |
+        uv run python -m pytest -q native/tests/python/test_flow_batch.py native/tests/python/test_recovery.py
+    - name: Verify the Rust scheduler trace and rejection of the retired Python backend
       run: |
         uv run python -m pytest -q native/tests/python/test_selection.py
     - name: Check the locked Rust workspace
