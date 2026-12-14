@@ -22,6 +22,33 @@ fn input() -> Engine {
 }
 
 #[test]
+fn explicit_reconciliation_is_atomic_and_idempotent() {
+    let mut e = input();
+    let a = e.key(A).unwrap();
+    e.set_capacity("/run", "slots", 0).unwrap();
+    e.set_raw_status(a, Status::Submitted).unwrap();
+    assert!(e.reconcile_limits(a).is_err());
+    assert_eq!(e.usage(A, "slots").unwrap().0, 0);
+    assert_eq!(e.usage("/pool", "slots").unwrap().0, 0);
+    e.set_capacity("/run", "slots", 2).unwrap();
+    e.finish_local_import();
+    assert!(!e.can_reserve(a).unwrap());
+    for _ in 0..2 {
+        e.reconcile_limits(a).unwrap();
+        assert!(e.can_reserve(a).unwrap());
+        assert_eq!(e.usage(A, "slots").unwrap(), (2, vec![A]));
+        assert_eq!(e.usage("/pool", "slots").unwrap(), (1, vec![A]));
+    }
+    e.set_raw_status(a, Status::Queued).unwrap();
+    for _ in 0..2 {
+        e.reconcile_limits(a).unwrap();
+        assert_eq!(e.usage("/run", "slots").unwrap().0, 0);
+        e.audit_resources().unwrap();
+    }
+    assert!(e.reconcile_limits(e.key("/run").unwrap()).is_err());
+}
+
+#[test]
 fn nearest_claim_wins_but_equal_named_distinct_limits_all_count() {
     let mut e = input();
     assert_eq!(e.scan().unwrap(), [A, B]);

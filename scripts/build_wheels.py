@@ -25,7 +25,7 @@ def inspect_install(modules):
         record = {"version": metadata.version(name), "origin": origin.as_posix()}
         if name == "takler_core_native":
             record["service_api"] = module.SERVICE_API
-            if module.SERVICE_API != 3 or not callable(module.LiveCore):
+            if module.SERVICE_API != 4 or not callable(module.LiveCore):
                 raise RuntimeError("incompatible Core service API")
         if name == "takler_summary_kernel":
             record["api"] = module.API_VERSION

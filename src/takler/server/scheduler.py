@@ -10,7 +10,6 @@ from takler.core import Bunch, Task, NodeStatus, ServerStatus, HaltCause, Event,
 from takler.core.bunch import ServerState
 from takler.core.task_node import ensure_synchronous_task
 from takler.core.node import Node
-from takler.core.node_container import NodeContainer
 from takler.exceptions import (
     AttemptMismatchError,
     FlowStateError,
@@ -101,7 +100,7 @@ class Scheduler:
 
         self.version_store = VersionStore(
             bunch,
-            native_version=getattr(self.core_backend.native, "PublicVersion", None),
+            native_version=self.core_backend.native.PublicVersion,
             status_provider=lambda: self.server_status_response().model_dump(),
             redacted_parameters=query_redacted_parameters,
             state_version=self.query_changes.revision,
@@ -300,106 +299,12 @@ class Scheduler:
             self.fatal_shutdown()
 
     def _process_flow(self, name: str, flow: Flow, time_now: datetime.datetime):
-        if self.core_backend.native is not None:
-            for _ in self._flow_work(name, flow, time_now):
-                pass
-            return
-        self._process_python_flow(name, flow, time_now)
-
-    def _process_python_flow(self, name: str, flow: Flow, time_now: datetime.datetime):
-        """Process a single flow: update its calendar and resolve dependencies.
-
-        This encapsulates the per-flow work that was previously spread across
-        the ``update_calendar`` loop and :meth:`travel_bunch` in ``main_loop``.
-        On the success path (no exception) it behaves identically to calling
-        ``flow.update_calendar(time_now)`` followed by
-        ``flow.resolve_dependencies()`` for that flow, keeping the two in
-        lock-step (Requirement 3.1).
-
-        Parameters
-        ----------
-        name
-            flow name, used for diagnostic context by the caller.
-        flow
-            the flow to process.
-        time_now
-            current time used to update the flow's calendar.
-        """
-        if (
-            self.bunch._service_stopping
-            or self.bunch.server_state.status is ServerStatus.halted
-            or not flow.begun
-        ):
-            # Requirement 8.9: an unbegun flow is skipped entirely, both its
-            # calendar update and its dependency resolution.
-            #
-            # This is required, not merely an optimization: the calendar of a
-            # flow which has not begun has all its fields set to ``None``, so
-            # ``Calendar.update`` would raise ``TypeError`` on
-            # ``self.flow_time += self.increment``. Since ``run_command_load``
-            # no longer requeues the flow (Requirement 8.8), "in bunch but not
-            # begun" is a regular state (between ``load`` and ``begin``) rather
-            # than an edge case.
-            return
-        flow.update_calendar(time_now)
-        if (
-            self.bunch._service_stopping
-            or self.bunch.server_state.status is ServerStatus.halted
-        ):
-            return
-        flow.resolve_dependencies()
+        """Drain the same Rust cursor used by the cooperative service loop."""
+        for _ in self._flow_work(name, flow, time_now):
+            pass
 
     def _flow_work(self, name: str, flow: Flow, time_now: datetime.datetime | None):
         return self.core_backend.flow_work(self, name, flow, time_now)
-
-    def _python_flow_work(self, name: str, flow: Flow, time_now: datetime.datetime):
-        """Visit built-in flow nodes incrementally on the single writer.
-
-        Extension overrides keep their existing synchronous contract. A hook
-        that blocks for a long time still needs to execute outside the server.
-        """
-        if type(flow) is not Flow or "resolve_dependencies" in flow.__dict__:
-            self._process_flow(name, flow, time_now)
-            yield
-            return
-        if (
-            self.bunch._service_stopping
-            or self.bunch.server_state.status is ServerStatus.halted
-            or not flow.begun
-        ):
-            return
-        flow.update_calendar(time_now)
-        if (
-            self.bunch._service_stopping
-            or self.bunch.server_state.status is ServerStatus.halted
-        ):
-            return
-        if not flow.check_dependencies():
-            return
-        stack = [iter(flow.children)]
-        while stack:
-            if (
-                self.bunch._service_stopping
-                or self.bunch.server_state.status is ServerStatus.halted
-                or not flow.begun
-                or self.bunch.flows.get(name) is not flow
-            ):
-                return
-            try:
-                node = next(stack[-1])
-            except StopIteration:
-                stack.pop()
-                continue
-            if (
-                isinstance(node, NodeContainer)
-                and type(node).resolve_dependencies
-                is NodeContainer.resolve_dependencies
-            ):
-                if node.check_dependencies():
-                    stack.append(iter(node.children))
-            else:
-                node.resolve_dependencies()
-            yield
 
     def notify_query_change(
         self, path: str, *groups: str, invalidate: bool = False
@@ -452,11 +357,6 @@ class Scheduler:
                 or self.bunch.server_state.status is ServerStatus.halted
             ):
                 return
-            if self.bunch.flows.get(name) is not flow or not flow.begun:
-                continue
-            if self.core_backend.native is None:
-                flow.resolve_dependencies()
-                continue
             for _ in self._flow_work(name, flow, None):
                 pass
 
@@ -538,19 +438,12 @@ class Scheduler:
         """Reject stale or finished reports before zombie policy can fob/adopt them."""
         self._validate_attempt_id(attempt_id)
         attached = self.bunch.find_node(node.node_path) is node
-        if self.core_backend.native is not None:
-            ref = node._native() if attached else None
-            accepted = (
-                ref is not None
-                and ref.tree is self.core_backend.tree
-                and ref.tree.core.accepts(ref.index, attempt_id)
-            )
-        else:
-            accepted = (
-                attached
-                and node.attempt_id == attempt_id
-                and node.state.node_status in (NodeStatus.submitted, NodeStatus.active)
-            )
+        ref = node._native() if attached else None
+        accepted = (
+            ref is not None
+            and ref.tree is self.core_backend.tree
+            and ref.tree.core.accepts(ref.index, attempt_id)
+        )
         if not accepted:
             raise AttemptMismatchError(f"attempt_mismatch: {node.node_path}")
 
@@ -1102,7 +995,7 @@ class Scheduler:
 
         # Each ordinary native begin preflights the full subtree before
         # changing any state. Avoid reading every task again through PyO3.
-        native_begin = self.core_backend.native is not None and all(
+        native_begin = all(
             type(flow) is Flow and "begin" not in vars(flow) for flow in flows
         )
         if not native_begin and any(

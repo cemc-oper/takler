@@ -526,6 +526,10 @@ class Node(ABC):
         if tree.dirty and not tree.core.pending():
             tree.flush()
             ref = vars(self).get("_native_ref")
+        if ref is None:
+            # A hook can append a child while its own submission still holds
+            # a ticket. The new node cannot act as an offline builder.
+            raise FlowStateError("node is awaiting registration with the live core")
         return ref
 
     def notify_query_change(self, *groups: str, invalidate: bool = False) -> None:
@@ -1388,6 +1392,8 @@ class Node(ABC):
         bool
             If all ``InLimit`` have enough tokens, return True.
         """
+        if (ref := self._native()) is not None:
+            return ref.tree.core.ready(ref.index)
         if self.unresolved_limits_up():
             return False
         seen = set()

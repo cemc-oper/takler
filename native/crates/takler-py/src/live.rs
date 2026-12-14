@@ -403,6 +403,7 @@ impl LiveCore {
                         },
                     )?,
                     "dependencies" => return e.check_dependencies(key).map(Some),
+                    "reconcile_limits" => e.reconcile_limits(key)?,
                     "time" | "trigger" | "all" => e.control(
                         &path,
                         Control::Free(match operation {

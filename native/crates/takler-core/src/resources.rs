@@ -156,8 +156,11 @@ impl Engine {
     }
 
     pub(super) fn capacity_available(&self, id: Id) -> bool {
+        !self.incomplete_claims && self.claims_available(id)
+    }
+
+    fn claims_available(&self, id: Id) -> bool {
         !self.nodes[id].unresolved
-            && !self.incomplete_claims
             && self.nodes[id]
                 .resources
                 .iter()
@@ -242,6 +245,23 @@ impl Engine {
 
     pub fn can_reserve(&self, key: NodeKey) -> Result<bool, Error> {
         Ok(self.capacity_available(self.slot(key)?))
+    }
+
+    /// Reconcile a status-only edit without exposing a partial acquisition.
+    pub fn reconcile_limits(&mut self, key: NodeKey) -> Result<(), Error> {
+        let id = self.slot(key)?;
+        if !self.nodes[id].kind().is_task() {
+            return Err(Error::State("expected task"));
+        }
+        let acquire = self.nodes[id].runtime.status.holds_resources();
+        if acquire && !self.claims_available(id) {
+            return Err(Error::State("capacity unavailable"));
+        }
+        self.account(id, acquire);
+        if self.incomplete_claims {
+            self.finish_local_import();
+        }
+        Ok(())
     }
 
     pub(super) fn account(&mut self, id: Id, acquire: bool) {

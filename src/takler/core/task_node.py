@@ -231,6 +231,8 @@ class Task(Node):
         """
         Update limits according task status, only used when task status is changed.
         """
+        if (ref := self._native()) is not None:
+            return ref.command("reconcile_limits")
         status = self.state.node_status
         limit_set: Set[Limit] = set()
         if status == NodeStatus.complete:

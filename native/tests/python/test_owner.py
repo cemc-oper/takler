@@ -51,13 +51,11 @@ def test_two_servers_distinct_engines_and_same_public_references(
     first.scheduler._process_flow("f", a, datetime.now())
     assert first_task.state.node_status is NodeStatus.submitted
     assert first_task.try_no == 1 and not other.try_no
-    with pytest.raises(RuntimeError, match="cannot change backend"):
+    with pytest.raises(ValueError, match="no longer supported"):
         Scheduler(first.bunch)
     assert first.scheduler.core_backend is one
-    assert (
-        TaklerServer(checkpoint_file=tmp_path / "fresh").scheduler.core_backend.name
-        == "python"
-    )
+    with pytest.raises(ValueError, match="no longer supported"):
+        TaklerServer(checkpoint_file=tmp_path / "fresh")
 
 
 @pytest.mark.parametrize("module", [None, SimpleNamespace(SERVICE_API=-1)])
@@ -75,7 +73,7 @@ def test_default_rejects_unavailable_core_before_server_writes(
     assert checkpoint.read_bytes() == b"existing state"
 
 
-@pytest.mark.parametrize("version", [1, 2, 3])
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
 def test_legacy_or_incomplete_service_wheel_cannot_bind(monkeypatch, version):
     monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     root = Bunch()
@@ -83,7 +81,7 @@ def test_legacy_or_incomplete_service_wheel_cannot_bind(monkeypatch, version):
     before = root.to_dict()
     bad = SimpleNamespace(**vars(native))
     bad.SERVICE_API = version
-    if version == 3:
+    if version == 4:
         bad.LiveCore = object
     monkeypatch.setitem(sys.modules, "takler_core_native", bad)
     with pytest.raises(RuntimeError, match="incompatible"):

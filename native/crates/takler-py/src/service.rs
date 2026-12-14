@@ -139,7 +139,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(delta_paths, m)?)?;
     m.add_function(wrap_pyfunction!(accepts_report, m)?)?;
     m.add_function(wrap_pyfunction!(launch_allowed, m)?)?;
-    m.add("SERVICE_API", 3)?;
+    m.add("SERVICE_API", 4)?;
     m.add_function(wrap_pyfunction!(select, m)?)?;
     Ok(())
 }

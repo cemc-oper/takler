@@ -233,3 +233,39 @@ def test_negative_submission_and_failing_hook_cannot_leak_preparation(monkeypatc
     assert not tree.core.pending()
     monkeypatch.setattr(t, "do_run", lambda: True)
     assert t.run()
+
+
+def test_new_child_cannot_bypass_registration_during_submission(monkeypatch):
+    from takler.server.scheduler import Scheduler
+
+    root = Bunch()
+    flow = root.add_flow("parent")
+    pool = flow.add_limit("one", 1)
+    outer = flow.add_task("outer")
+    outer.add_in_limit("one")
+    scheduler = Scheduler(root)
+    flow.begin()
+    executions = []
+
+    def add_child():
+        child = flow.add_task("inner")
+        child.add_in_limit("one")
+        monkeypatch.setattr(child, "do_run", lambda: executions.append("inner") or True)
+        with pytest.raises(FlowStateError, match="awaiting registration"):
+            child.run()
+        assert not child.try_no and not child.attempt_id
+        executions.append("outer")
+        return True
+
+    monkeypatch.setattr(outer, "do_run", add_child)
+    assert outer.run()
+    child = flow.children[-1]
+    assert not child.check_in_limit_up()
+    assert outer.try_no == 1 and pool.node_paths == {outer.node_path}
+    assert executions == ["outer"] and not scheduler.core_backend.tree.core.pending()
+    outer.complete()
+    assert child.check_in_limit_up()
+    assert child.run()
+    assert executions == ["outer", "inner"] and pool.node_paths == {child.node_path}
+    child.complete()
+    assert not pool.node_paths and pool.value == 0

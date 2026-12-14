@@ -10,16 +10,17 @@ def select_backend(bunch):
     backend = os.environ.get("TAKLER_CORE_BACKEND", "rust")
     tree = getattr(bunch, "_native_tree", None)
     if backend == "python":
-        if tree is not None:
-            raise RuntimeError("a live Rust Bunch cannot change backend")
-        return PythonBackend()
+        raise ValueError(
+            "TAKLER_CORE_BACKEND=python is no longer supported. "
+            "Unset TAKLER_CORE_BACKEND and install takler[server]."
+        )
     if backend != "rust":
-        raise ValueError("TAKLER_CORE_BACKEND must be python or rust")
+        raise ValueError("Unset TAKLER_CORE_BACKEND or use rust")
     try:
         native = import_module("takler_core_native")
     except (ImportError, OSError) as exc:
         raise RuntimeError("Rust backend requires takler-core-native") from exc
-    if getattr(native, "SERVICE_API", None) != 3 or not all(
+    if getattr(native, "SERVICE_API", None) != 4 or not all(
         callable(getattr(native, name, None))
         for name in (
             "LiveCore",
@@ -57,23 +58,13 @@ def select_backend(bunch):
             raise RuntimeError("incompatible takler-core-native service API")
     if tree is None:
         if getattr(bunch, "_query_tracker", None) is not None:
-            raise RuntimeError("a live Python Bunch cannot change backend")
+            raise RuntimeError("the Bunch already has a service observer")
         from takler._native.tree import LiveTree
 
         tree = LiveTree(bunch, native)
     elif tree.native is not native:
         raise RuntimeError("cannot change takler-core-native during service")
     return RustBackend(native, tree)
-
-
-class PythonBackend:
-    name = "python"
-    state_owner = "takler.core.Bunch"
-    native = None
-    budget = 1
-
-    def flow_work(self, scheduler, name, flow, now):
-        return scheduler._python_flow_work(name, flow, now)
 
 
 # Pure scans can visit more waiting nodes than the per-slice host action

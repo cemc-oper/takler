@@ -120,3 +120,32 @@ def test_pending_unknown_and_generated_credentials():
     flow.requeue()
     assert task.job_password is None and generated.takler_pass.value is None
     assert tree.core.read(task._native_ref.index, "try_no", 0) == 0
+
+
+def test_status_only_reconciliation_uses_the_live_reservations(monkeypatch):
+    root = Bunch()
+    flow = root.add_flow("f")
+    shared = flow.add_limit("worker", 1)
+    first, second = (flow.add_task(name) for name in ("a", "b"))
+    local = second.add_limit("local", 1)
+    second.add_in_limit("local")
+    for job in (first, second):
+        job.add_in_limit("worker")
+    tree = LiveTree(root, native)
+    flow.begin()
+    assert first.run()
+    second.set_node_status_only(NodeStatus.submitted)
+    monkeypatch.setattr(second, "increment_in_limit", lambda *args: pytest.fail())
+    with pytest.raises(FlowStateError, match="capacity"):
+        second.update_limits()
+    assert shared.node_paths == {first.node_path} and local.value == 0
+    first.complete()
+    for _ in range(2):
+        second.update_limits()
+        assert shared.node_paths == local.node_paths == {second.node_path}
+    second.set_node_status_only(NodeStatus.queued)
+    monkeypatch.setattr(second, "decrement_in_limit", lambda *args: pytest.fail())
+    for _ in range(2):
+        second.update_limits()
+    assert shared.value == local.value == 0
+    assert not tree.core.pending()

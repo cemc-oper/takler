@@ -23,3 +23,21 @@ sides of a shared slot and skips an unbegun Flow. Both entry paths
 recheck the owner, registration and service state before scanning.
 An extension that halts the service from its calendar update prevents
 any later dependency callback in that pass.
+
+## Rust decisions and resource edits
+
+The server has no Python scheduling loop or alternative attempt check.
+The [live hook regression](python/test_live_hooks.py) reproduces a gap
+in the old registration path. A task appended inside another task's
+submission could run as a detached builder. A live node without a
+registration now rejects the operation before any identity or external
+effect. Once its parent ticket settles, the next operation registers
+the child and checks actual capacity.
+
+Service API 4 and `takler-core-native==0.1.2` add a single resource
+reconciliation command for `Task.update_limits()`. It checks all claims
+before changing any holder, including reservations in progress. Repeating
+a reconciliation has no further effect. A status-only edit still requires
+an explicit reconciliation. Tests cover a busy later pool, no partial
+acquisition, recovery of imported claims and a second release. The
+original 159 public signatures are unchanged.

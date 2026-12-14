@@ -2,7 +2,7 @@
 
 The scheduler migration starts from Takler `16e11efc9b09c70f59d56f4f0bb162095216852f`. This revision is the Python behavior reference, including the optional [summary receiver](summary/README.md). Keep the reference checkout separate from development builds. When comparing implementations, record the imported package path and revision rather than assuming that a sibling checkout points at the expected version.
 
-**Development default · Rust scheduler in the Python process.**
+**A single Rust scheduler runs in the Python process.**
 Install the [server extra](#install-the-scheduler-or-just-the-client) before
 creating a server. The [M12 local review](tests/preview-review.md) records
 the earlier preview. [Preloaded Flows](tests/service.md#original-python-example)
@@ -52,19 +52,20 @@ wheel can be installed and removed independently. Remove the scheduler
 with `python -m pip uninstall takler takler-core-native`. Installing just
 the Python wheel again leaves the client able to read Summary pages.
 
-## Transitional scheduler comparison
+## Scheduler compatibility
 
-Create a new Python process with `TAKLER_CORE_BACKEND=python` for a
-comparison with the previous scheduler. It works with the base installation
-alone. Leave the variable unset for normal use. The explicit value `rust`
-selects that same default. Other values fail during construction. Changing
-the environment never transfers an attached Bunch to a different scheduler.
-Replay one exported definition in separate directories with separate
-checkpoint paths. Never share a live job directory between the runs.
+Leave `TAKLER_CORE_BACKEND` unset. The old value `rust` is accepted
+for existing commands. The value `python` and unrecognized values fail
+before service construction. For a historical comparison, rebuild the
+[archived merge](tests/dual-core.md) or check out the original Python
+revision in a separate directory. Set `REFERENCE_SRC` to the absolute
+path of the original checkout's `src/` directory in the commands below.
+Give each run a private job directory and its own checkpoint pair.
+See [the migration inventory](tests/single-core.md).
 
 ## Offline reference
 
-Run `PYTHONPATH=../../repo/takler/src .venv/bin/python -B native/tools/reference/chain.py` from the development clone to compare against the pinned checkout. Use `--write` only when deliberately regenerating [the fixture](tests/fixtures/chain.json). Each case contains the exported definition and ordered inputs with their expected results. The runner records identities by order of first observation. Attempt zero denotes a syntactically valid stale identifier. Timestamp flags mean submitted, started and ended, respectively. No credential, job body or private snapshot is exported.
+Run `PYTHONPATH="$REFERENCE_SRC" .venv/bin/python -B native/tools/reference/chain.py` from the current checkout to compare against the pinned checkout. Use `--write` only when deliberately regenerating [the fixture](tests/fixtures/chain.json). Each case contains the exported definition and ordered inputs with their expected results. The runner records identities by order of first observation. Attempt zero denotes a syntactically valid stale identifier. Timestamp flags mean submitted, started and ended, respectively. No credential, job body or private snapshot is exported.
 
 Run `cargo test --locked --manifest-path native/Cargo.toml -p takler-core` for offline tests. The replay binary embeds the fixture at build time. It matched all 80 steps across six traces and the rejected reference with no Python executable on PATH or Python runtime linked. The negative control changes the expected state of `/chain/left` at step 5. Its assertion checks the case, step, path, field and both values.
 
@@ -72,7 +73,7 @@ The first milestone covers built-in tasks and immediate in-memory submission onl
 
 ## Generated differential checks
 
-Build the trace driver with `cargo build --locked --manifest-path native/Cargo.toml -p takler-core --example trace`. Run `PYTHONPATH=../../repo/takler/src .venv/bin/python -B native/tools/reference/differential.py` in the development clone. Pass `--failure` with a private file outside the checkout to keep the last shrinking example.
+Build the trace driver with `cargo build --locked --manifest-path native/Cargo.toml -p takler-core --example trace`. Run `PYTHONPATH="$REFERENCE_SRC" .venv/bin/python -B native/tools/reference/differential.py` in the current checkout. Pass `--failure` with a private file outside the checkout to keep the last shrinking example.
 
 The default deterministic Hypothesis run compares 150 small flat or nested flows. Inputs vary the task count, dependency edges, slot capacity and command interleavings. The first run matched 752 steps, including node and parent states, suspension, retry counts, identity presence and holder sets. No counterexample was found. Generated traces use local single-token limits and built-in tasks. Cross-flow resources, dates, late reports, replacement and execution hooks have separate hand-written tests. These samples do not exercise real processes or persistence.
 
@@ -99,7 +100,7 @@ environments. Each server checks the LiveCore owner, reads a real
 snapshot and saves a checkpoint. Client-only environments must reject
 server construction. The binding tests also reject an incompatible API.
 
-Service API 3 binds one `LiveCore` to the server's Bunch. Starting empty and starting with a Python Flow use the same registration path. The Python objects retain their identities, while runtime fields, resource holders, calendar, service gates and task identities live in Rust. The host retains the extension objects, transports, permissions and job launchers. An explicit Python dependency override can control its own subtree. No synchronized mirror is replayed.
+Service API 4 binds one `LiveCore` to the server's Bunch. Starting empty and starting with a Python Flow use the same registration path. The Python objects retain their identities, while runtime fields, resource holders, calendar, service gates and task identities live in Rust. The host retains the extension objects, transports, permissions and job launchers. An explicit Python dependency override can control its own subtree. No synchronized mirror is replayed.
 
 A malformed local builder is rejected on registration. If a previous checkpoint validation failure has *already* halted the service, duplicate or unresolved active definitions can be inspected in quarantine. The engine remains halted with no scheduled flows until a full registration succeeds. This diagnostic path does not accept a corrupted recovery file.
 
@@ -107,7 +108,7 @@ The [binding measurements](benches/binding.md) cover batched registration and na
 
 ## Offline shadow
 
-Run `TAKLER_CORE_BACKEND=python python -m native.tools.reference.shadow --capture PRIVATE.json` with a new path outside the checkout, then `python -m native.tools.reference.shadow --replay PRIVATE.json` in another process. Capture uses the actual Python command handlers and a one-leaf slice per yield. It records the flow clock, observed submissions, normalized identities and per-step expectations for six built-in workflows. The replayer only imports the binding and pure comparison code. The first recording matched all 80 steps with no incomplete cases. A negative control changed step 5 and was detected. Missing clock, slice and execution data are reported separately. This check does not qualify unrecorded live workloads or custom task effects.
+Run `PYTHONPATH="$REFERENCE_SRC" python -m native.tools.reference.shadow --capture PRIVATE.json` with a new path outside the checkout, then `python -m native.tools.reference.shadow --replay PRIVATE.json` in another process. Capture uses the actual Python command handlers and a one-leaf slice per yield. It records the flow clock, observed submissions, normalized identities and per-step expectations for six built-in workflows. The replayer only imports the binding and pure comparison code. The first recording matched all 80 steps with no incomplete cases. A negative control changed step 5 and was detected. Missing clock, slice and execution data are reported separately. This check does not qualify unrecorded live workloads or custom task effects.
 
 ## Verification
 
