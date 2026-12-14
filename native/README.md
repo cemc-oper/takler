@@ -17,6 +17,19 @@ Keep scheduling state transitions free of I/O.
 
 Run repository commands from the root of the Takler checkout. Build artifacts, virtual environments, credentials and private scenario evidence stay out of version control.
 
+## Build a local wheel set
+
+Run `python scripts/build_wheels.py ../wheels` in a clean Git checkout
+with uv, a Rust 2024 toolchain and the target Python interpreter available.
+Use a fresh destination for each interpreter. Pass `--without-summary` to
+omit the optional receiver. Both bindings share `native/Cargo.lock`.
+The command checks `uv.lock`, builds the wheels and installs them with locked
+runtime constraints in a temporary environment. It checks imports in isolated
+Python and records the installed versions, paths relative to that environment,
+API versions and lock digests in `manifest.json`. Use
+`(cd ../wheels && sha256sum -c SHA256SUMS)` to recheck the artifacts.
+Discard an incomplete directory if any step fails.
+
 ## Offline reference
 
 Run `PYTHONPATH=../../repo/takler/src .venv/bin/python -B native/tools/reference/chain.py` from the development clone to compare against the pinned checkout. Use `--write` only when deliberately regenerating [the fixture](tests/fixtures/chain.json). Each case contains the exported definition and ordered inputs with their expected results. The runner records identities by order of first observation. Attempt zero denotes a syntactically valid stale identifier. Timestamp flags mean submitted, started and ended, respectively. No credential, job body or private snapshot is exported.
