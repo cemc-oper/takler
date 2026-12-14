@@ -52,6 +52,16 @@ wheel can be installed and removed independently. Remove the scheduler
 with `python -m pip uninstall takler takler-core-native`. Installing just
 the Python wheel again leaves the client able to read Summary pages.
 
+## Transitional scheduler comparison
+
+Create a new Python process with `TAKLER_CORE_BACKEND=python` for a
+comparison with the previous scheduler. It works with the base installation
+alone. Leave the variable unset for normal use. The explicit value `rust`
+selects that same default. Other values fail during construction. Changing
+the environment never transfers an attached Bunch to a different scheduler.
+Replay one exported definition in separate directories with separate
+checkpoint paths. Never share a live job directory between the runs.
+
 ## Offline reference
 
 Run `PYTHONPATH=../../repo/takler/src .venv/bin/python -B native/tools/reference/chain.py` from the development clone to compare against the pinned checkout. Use `--write` only when deliberately regenerating [the fixture](tests/fixtures/chain.json). Each case contains the exported definition and ordered inputs with their expected results. The runner records identities by order of first observation. Attempt zero denotes a syntactically valid stale identifier. Timestamp flags mean submitted, started and ended, respectively. No credential, job body or private snapshot is exported.

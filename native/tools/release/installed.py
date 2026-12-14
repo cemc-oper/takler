@@ -76,11 +76,11 @@ async def exercise(root, mode, receiver_mode):
         assert not checkpoint.exists()
     else:
         assert checkpoint.is_file()
-    if mode in ("old", "default"):
-        os.environ.pop("TAKLER_CORE_BACKEND", None)
+    if mode in ("rust", "python"):
+        os.environ["TAKLER_CORE_BACKEND"] = mode
     else:
-        os.environ["TAKLER_CORE_BACKEND"] = "rust"
-    if mode in ("rust", "stale", "incompatible"):
+        os.environ.pop("TAKLER_CORE_BACKEND", None)
+    if mode in ("default", "rust", "stale", "incompatible"):
         import takler_core_native
 
         assert Path(takler_core_native.__file__).is_relative_to(sys.prefix)
@@ -122,9 +122,9 @@ async def exercise(root, mode, receiver_mode):
         assert not hasattr(server.scheduler, "core_backend")
     else:
         assert server.scheduler.core_backend.name == (
-            "rust" if mode == "rust" else "python"
+            "python" if mode == "python" else "rust"
         )
-        if mode == "rust":
+        if mode != "python":
             assert (
                 server.scheduler.core_backend.state_owner
                 == "takler_core_native.LiveCore"
@@ -146,7 +146,9 @@ async def exercise(root, mode, receiver_mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("mode", choices=["old", "default", "rust", *sorted(REJECTED)])
+    parser.add_argument(
+        "mode", choices=["old", "default", "rust", "python", *sorted(REJECTED)]
+    )
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
         "--native-client", dest="receiver", action="store_const", const="native"
