@@ -113,3 +113,30 @@ None of the 15 separate Orvix script PIDs across the M13 and M14
 paired runs remained in the local process table at review time.
 These checks cover the last durable state. They do not guarantee
 exactly-once execution of an unrecorded external effect after a crash.
+
+## Merge review
+
+No unresolved scheduler, recovery or Python extension regression in
+these local workflows blocks merging the branch. Replaying the active
+client check exposed three test assumptions. A calendar update can
+advance revisions between two reads. Replace invalidates a subtree,
+so a stale delta needs the TUI's normal fresh read. Replace also begins
+the new Flow. Pausing just that Flow before replacement preserves
+a stable queued state while the separate active child keeps running.
+The [client regression](python/test_workflow_clients.py) covers all three.
+It continues to check node identity, status, ordering and completeness.
+
+One integration dependency must move with the merge. The scenario
+runner needs `takler[http,server,tui]` and a lock including the sibling
+binding. The [isolated paired checkout](default-core.md#independent-checks)
+reproduced the stale lock and passed both live smoke cases after the
+change. Recheck it against the merged checkout.
+
+The [M12 boundaries](preview-review.md#restrictions-and-conditions-for-a-new-decision)
+still apply to deployment. Record external clusters, real business
+traffic, cross-host storage, other platforms and G0 as untested here.
+OBS-01 is still open for the instrumented observer. Keep the historical
+performance evidence separate. Follow up on concurrent CLI startup,
+the [long fixture setup](default-core.md#application-regression), wide
+read budgets, scheduling tail latency and checkpoint overlap in M17.
+The small workflow suite supplies correctness checks for those topics.
