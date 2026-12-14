@@ -41,7 +41,6 @@ from takler.core.state import HaltCause, NodeStatus
 from takler.core.task_node import Task
 from takler.serialization.checkpoint import (
     FORMAT_VERSION,
-    CheckpointDocument,
     capture_checkpoint,
     restore_checkpoint,
 )
@@ -1283,6 +1282,12 @@ class CheckpointManager:
             except Exception as exc:  # noqa: BLE001 - boundary is intentional
                 # DefinitionError carries a safe rule and document path. Other
                 # exceptions may include raw checkpoint data or codec input.
+                if (
+                    isinstance(exc, DefinitionError)
+                    and exc.code == "invalid_checkpoint"
+                ):
+                    logger.error(f"checkpoint file {path} has an invalid v3 document.")
+                    continue
                 detail = (
                     str(exc) if isinstance(exc, DefinitionError) else type(exc).__name__
                 )
@@ -1352,13 +1357,11 @@ class CheckpointManager:
         return False
 
     def _load_snapshot(self, path: Path) -> Optional[dict]:
-        """Read and validate one snapshot file.
+        """Decode one file and check its envelope before restoring the tree.
 
-        Everything that makes a file unusable ends the same way -- one ERROR
-        naming the path and the reason plus a ``None`` result -- so that
-        :meth:`restore` can treat "unreadable", "not JSON", "not a snapshot"
-        and "too new" identically and simply move on to the next level of the
-        fallback chain (requirement 6.7).
+        Read, JSON and envelope failures log the path and return ``None``.
+        The recovery codec validates the remaining fields before constructing
+        a tree. Both stages let :meth:`restore` try the backup (requirement 6.7).
 
         Only the current integer format version is accepted. Missing versions,
         older/newer formats, booleans and floats are unusable; v3 does not
@@ -1403,12 +1406,8 @@ class CheckpointManager:
             )
             return None
 
-        try:
-            CheckpointDocument.model_validate(snapshot)
-        except Exception:
-            logger.error(f"checkpoint file {path} has an invalid v3 document.")
-            return None
-
+        # The recovery codec validates the complete v3 schema before building
+        # any node. Avoid constructing and discarding a second runtime model.
         return snapshot
 
     def _restore_into_bunch(self, snapshot: dict) -> Tuple[int, int]:

@@ -447,3 +447,159 @@ original PERF-04 cases. With INFO handling enabled the complete set
 and clear cases still took 31.10 and 33.22 seconds respectively.
 The isolated effect selection passed 139 tests on source. The strict
 documentation build also passed.
+
+## Checkpoint save and recovery
+
+**Trigger.** The [historical checkpoint probe](checkpoint-retest.md#cap-004-checkpoint-probe)
+measured a 127.695 ms maximum loop delay and 6.090 ms during a write
+after the original repair. The [large Init control](#concurrent-init-during-a-large-save)
+exercised 24 overlapping RPCs, with a 31.963 ms maximum. Neither
+measurement separates the current worker, publication and recovery
+costs. A fresh clean build of `dea9c7a0ddb0` supplies the
+[three installed wheels](product-final.sha256).
+
+**Plan and stopping rule.** Use the same Python server, loopback gRPC
+and a private local directory. Test 10,000 and 100,000 completed
+background tasks plus a submitted and an active task sharing two slots.
+Sample Pings at rest and across the first and second background writes.
+Separate pinning, worker validation and encoding, temporary output and
+fsync, publication and the remaining time. Measure the real restart,
+including file load, tree reconstruction and query version rebuild.
+Check that both attempts and claims survive, resume does not submit
+again and only matching reports release the slots. Check queue drain,
+worker exit and private files. Reuse earlier in-flight and crash evidence
+and rerun the targeted failure cases. Stop on a wrong revision, unexpected
+retry, duplicated work, silent fallback or retained worker. Investigate
+repeated save-time Ping p95 above 50 ms or a writer-side pin or
+publication above 100 ms before changing the save path. Record any
+large restart cost separately from online response time.
+
+**Follow-up.** The first 10,000-task cold save had 22 overlapping
+Pings but none wholly within the worker. Add maximum gaps between
+requests to the probe. The first 100,000-task restart took 23.941 s.
+The manager and decoder both validate the complete v3 document.
+Before changing this path, count and time those calls on three
+additional 10,000-task restarts. Compare three candidate runs using
+the same interpreter and native wheels. Accept a single validation
+only with unchanged strict JSON and format checks, complete schema and
+runtime validation before publication, and matching fault coverage.
+Require a lower median restart time at 10,000 tasks and confirm the
+direction at 100,000. Otherwise retain the original implementation.
+
+### Recovery decision
+
+The manager decoded the JSON, checked the format and constructed a
+complete v3 model, then discarded it. The recovery codec validated the
+same dictionary again before building any node. Keep the strict JSON,
+integer version and definition envelope checks in the manager. Let the
+codec validate the model once per candidate. The manager still verifies
+the detached tree, secrets, native recovery state and artifact ownership
+before replacing the live root. An invalid primary can still fall back
+to the backup. The [regression](../../tests/unit/server/test_checkpoint_restore_unit.py)
+counts validation attempts on a bad primary and a valid backup and
+requires only the latter to enter the builder.
+
+The candidate uses the Python wheel with SHA-256
+`7e17f7bbd40e4da7aca5be87e22baa65a49b7feb7497c896a489734274aa65b7`
+and the same two [native wheels](product-final.sha256). The following
+restart comparisons used a local observer thread during the preceding
+saves. Times are milliseconds. The schema probes include only the
+full-document validation. They are contained in the overall times.
+
+| Background tasks | Build | Schema calls and durations | Restart |
+| ---: | --- | --- | ---: |
+| 10,000 | Original | 81.57 + 85.85, 77.09 + 85.50, 86.76 + 95.25 | 2,269.37 / 2,250.25 / 2,296.61 |
+| 10,000 | Candidate | 75.15, 77.60, 79.64 | 2,147.50 / 2,154.63 / 2,187.02 |
+| 100,000 | Original | Before schema probe | 23,940.98 |
+| 100,000 | Candidate | 742.16 | 22,717.75 |
+
+The median restart at 10,000 fell by 5.1%. The larger sample moved in
+the same direction. Keep the single validation. Most of the remaining
+time goes into tree reconstruction and the initial query version.
+
+### Independent reader during saves
+
+The first threaded control had no wholly contained Ping in the cold
+10,000-task worker window. All six additional controls at that size
+had contained samples with gaps up to 12.496 ms. At 100,000 the first
+candidate cold save showed a 955.435 ms gap between Pings. Its cause
+remains uncertain. A request latency percentile cannot measure a gap in
+which the client sent nothing.
+
+For the final control start a separate Python client process. Run
+`python -B -m native.benches.checkpoint_stages --size 10000`, then
+repeat with `100000`. The [driver](checkpoint_stages.py) runs
+`async with TaklerServer(...)` on loopback and checks one RPC per Ping.
+It records time from the client, waits 10 ms between replies and the
+next call, and measures gaps with no outstanding request. It compares
+the revision without pre-pinning the store, so capture includes any
+pending version work.
+
+Measure both real background saves in each fresh server. The second
+save reuses the spawned worker. Inside the worker, validation and
+streaming JSON generation exclude the measured chunk writes. Output
+covers the remaining worker work, including UTF-8 conversion, temporary
+file creation, writes, flush and fsync. Publication includes backup
+rotation, primary replacement, and directory sync. Other time includes
+worker startup, transfer, scheduling and instrumentation. All stage
+times below are in milliseconds.
+
+| Background tasks | Save | Bytes | Pin | Encode | Output | Publish | Other | Total |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | First | 7,480,793 | 0.032 | 302.275 | 56.542 | 13.566 | 769.405 | 1,141.820 |
+| 10,000 | Reused | 7,480,793 | 0.016 | 274.013 | 56.605 | 14.732 | 37.533 | 382.900 |
+| 100,000 | First | 74,774,693 | 0.037 | 2,983.338 | 339.406 | 13.679 | 966.164 | 4,302.624 |
+| 100,000 | Reused | 74,774,694 | 0.024 | 2,842.420 | 369.289 | 14.861 | 342.835 | 3,569.428 |
+
+The full window includes each Ping overlapping any part of the
+asynchronous write. The worker window requires a Ping to start and
+finish during validation, encoding or output. Rest records the first
+25 Pings before saving. The gap column covers the full window.
+
+| Background tasks | Window | Pings | Median / p95 / max ms | Max gap ms | Inside worker | Inside p95 ms |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | Rest | 25 | 2.566 / 3.465 / 12.002 | 10.708 | – | – |
+| 10,000 | First | 90 | 2.111 / 2.823 / 3.424 | 11.779 | 28 | 3.023 |
+| 10,000 | Reused | 31 | 2.121 / 3.634 / 14.294 | 10.631 | 26 | 3.225 |
+| 100,000 | Rest | 25 | 2.874 / 6.703 / 9.824 | 10.757 | – | – |
+| 100,000 | First | 336 | 2.282 / 3.024 / 4.504 | 10.882 | 259 | 3.002 |
+| 100,000 | Reused | 278 | 2.287 / 3.173 / 47.325 | 10.715 | 250 | 3.034 |
+
+Both files were mode 0600. The worker revision matched the revision
+selected on the service thread. Each rotated backup matched the
+previous primary by SHA-256. Creating a hard link to retain the first
+primary during setup had changed the backup algorithm. The driver now
+compares content and copies the rotated second save only after shutdown.
+
+Restart on the same address using that second background checkpoint
+as primary. The first server's clean shutdown includes a separate final
+synchronous save which took place after draining the worker. Restore
+includes load and reconstruction. Startup includes restore and the
+first query version. Times are milliseconds.
+
+| Background tasks | First shutdown | Load | Reconstruct | Restore | Query version | Start |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 524.90 | 181.00 | 1,336.31 | 1,532.58 | 526.03 | 2,134.30 |
+| 100,000 | 4,765.70 | 2,128.49 | 13,875.94 | 16,164.82 | 5,869.99 | 22,748.50 |
+
+Each service restored in recovery halt. After resume and a fresh scan,
+the submitted and active tasks still held the same generation, attempt,
+credential, try count, status and two slots. Completing one task using
+the other's attempt failed. The correct reports released both slots.
+The queues drained, reservations returned to zero, both worker and
+observer exited cleanly and no temporary checkpoint remained.
+
+**Decision.** Keep the background encoding and ordered publication
+path. All 735 overlapping Pings had one RPC each. All four p95 values
+were below 4 ms. The largest observation was 47.325 ms. These Pings
+measure local service responsiveness, separate from full reads or
+workflow startup. The 100,000-task rebuild remains substantial. Measure
+it against a concrete recovery-time objective before changing the
+checkpoint format or construction semantics.
+
+The installed selection passed 247 tests covering the new measurements,
+v3 validation, failed publication and halt, damaged primary and backup,
+backup preservation after fallback, cancellation and timeout, in-flight
+and uncertain attempts, and worker exit on owner crash. The earlier
+[local recovery scenarios](../tests/single-core.md) remain the basis for
+the broader failover cases.

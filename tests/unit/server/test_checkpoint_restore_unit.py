@@ -433,6 +433,36 @@ def test_restore_refuses_directory_in_place_of_the_snapshot(tmp_path):
 # ---------------------------------------------------------------------------
 
 
+def test_schema_checked_once_per_candidate_before_building(tmp_path, monkeypatch):
+    from takler.serialization import checkpoint as codec
+
+    manager = _target_manager(tmp_path)
+    path = _write_source_snapshot(tmp_path)
+    path.replace(manager.backup_file)
+    invalid = json.loads(manager.backup_file.read_bytes())
+    invalid["secrets"] = {"unrecognized": "do-not-log-this-value"}
+    path.write_text(json.dumps(invalid))
+
+    calls = []
+    validate = codec.CheckpointDocument.model_validate
+    build = codec.build_definition
+
+    def check(document, **kwargs):
+        calls.append("validate")
+        return validate(document, **kwargs)
+
+    def construct(document, **kwargs):
+        calls.append("build")
+        return build(document, **kwargs)
+
+    monkeypatch.setattr(codec.CheckpointDocument, "model_validate", staticmethod(check))
+    monkeypatch.setattr(codec, "build_definition", construct)
+    result, logs = _capturing_stderr(manager.restore)
+    assert result is True and manager.restore_summary["source"] == "backup"
+    assert calls == ["validate", "validate", "build"]
+    assert "invalid v3 document" in logs and "do-not-log-this-value" not in logs
+
+
 def test_load_snapshot_returns_the_parsed_dictionary(tmp_path):
     path = _write_source_snapshot(tmp_path)
     manager = _target_manager(tmp_path)
