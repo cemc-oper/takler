@@ -16,12 +16,19 @@ from takler.server import TaklerServer
 from takler.server.scheduler import Scheduler
 
 
-def test_two_servers_distinct_engines_and_same_public_references(monkeypatch, tmp_path):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+@pytest.mark.parametrize("selection", [None, "rust"])
+def test_two_servers_distinct_engines_and_same_public_references(
+    monkeypatch, tmp_path, selection
+):
+    if selection is None:
+        monkeypatch.delenv("TAKLER_CORE_BACKEND", raising=False)
+    else:
+        monkeypatch.setenv("TAKLER_CORE_BACKEND", selection)
     first, second = (TaklerServer(checkpoint_file=tmp_path / n) for n in ("a", "b"))
     one = first.scheduler.core_backend
     assert one.name == "rust" and one.state_owner == "takler_core_native.LiveCore"
     assert one.tree is first.bunch._native_tree
+    assert isinstance(one.tree.core, native.LiveCore)
     assert one.tree is not second.bunch._native_tree
     assert one.tree.core.paths() == []
     a, b = [s.bunch.add_flow("f") for s in (first, second)]
@@ -51,6 +58,21 @@ def test_two_servers_distinct_engines_and_same_public_references(monkeypatch, tm
         TaklerServer(checkpoint_file=tmp_path / "fresh").scheduler.core_backend.name
         == "python"
     )
+
+
+@pytest.mark.parametrize("module", [None, SimpleNamespace(SERVICE_API=-1)])
+def test_default_rejects_unavailable_core_before_server_writes(
+    monkeypatch, tmp_path, module
+):
+    monkeypatch.delenv("TAKLER_CORE_BACKEND", raising=False)
+    monkeypatch.setitem(sys.modules, "takler_core_native", module)
+    monkeypatch.chdir(tmp_path)
+    checkpoint = tmp_path / "server.check"
+    checkpoint.write_bytes(b"existing state")
+    with pytest.raises(RuntimeError, match="takler-core-native"):
+        TaklerServer(checkpoint_file=checkpoint)
+    assert list(tmp_path.iterdir()) == [checkpoint]
+    assert checkpoint.read_bytes() == b"existing state"
 
 
 @pytest.mark.parametrize("version", [1, 2, 3])

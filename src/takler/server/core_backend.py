@@ -7,7 +7,7 @@ from takler.core import Flow, ServerStatus
 
 
 def select_backend(bunch):
-    backend = os.environ.get("TAKLER_CORE_BACKEND", "python")
+    backend = os.environ.get("TAKLER_CORE_BACKEND", "rust")
     tree = getattr(bunch, "_native_tree", None)
     if backend == "python":
         if tree is not None:

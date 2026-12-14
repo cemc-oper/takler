@@ -12,7 +12,7 @@ from takler.server.scheduler import Scheduler
 
 def test_backend_fails_before_attaching(monkeypatch):
     monkeypatch.delenv("TAKLER_CORE_BACKEND", raising=False)
-    assert Scheduler(Bunch()).core_backend.name == "python"
+    assert Scheduler(Bunch()).core_backend.name == "rust"
     bunch = Bunch()
     monkeypatch.setenv("TAKLER_CORE_BACKEND", "invalid")
     with pytest.raises(ValueError):
