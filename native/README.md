@@ -112,8 +112,10 @@ Run `PYTHONPATH="$REFERENCE_SRC" python -m native.tools.reference.shadow --captu
 
 ## Verification
 
-Start with the [default service checks](tests/default-core.md).
-For historical comparison see the [preview decision and restrictions](tests/preview-review.md),
+Start with the [installed single-core checks](tests/single-core.md#installed-single-core-regression)
+and [local workflows](tests/workflows.md).
+For historical comparison see the [default switch](tests/default-core.md),
+[preview decision and restrictions](tests/preview-review.md),
 [verified CLI repair](tests/performance-revalidation.md#cli-startup-repair)
 and [performance evidence by build](benches/performance-evidence.md).
 These results cover the specified wheels on the local Linux x86-64 host.

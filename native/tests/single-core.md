@@ -114,3 +114,95 @@ skips and 12 warnings. All nine CI coverage checks passed.
 
 The 159 public signatures and the recorded object and exception checks
 matched. The lock, Ruff, shell syntax and whitespace checks passed.
+
+## Installed single-core regression
+
+The Linux x86-64 run used CPython 3.14.3 and a clean checkout of
+`9c4771fe98c0c7031cab791143d3c3ad28444cd8`. The [three wheels](../benches/single-core.sha256)
+are Takler `0.1.1.dev404+g9c4771fe9`, Core 0.1.2 (API 4) and
+Summary 0.1.0 (API 1). Both the host and scenario environment matched
+all 138 installed package files against the wheels. All 130 Python
+sources matched the checkout. The build also checked the two lock files.
+Keep the command output, checkpoint copies, logs and identities private.
+
+Run the [default installation checks](default-core.md) from this
+revision with the backend variable unset. Use the [current service
+checks](#configuration-and-service-binding) in place of the former
+positive Python selection. The original scheduler and the [dual-core
+build](dual-core.md) have separate environments. The current service
+cannot switch owners.
+
+| Check | Result |
+| --- | --- |
+| Installed application | 4,413 passed, 14 skipped, 45 warnings in 702.74 s |
+| Installed binding and workflows | 290 passed, one warning in 45.08 s |
+| Installed unit tests | 3,579 passed, one HTTP-only skip, 12 warnings in 38.85 s |
+| Source and installed coverage | All nine passed in both. Installed client and protocol 88%, remaining results matched [source](#test-and-build-audit) |
+| Rust workspace | Formatting, Clippy with warnings denied, 89 tests and example builds passed |
+| Independent reference | Standalone replay without libpython, 159 signatures, 256 guard combinations, 550 generated cases with 5,470 steps and a separate 80-step replay passed |
+| Protocol and consumers | Python and Go generation checks, Go tests, 77.5% common and 85.0% cmd, 199 harness tests, 18 takflow contract tests passed |
+
+The application skips matched the previous campaign. Twelve need a
+separate G0 validation runner. One parameter list was empty and one
+check applies only to HTTP. Warnings concerned Pydantic deprecations
+and substitution of a code object in the snapshot type tests. Timings
+of 34.00 s and 33.30 s for the two 10,000-task batch cases include
+fixture setup. Isolate that work before attributing a cost to the RPC.
+These test selections overlap. See [the application commands](default-core.md#application-regression)
+for the required paired variables and individual invocations.
+
+### Installed clients and recovery
+
+Compare the original and new Summary wheels independently, then run
+[the receiver combinations](../tools/reference/matrix.py) against the
+original service and the single-core build. Both receiver runs passed
+378 checks with one skip each. Twelve live combinations over gRPC and
+HTTP read 32 native pages and 16 pure Python pages with zero native
+fallbacks. Five HTTP lifespan cancellations followed shutdown of the
+original service. None came from the current service. Ten live tests
+also passed in a separate server install with no Summary package,
+including the Python, Go and TUI views of an active task.
+
+Run [the installation probes](../tools/release/matrix.sh) with the
+original wheels, this wheel set and the API 3 archive as the legacy
+directory. Follow with [the recovery rehearsal](../tools/release/rehearse.py)
+in both modes. All 14 probes and 26 recovery steps passed. The service
+rejected the old Python setting with and without a matching binding.
+Missing, stale and incompatible bindings failed before opening a port
+or changing the primary or backup. Successful probes verified the
+restored halt and tree with and without Summary, including a receiver
+API mismatch. Recovery exercised format 3 in both directions with the
+original build, a crash, a failed write and damage to one or both files.
+
+### Local execution and cleanup
+
+Use the [paired execution and active-client checks](workflows.md) and
+[the scenario profiles](default-core.md#scenarios) with Go
+`c8e2a25bfc8c`, scenario suite `24671998480e`, Orvix
+`59855f64e3c2` and separate evidence roots. Run without
+`TAKLER_CORE_BACKEND`. The direct Orvix run passed all four cases.
+Five unique script starts matched their receipts and all five PIDs
+exited. The takflow export scenario ran seven jobs with a peak of two
+workers. The injected exit 7 kept the downstream merge queued.
+
+All 37 non-capacity profiles and eight Go/HTTP repeats passed. The query
+lease checks waited for actual expiry (126.28 s over gRPC and 124.61 s over HTTP). Matching owner
+records against per-run events accounted for all 47 service starts,
+including the extra peer in BAS-003. Each used API 4 and
+`takler_core_native.LiveCore`. All listeners closed and the recorded
+processes exited without forced cleanup. The two nonzero exits came
+from the expected rejection of a damaged checkpoint pair and the
+intentional process kill.
+
+The five recovery runs recorded 15 distinct job identities and 11
+expected server exits. Recovery held the service halted and preserved
+the manual halt across a successful save. Two injected save errors
+preserved both prior files and blocked resume. A crash lost a completion
+and a submission after the durable image. The surviving external process
+was reconciled separately. The service did not blindly resubmit it.
+Always check unrecorded external effects before resuming.
+
+This completes the local single-core migration. No long capacity
+campaign or production cluster was run. The [earlier performance
+limits](../benches/performance-evidence.md) remain scoped to those
+artifacts and observations.
