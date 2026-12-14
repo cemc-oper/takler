@@ -7,6 +7,7 @@ from typing import Mapping, Optional, Union
 import yaml
 from pydantic import BaseModel, Field as _Field
 
+from takler.constant import DEFAULT_HOST, DEFAULT_PORT
 from takler.constant import TAKLER_CONNECT_FILE as TAKLER_CONNECT_FILE
 from takler.logging import get_logger
 
@@ -412,6 +413,29 @@ class ConnectConfig(BaseModel):
     security: SecuritySettings = SecuritySettings()
 
 
+def resolve_address(
+    host: Optional[str],
+    port: Optional[Union[str, int]],
+    connect_config: Optional[ConnectConfig],
+) -> tuple[str, int]:
+    """Resolve each advertised field from argument, loaded config, then default."""
+    if connect_config is not None:
+        address = connect_config.server.address
+        if host is None:
+            host = address.hostname
+        if port is None:
+            port = address.port
+    if host is None:
+        host = DEFAULT_HOST
+    if port is None:
+        port = DEFAULT_PORT
+    if isinstance(port, str) and port.isascii() and port.isdecimal():
+        port = int(port)
+    if type(port) is not int or not 0 <= port <= 65535:
+        raise ValueError("Server port must be an integer from 0 to 65535")
+    return host, port
+
+
 def _is_unset(value: "Optional[Union[str, enum.Enum]]") -> bool:
     """Return ``True`` when a config-source value counts as "not provided".
 
@@ -608,7 +632,7 @@ def generate_connect_config() -> ConnectConfig:
     ip = get_ip()
     port = str(get_port())
 
-    c = ConnectConfig(
+    return ConnectConfig(
         server=Server(
             address=Address(
                 hostname=hostname,
@@ -617,8 +641,6 @@ def generate_connect_config() -> ConnectConfig:
             )
         )
     )
-    c.dict()
-    return c
 
 
 def save_connect_config(config: ConnectConfig, file_path: Union[str, Path]):

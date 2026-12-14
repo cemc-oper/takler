@@ -142,7 +142,10 @@ class GrpcTransport(
         """
         str: gRPC server's listen address
         """
-        return f"{self.host}:{self.port}"
+        host = self.host
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"{host}:{self.port}"
 
     async def start(self):
         """
@@ -166,7 +169,20 @@ class GrpcTransport(
         takler_pb2_grpc.add_TaklerServerServicer_to_server(self, self.grpc_server)
         takler_pb2_grpc.add_TaklerQueryServicer_to_server(self, self.grpc_server)
         if self.server_credentials is None:
-            self.grpc_server.add_insecure_port(self.listen_address)
+            bound_port = self.grpc_server.add_insecure_port(self.listen_address)
+        else:
+            bound_port = self.grpc_server.add_secure_port(
+                self.listen_address, self.server_credentials
+            )
+        if self.port == 0:
+            # gRPC owns the socket already. Publish its port before accepting
+            # any command, generating a job script or capturing a checkpoint.
+            self.port = bound_port
+            self.scheduler.bunch.server_config.port = str(bound_port)
+            self.scheduler.version_store.rebuild(
+                state_version=self.scheduler.query_changes.revision
+            )
+        if self.server_credentials is None:
             logger.warning(
                 f"listening on {self.listen_address} without TLS: the transport "
                 f"is unencrypted, so commands, node paths and credentials cross "
@@ -174,9 +190,6 @@ class GrpcTransport(
                 f"private key to enable TLS"
             )
         else:
-            self.grpc_server.add_secure_port(
-                self.listen_address, self.server_credentials
-            )
             logger.info(
                 f"listening on {self.listen_address} with TLS, certificate file "
                 f"{self.tls_cert_file!r}"

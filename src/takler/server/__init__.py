@@ -1,4 +1,5 @@
 import asyncio
+import math
 import os
 import ssl
 import stat
@@ -136,17 +137,20 @@ class TaklerServer:
         checkpoint_interval: Optional[float] = None,
         tls_cert_file: Optional[Union[str, Path]] = None,
         tls_key_file: Optional[Union[str, Path]] = None,
+        *,
+        bind_host: Optional[str] = None,
+        scheduler_interval: Optional[float] = None,
     ):
         """Build the bunch and the three services that operate on it.
 
         Args:
             host: Host name announced to clients and to job scripts.
-            port: Port the gRPC service listens on.
+            port: gRPC port. Use 0 to request a free port for local runs.
+                Read the assigned port from ``server.port`` after startup.
             exception_policy: Explicit exception-handling policy, highest
                 precedence (Requirement 2.6).
-            connect_config: Loaded ``connect.yaml``, consulted for the snapshot
-                settings when the explicit arguments below are not provided
-                (Requirement 7.5).
+            connect_config: Loaded ``connect.yaml``. Explicit host and port
+                override the corresponding fields independently.
             checkpoint_file: Explicit Checkpoint_File path, highest precedence.
                 ``None`` leaves the resolution to ``CheckpointManager``, which
                 falls back to ``connect_config`` and then to ``takler.check``
@@ -158,6 +162,9 @@ class TaklerServer:
                 (Requirement 1.10).
             tls_key_file: Explicit server private key path, same precedence as
                 ``tls_cert_file`` (Requirement 1.10).
+            bind_host: gRPC listen interface, defaulting to all interfaces.
+                Use ``127.0.0.1`` to restrict a local service to loopback.
+            scheduler_interval: Positive seconds between scheduling passes.
         """
         # Child clients share the auth, config and wire modules under
         # takler.server. Load the scheduling stack only for a real server.
@@ -167,12 +174,13 @@ class TaklerServer:
         from .connect_config import (
             AuthMode,
             ZombiePolicy,
+            resolve_address,
             resolve_audit_file,
             resolve_auth_mode,
             resolve_exception_policy,
             resolve_zombie_policy,
         )
-        from .scheduler import Scheduler
+        from .scheduler import DEFAULT_INTERVAL_LOOP_SECONDS, Scheduler
         from .grpc_transport import GrpcTransport
         from .checkpoint import CheckpointManager
         from .zombie import ZombieDetector
@@ -255,6 +263,8 @@ class TaklerServer:
         # A Boolean guard alone lets run() return while stop() is still
         # writing the final checkpoint, closing its event loop too early.
         self._stopped: bool = False
+        self._start_claimed = False
+        self._context_task: Optional[asyncio.Task] = None
         self._startup_failed = False
         self._shutdown_task: Optional[asyncio.Task] = None
         self._network_tasks: list[asyncio.Task] = []
@@ -273,10 +283,26 @@ class TaklerServer:
             audit_logger=self.audit_logger,
         )
 
-        port_str = None if port is None else str(port)
-        self.bunch: Bunch = Bunch(host=host, port=port_str)
+        host, port = resolve_address(host, port, connect_config)
+        if scheduler_interval is None:
+            scheduler_interval = DEFAULT_INTERVAL_LOOP_SECONDS
+        if (
+            isinstance(scheduler_interval, bool)
+            or not isinstance(scheduler_interval, (int, float))
+            or not math.isfinite(scheduler_interval)
+            or scheduler_interval <= 0
+        ):
+            raise ValueError(
+                "scheduler_interval must be a finite positive number of seconds"
+            )
+        if bind_host is not None and (
+            not isinstance(bind_host, str) or not bind_host.strip()
+        ):
+            raise ValueError("bind_host must name a gRPC listen interface")
+        self.bunch: Bunch = Bunch(host=host, port=str(port))
         self.scheduler: Scheduler = Scheduler(
             bunch=self.bunch,
+            interval_main_loop=scheduler_interval,
             exception_policy=self.exception_policy,
             fatal_shutdown=self._trigger_fatal_shutdown,
             zombie_detector=self.zombie_detector,
@@ -288,7 +314,7 @@ class TaklerServer:
         )
         self.grpc_transport: GrpcTransport = GrpcTransport(
             scheduler=self.scheduler,
-            host="[::]",
+            host=bind_host,
             port=port,
             exception_policy=self.exception_policy,
             fatal_shutdown=self._trigger_fatal_shutdown,
@@ -549,6 +575,25 @@ class TaklerServer:
                 f"{AuthMode.ENABLED.value!r} to require operator credentials"
             )
 
+    @property
+    def port(self) -> int:
+        """The gRPC port, including the assigned value after binding port zero."""
+        return self.grpc_transport.port
+
+    async def __aenter__(self) -> "TaklerServer":
+        """Start serving on the caller's running event loop."""
+        self._context_task = await start_server(self)
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback) -> None:
+        running = self._context_task
+        self._context_task = None
+        try:
+            await self.stop()
+        finally:
+            if running is not None:
+                await running
+
     def add_flow(self, flow: "Union[Flow, str]") -> "Flow":
         """Attach a Flow or create one by name, leaving Begin to the caller.
 
@@ -603,6 +648,11 @@ class TaklerServer:
         """
         if self._stopped or self._shutdown_task is not None:
             raise RuntimeError("server has already stopped")
+        if self._start_claimed:
+            raise RuntimeError(
+                "server has already started. Create a new TaklerServer to restart"
+            )
+        self._start_claimed = True
         try:
             await self._start_services()
         except BaseException:
@@ -674,9 +724,12 @@ class TaklerServer:
             tree.flush()
         self.scheduler.last_checkpoint_at = self.checkpoint_manager.last_checkpoint_at
         self.scheduler.restore_summary = self.checkpoint_manager.restore_summary
-        self.scheduler.version_store.rebuild(
-            state_version=self.scheduler.query_changes.revision
-        )
+        # An ephemeral port is published by the transport once gRPC has
+        # reserved it. Build the initial version only once in either case.
+        if self.port:
+            self.scheduler.version_store.rebuild(
+                state_version=self.scheduler.query_changes.revision
+            )
         try:
             await self.scheduler.start()
             await self.grpc_transport.start()

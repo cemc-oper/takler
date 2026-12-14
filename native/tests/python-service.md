@@ -31,3 +31,32 @@ finish shutdown before returning that error.
 The focused integration run passed 79 checks, including the failure
 reproduction, the original example, restart and CLI option handling.
 The API probe matched all 159 pinned signatures and 161 current ones.
+
+## Startup and shutdown
+
+Use `async with server as live` to run on an existing event loop and
+wait for final shutdown on exit. The server is single-use. A second
+start fails without disturbing the first listener. Use a new instance
+to recover a checkpoint. Concurrent stops join one shutdown task.
+
+| Setting | Resolution |
+| --- | --- |
+| Advertised host and gRPC port | Explicit argument, then the corresponding loaded address field, then localhost and 33083. Both Python and CLI apply this rule independently per field. Previously the constructor ignored the loaded address. |
+| Configuration file | The CLI looks for `--config`, then `TAKLER_CONNECT_FILE`. Python accepts a loaded `connect_config`. Client address variables do not select the service address. |
+| Listen interface | `bind_host` or `--bind-host` selects the gRPC interface, default `[::]`. For local service set both host and bind_host to `127.0.0.1`. HTTP has separate settings. |
+| Scheduling and saving | `scheduler_interval` is positive and finite, default 10 seconds. Explicit checkpoint settings override the file. Defaults are `takler.check` and 120 seconds. The minimum save period is 10 seconds. |
+| Exceptions and security | Explicit exception policy precedes its environment variable. Auth, zombie and audit settings take the environment before the file. Explicit server TLS paths take precedence over the file. |
+
+For local clients use `port=0` and read `live.port` after startup. gRPC
+reserves the socket and publishes the assigned port before accepting
+requests. The [loopback tests](../../tests/integration/server/test_managed_server.py)
+check the client connection, inherited job parameter, checkpoint and a
+second service instance. For surviving jobs reuse the address recorded
+at submission. Changing the advertised port cannot redirect those jobs.
+
+The 1,228-test service selection passed. The expanded run after switching
+the TLS fixture to port zero passed 1,382 checks and caught an omitted
+CLI option in the deployment guide. After adding it, all 152 documentation
+checks including the strict Sphinx build passed. A separate minimal
+script observed one initial version rebuild, one submission, successful
+Init and Complete and the same port in the durable image.

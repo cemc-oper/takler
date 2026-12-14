@@ -42,7 +42,6 @@ import asyncio
 import datetime
 import ipaddress
 import re
-import socket
 import threading
 from pathlib import Path
 from typing import Iterator, List, Optional, Tuple
@@ -191,21 +190,6 @@ def other_name_pair(tmp_path_factory) -> Tuple[Path, Path]:
 # ---------------------------------------------------------------------------
 
 
-def free_port() -> int:
-    """Return a currently free TCP port.
-
-    Binding port 0 and reading the assigned port back is the portable way to get
-    a port that is free right now; a hard-coded one would collide with a
-    parallel test run or with a developer's own server.
-    """
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        s.bind(("", 0))
-        return s.getsockname()[1]
-    finally:
-        s.close()
-
-
 def build_flow() -> Flow:
     """One begun, suspended flow holding a single task.
 
@@ -238,8 +222,8 @@ class ServedServer:
         self._error: Optional[BaseException] = None
 
     @property
-    def port(self) -> str:
-        return self.server.grpc_transport.port
+    def port(self) -> int:
+        return self.server.port
 
     def start(self, timeout: float = 15.0) -> "ServedServer":
         self._thread = threading.Thread(
@@ -294,7 +278,8 @@ def serve_with_tls(pair: Tuple[Path, Path], tmp_path: Path) -> ServedServer:
     cert_file, key_file = pair
     server = TaklerServer(
         host=LOCALHOST,
-        port=free_port(),
+        port=0,
+        bind_host=LOCALHOST,
         tls_cert_file=cert_file,
         tls_key_file=key_file,
         checkpoint_file=tmp_path / "takler.check",

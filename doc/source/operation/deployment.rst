@@ -58,9 +58,14 @@ takler-server 选项
     * - ``--host``
       - 向客户端与作业脚本宣告的主机名。缺省取 ``connect.yaml`` 的
         ``server.address.hostname`` ，再缺省为 ``localhost``
+    * - ``--bind-host``
+      - gRPC 监听地址。默认监听所有接口（ ``[::]`` ）。仅在本机使用时，
+        可指定 ``--bind-host 127.0.0.1 --host 127.0.0.1`` 。
+        HTTP 监听地址由 ``server.http.host`` 单独配置。
     * - ``--port``
       - gRPC 服务监听端口。缺省取 ``connect.yaml`` 的
-        ``server.address.port`` ，再缺省为 ``33083``
+        ``server.address.port`` ，再缺省为 ``33083`` 。
+        本地测试可用 ``0`` 让系统分配端口。恢复在途作业时请指定原端口。
     * - ``--config``
       - ``connect.yaml`` 的路径，优先于环境变量
         ``TAKLER_CONNECT_FILE``

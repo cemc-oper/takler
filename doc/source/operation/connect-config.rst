@@ -52,7 +52,7 @@ server 段
       - 说明
     * - ``server.address``
       - 无（必填）
-      - gRPC 监听地址小节，服务端与客户端共用的连接地址来源
+      - gRPC 连接地址，供客户端与作业回连。监听接口由 ``--bind-host`` 控制。
     * - ``server.address.hostname``
       - 无（必填）
       - 服务主机名。服务端与客户端都以此加 ``port`` 为连接地址；
@@ -178,6 +178,11 @@ security 段
 1. ``--host`` / ``--port``
 2. ``connect.yaml`` 的 ``server.address.hostname`` / ``port``
 3. 内置默认 ``localhost`` / ``33083``
+
+直接使用 Python 时，向 ``TaklerServer(connect_config=config)`` 传入已加载的配置。
+显式传入的 ``host`` 和 ``port`` 分别覆盖配置中的对应字段。
+``bind_host`` 只设置 gRPC 监听接口。若使用 ``port=0`` ，请在服务启动后
+通过 ``server.port`` 读取实际端口。启动过程不会改写原配置。
 
 **地址** （客户端）：与 :doc:`/guide/cli` 一致——``--host`` /
 ``--port`` > ``TAKLER_CONNECT_FILE`` > ``TAKLER_HOST`` /

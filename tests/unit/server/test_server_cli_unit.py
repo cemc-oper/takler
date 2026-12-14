@@ -102,6 +102,8 @@ def test_options_are_passed_to_the_server(fake_server, tmp_path):
         [
             "--host",
             "login_a06",
+            "--bind-host",
+            "127.0.0.1",
             "--port",
             "34567",
             "--checkpoint-file",
@@ -117,6 +119,7 @@ def test_options_are_passed_to_the_server(fake_server, tmp_path):
     assert result.exit_code == 0
     kwargs = FakeServer.instances[0].kwargs
     assert kwargs["host"] == "login_a06"
+    assert kwargs["bind_host"] == "127.0.0.1"
     assert kwargs["port"] == 34567
     assert kwargs["checkpoint_file"] == checkpoint_file
     assert kwargs["checkpoint_interval"] == 45.0

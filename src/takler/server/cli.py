@@ -51,6 +51,7 @@ from takler.server.connect_config import (
     TAKLER_EXCEPTION_POLICY,
     ConnectConfig,
     load_connect_config,
+    resolve_address,
 )
 
 
@@ -142,36 +143,6 @@ def resolve_connect_config(config: Optional[Path] = None) -> Optional[ConnectCon
         return None
 
 
-def resolve_address(
-    host: Optional[str],
-    port: Optional[int],
-    connect_config: Optional[ConnectConfig],
-) -> tuple[str, int]:
-    """Resolve the address this process will use.
-
-    Precedence is command line option > Connect_Config file > the defaults of
-    :mod:`takler.constant`, which are also what the client CLI falls back to, so
-    an unconfigured server and an unconfigured client still meet. Requirement
-    6.23 applies to the resolved values regardless of which source produced them.
-    """
-    result_host = host
-    result_port = port
-
-    if connect_config is not None:
-        address = connect_config.server.address
-        if result_host is None:
-            result_host = address.hostname
-        if result_port is None:
-            result_port = int(address.port)
-
-    if result_host is None:
-        result_host = DEFAULT_HOST
-    if result_port is None:
-        result_port = int(DEFAULT_PORT)
-
-    return result_host, result_port
-
-
 def _install_signal_handlers(server: TaklerServer) -> None:
     """Route ``SIGTERM`` / ``SIGINT`` to :meth:`TaklerServer.stop`.
 
@@ -250,7 +221,14 @@ def serve_forever(server: TaklerServer) -> None:
 @app.command()
 def serve(
     host: Optional[str] = typer.Option(None, "--host", help=HOST_HELP),
-    port: Optional[int] = typer.Option(None, "--port", help=PORT_HELP),
+    port: Optional[int] = typer.Option(
+        None, "--port", min=0, max=65535, help=PORT_HELP
+    ),
+    bind_host: Optional[str] = typer.Option(
+        None,
+        "--bind-host",
+        help="gRPC listen interface. Use 127.0.0.1 for a local service.",
+    ),
     config: Optional[Path] = typer.Option(None, "--config", help=CONFIG_HELP),
     checkpoint_file: Optional[Path] = typer.Option(
         None, "--checkpoint-file", help=CHECKPOINT_FILE_HELP
@@ -271,6 +249,7 @@ def serve(
     server = TaklerServer(
         host=resolved_host,
         port=resolved_port,
+        bind_host=bind_host,
         exception_policy=exception_policy,
         connect_config=connect_config,
         checkpoint_file=checkpoint_file,
