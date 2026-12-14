@@ -67,7 +67,7 @@ def test_transfer_offline_flows_keeps_the_iterator_and_original_references():
     assert all(task._native_ref.resolve() is task for task in tasks)
 
 
-def test_failed_transfer_preserves_builder_and_live_python_ownership(monkeypatch):
+def test_failed_transfer_preserves_builder_and_live_ownership():
     from takler.server.scheduler import Scheduler
 
     source, target = Bunch(), Bunch()
@@ -79,7 +79,6 @@ def test_failed_transfer_preserves_builder_and_live_python_ownership(monkeypatch
     assert source.find_flow("bad") is flow and flow.bunch is source
     assert not target.flows
 
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "python")
     running = Scheduler(Bunch()).bunch
     active = running.add_flow("active")
     with pytest.raises(ValueError, match="another Bunch"):

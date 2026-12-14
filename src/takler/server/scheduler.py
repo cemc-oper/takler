@@ -349,7 +349,7 @@ class Scheduler:
             return
         flow.resolve_dependencies()
 
-    def _flow_work(self, name: str, flow: Flow, time_now: datetime.datetime):
+    def _flow_work(self, name: str, flow: Flow, time_now: datetime.datetime | None):
         return self.core_backend.flow_work(self, name, flow, time_now)
 
     def _python_flow_work(self, name: str, flow: Flow, time_now: datetime.datetime):
@@ -445,22 +445,20 @@ class Scheduler:
             raise FlowStateError(f"flow is not begun: {flow.name}", flow_name=flow.name)
 
     def travel_bunch(self):
-        """
-        Travel all flows in bunch to resolve dependencies.
-
-        This function will submit tasks which fit its dependencies.
-
-        Notes
-        -----
-        是否使用异步函数遍历工作流？
-        """
-        for name, flow in self.bunch.flows.items():
+        """Scan begun flows against their current calendars without ticking."""
+        for name, flow in list(self.bunch.flows.items()):
             if (
                 self.bunch._service_stopping
                 or self.bunch.server_state.status is ServerStatus.halted
             ):
                 return
-            flow.resolve_dependencies()
+            if self.bunch.flows.get(name) is not flow or not flow.begun:
+                continue
+            if self.core_backend.native is None:
+                flow.resolve_dependencies()
+                continue
+            for _ in self._flow_work(name, flow, None):
+                pass
 
     def _guard_child_command(
         self, node: Task, command: str, task_id: Optional[str] = None

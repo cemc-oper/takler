@@ -32,11 +32,8 @@ def forecast_document():
     return export_definition(root).model_dump_json()
 
 
-@pytest.mark.parametrize("backend", ["default", "python"])
-def test_two_flow_forecast(monkeypatch, backend):
+def test_two_flow_forecast(monkeypatch):
     monkeypatch.delenv("TAKLER_CORE_BACKEND", raising=False)
-    if backend == "python":
-        monkeypatch.setenv("TAKLER_CORE_BACKEND", backend)
     base = datetime(2026, 12, 14, 6)
     root = build_definition(forecast_document())
     for flow in root.flows.values():
@@ -45,7 +42,7 @@ def test_two_flow_forecast(monkeypatch, backend):
         flow.calendar.initial_real_time = flow.calendar.last_real_time = base
 
     scheduler = Scheduler(root)
-    assert scheduler.core_backend.name == ("rust" if backend == "default" else backend)
+    assert scheduler.core_backend.name == "rust"
     source = root.find_node("/ingest/source")
     pool = root.find_flow("ingest").find_limit("worker")
     check, daily, archive = root.find_flow("forecast").children

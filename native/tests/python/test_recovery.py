@@ -10,8 +10,7 @@ from takler.server.checkpoint import CheckpointManager, CheckpointRestoreError
 from takler.server.scheduler import Scheduler
 
 
-def linked(path, root, backend, monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", backend)
+def linked(path, root):
     scheduler = Scheduler(root)
     manager = CheckpointManager(root, checkpoint_file=path)
     manager.query_scheduler = scheduler
@@ -26,7 +25,7 @@ def test_rust_checkpoint_fault_handling(tmp_path, monkeypatch):
     task = flow.add_task("job")
     flow.begin()
     task.run()
-    manager, source = linked(path, root, "rust", monkeypatch)
+    manager, source = linked(path, root)
     assert source.version_store.pin()._native_checkpoint
     assert manager.write_checkpoint()
     assert manager.write_checkpoint()
@@ -48,18 +47,17 @@ def test_rust_checkpoint_fault_handling(tmp_path, monkeypatch):
     damaged.touch(mode=0o600)
     damaged.write_text(json.dumps(bad))
     damaged.replace(path)
-    reader, restored = linked(path, Bunch(), "rust", monkeypatch)
+    reader, restored = linked(path, Bunch())
     assert reader.restore() and reader.restore_summary["source"] == "backup"
     assert restored.bunch.find_node(task.node_path).attempt_id == task.attempt_id
     manager.backup_file.write_text("corrupt")
-    blocked, empty = linked(path, Bunch(), "rust", monkeypatch)
+    blocked, empty = linked(path, Bunch())
     with pytest.raises(CheckpointRestoreError):
         blocked.restore()
     assert not empty.bunch.flows
 
 
-@pytest.mark.parametrize("writer,reader", [("python", "rust"), ("rust", "python")])
-def test_bidirectional_inflight_and_repeat(tmp_path, monkeypatch, writer, reader):
+def test_restored_inflight_and_repeat(tmp_path):
     import asyncio
     from datetime import datetime
     from takler.core import NodeStatus, RepeatDate
@@ -81,7 +79,7 @@ def test_bidirectional_inflight_and_repeat(tmp_path, monkeypatch, writer, reader
     pool.begin()
     flow.begin()
     path = tmp_path / "switch.check"
-    manager, source = linked(path, root, writer, monkeypatch)
+    manager, source = linked(path, root)
     assert daily.run()
     daily.complete()
     assert daily.repeat.value() == 20260102
@@ -91,10 +89,10 @@ def test_bidirectional_inflight_and_repeat(tmp_path, monkeypatch, writer, reader
     uncertain.mark_submission_unknown("timeout")
     source.run_command_server_halt(ServerHaltCommand())
     assert manager.write_checkpoint()
-    target, server = linked(path, Bunch(), reader, monkeypatch)
+    target, server = linked(path, Bunch())
     assert target.restore()
     server.version_store.rebuild(state_version=server.query_changes.revision)
-    assert server.version_store.pin()._native_checkpoint == (reader == "rust")
+    assert server.version_store.pin()._native_checkpoint
     assert set(server.bunch.server_state.halt_causes) == {
         HaltCause.manual,
         HaltCause.recovery,

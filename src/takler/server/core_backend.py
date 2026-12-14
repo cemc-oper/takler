@@ -93,19 +93,27 @@ class RustBackend:
         self.calls = 0
         self.budget = 16
 
-    def flow_work(self, scheduler, name, flow, now):
-        bunch = scheduler.bunch
-        if (
+    def _can_scan(self, bunch, name, flow):
+        return not (
             self.tree.closed
             or bunch.flows.get(name) is not flow
             or bunch._service_stopping
             or bunch.server_state.status is ServerStatus.halted
             or not flow.begun
-        ):
+        )
+
+    def flow_work(self, scheduler, name, flow, now):
+        """Visit one flow. Manual visits retain the current calendar."""
+        if not self._can_scan(scheduler.bunch, name, flow):
             return
-        self.calls += 1
-        flow.update_calendar(now)
-        if not isinstance(flow, Flow):
+        if now is not None:
+            self.calls += 1
+            flow.update_calendar(now)
+            # A calendar callback can halt the service or replace this flow.
+            if not self._can_scan(scheduler.bunch, name, flow):
+                return
+
+        if not isinstance(flow, Flow) or "resolve_dependencies" in vars(flow):
             flow.resolve_dependencies()
             yield 1
             return

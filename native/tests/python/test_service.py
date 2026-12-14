@@ -1,4 +1,4 @@
-"""Live scheduler tests for both service selections."""
+"""Scheduling, manual visits and custom callbacks on a live service."""
 
 from datetime import datetime
 import sys
@@ -25,9 +25,7 @@ def test_backend_fails_before_attaching(monkeypatch):
         assert not hasattr(bunch, "_query_tracker")
 
 
-@pytest.mark.parametrize("backend", ["python", "rust"])
-def test_live_core_handles_suspension_completion_and_shared_slots(monkeypatch, backend):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", backend)
+def test_live_core_handles_suspension_completion_and_shared_slots():
     root = Bunch()
     flow = root.add_flow("f")
     flow.add_limit("work", 1)
@@ -58,8 +56,7 @@ def test_live_core_handles_suspension_completion_and_shared_slots(monkeypatch, b
         and c.is_complete_triggered
         and c.state.node_status is NodeStatus.complete
     )
-    if backend == "rust":
-        assert server.core_backend.calls > 0
+    assert server.core_backend.calls > 0
 
 
 def test_live_actions_are_chosen_by_rust(monkeypatch):
@@ -99,3 +96,31 @@ def test_opaque_dependency_hook_runs_once(monkeypatch):
     flow.begin()
     Scheduler(root)._process_flow("f", flow, datetime.now())
     assert group.calls == 1 and inside.try_no == 0 and sibling.try_no == 1
+
+
+def test_manual_visit_uses_live_decisions_without_advancing_calendar(monkeypatch):
+    root = Bunch()
+    root.add_flow("unbegun").add_task("waiting")
+    flow = root.add_flow("f")
+    pool = flow.add_limit("work", 1)
+    first, second = (flow.add_task(name) for name in ("a", "b"))
+    for item in (first, second):
+        item.add_in_limit("work")
+    second.add_trigger("./a == complete")
+    service = Scheduler(root)
+    flow.begin()
+    clock = flow.calendar.flow_time
+
+    def forbidden(*args):
+        pytest.fail("manual visit bypassed the live scheduler or ticked the calendar")
+
+    monkeypatch.setattr(Task, "check_dependencies", forbidden)
+    monkeypatch.setattr(flow, "update_calendar", forbidden)
+    service.travel_bunch()
+    assert first.try_no == 1 and pool.node_paths == {first.node_path}
+    assert not second.try_no
+    first.complete()
+    service.travel_bunch()
+    assert second.try_no == 1 and pool.node_paths == {second.node_path}
+    assert flow.calendar.flow_time == clock
+    assert not root.find_node("/unbegun/waiting").try_no

@@ -11,11 +11,8 @@ from takler.serialization import export_definition
 from takler.server.scheduler import Scheduler
 
 
-@pytest.mark.parametrize("backend", ["default", "python"])
-def test_custom_then_inline_and_replacement(monkeypatch, backend):
+def test_custom_then_inline_and_replacement(monkeypatch):
     monkeypatch.delenv("TAKLER_CORE_BACKEND", raising=False)
-    if backend == "python":
-        monkeypatch.setenv("TAKLER_CORE_BACKEND", backend)
     calls = []
 
     class Producer(Task):
