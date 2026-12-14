@@ -13,8 +13,7 @@ from tests.unit.server.test_summary_capture_encoding import capture, normalized
 
 
 @pytest.fixture
-def service(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def service():
     root = Bunch("历史")
     for name in ("a", "ab", "子"):
         flow = root.add_flow(name)

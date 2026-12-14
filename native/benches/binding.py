@@ -61,35 +61,30 @@ def local_builder(raw):
     return root
 
 
-def trial(raw, mode, budget, *, local=False):
+def trial(raw, budget, *, local=False):
     configure(level="WARNING")
     started = perf_counter()
     b = local_builder(raw) if local else build_definition(raw)
     f = b.find_flow("f")
     source = f.children[0]
     built = perf_counter()
-    stats = {"backend": mode, "budget": budget, "build_ms": (built - started) * 1000}
-    tree = None
-    if mode == "rust":
-        import takler_core_native
-        from takler._native.tree import LiveTree
+    stats = {"backend": "rust", "budget": budget, "build_ms": (built - started) * 1000}
+    import takler_core_native
+    from takler._native.tree import LiveTree
 
-        before = perf_counter()
-        tree = LiveTree(b, takler_core_native)
-        stats["register_ms"] = (perf_counter() - before) * 1000
-        stats["registration"] = tree.core.counts()
-        stats["bound_components"] = len(tree.components)
-        tree.core = Probe(tree.core)
+    before = perf_counter()
+    tree = LiveTree(b, takler_core_native)
+    stats["register_ms"] = (perf_counter() - before) * 1000
+    stats["registration"] = tree.core.counts()
+    stats["bound_components"] = len(tree.components)
+    tree.core = Probe(tree.core)
     stats["nodes"] = sum(1 for _ in walk(f))
     start = perf_counter()
     f.begin()
     stats["begin_ms"] = (perf_counter() - start) * 1000
 
     def scan():
-        if tree is None:
-            f.resolve_dependencies()
-        else:
-            assert sum(tree.steps(f, budget)) == stats["nodes"] - 1
+        assert sum(tree.steps(f, budget)) == stats["nodes"] - 1
 
     start = perf_counter()
     scan()
@@ -101,10 +96,9 @@ def trial(raw, mode, budget, *, local=False):
         callbacks = []
         if release:
             source.set_meter("step", release)
-        if tree:
-            probe = tree.core
-            probe.calls.clear()
-            previous = probe.core.counts()
+        probe = tree.core
+        probe.calls.clear()
+        previous = probe.core.counts()
         with (
             patch.object(
                 Task, "do_run", lambda node: callbacks.append(node.node_path) or True
@@ -116,12 +110,11 @@ def trial(raw, mode, budget, *, local=False):
             scan()
             elapsed = (perf_counter() - start) * 1000
         result = {"ms": elapsed, "callbacks": len(callbacks)}
-        if tree:
-            result["methods"] = dict(probe.calls)
-            result["counts"] = [
-                b - a for a, b in zip(previous, probe.core.counts(), strict=True)
-            ]
-            assert not probe.core.pending()
+        result["methods"] = dict(probe.calls)
+        result["counts"] = [
+            b - a for a, b in zip(previous, probe.core.counts(), strict=True)
+        ]
+        assert not probe.core.pending()
         assert callbacks == (["/f/g0/t1"] if release else [])
         assert f.find_limit("work").value == release
         results.append(result)
@@ -133,7 +126,6 @@ def trial(raw, mode, budget, *, local=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("definition", type=Path)
-    parser.add_argument("backend", choices=("python", "rust"))
     parser.add_argument("--budget", type=int, default=256)
     parser.add_argument("--local", action="store_true")
     args = parser.parse_args()
@@ -141,7 +133,6 @@ if __name__ == "__main__":
         json.dumps(
             trial(
                 args.definition.read_bytes(),
-                args.backend,
                 args.budget,
                 local=args.local,
             )

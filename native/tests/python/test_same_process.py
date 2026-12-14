@@ -50,8 +50,6 @@ def begin(port):
 
 @pytest.mark.parametrize("mode", ["manual", "client", "until_complete"])
 def test_original_example_same_process(monkeypatch, tmp_path, mode):
-    reference = bool(os.environ.get("TAKLER_TEST_REFERENCE"))
-    backend = "python" if reference else os.environ.get("TAKLER_CORE_BACKEND", "rust")
     monkeypatch.setenv("HOME", str(tmp_path))
     flow, run_takler = local_flow(tmp_path)
     task = flow.find_node("/test/t1")
@@ -72,23 +70,21 @@ def test_original_example_same_process(monkeypatch, tmp_path, mode):
         )
         server.scheduler.interval_main_loop = 0.01
         server.grpc_transport.host = "127.0.0.1"
-        if not reference:
-            assert server.scheduler.core_backend.name == backend
+        assert server.scheduler.core_backend.name == "rust"
 
         def forbidden(*args, **kwargs):
             pytest.fail("a local definition must never be loaded over RPC")
 
         monkeypatch.setattr(server.scheduler, "run_command_load", forbidden)
         assert server.bunch.add_flow(flow) is flow
-        if backend == "rust":
-            assert task._native_ref.tree is server.scheduler.core_backend.tree
+        assert task._native_ref.tree is server.scheduler.core_backend.tree
         task.suspend()
         assert server.bunch.find_node(task.node_path).state.suspended
         task.resume()
         assert not server.bunch.find_node(task.node_path).state.suspended
         if mode != "client":
             flow.begin()
-        print("local example", mode, os.getpid(), takler.__file__, backend, tmp_path)
+        print("local example", mode, os.getpid(), takler.__file__, tmp_path)
         if mode == "until_complete":
             await run_server_until_complete(server, check_interval=0.01)
         else:
@@ -114,11 +110,6 @@ def test_original_example_same_process(monkeypatch, tmp_path, mode):
         assert flow.state.node_status is task.state.node_status is NodeStatus.complete
         checkpoint = tmp_path / "local.check"
         assert isinstance(flow.find_parameter("TAKLER_HOME").value, Path)
-        if reference:
-            # The pinned release rejected a Path from its own getting-started
-            # example. Check the scheduling outcome independently of this bug.
-            assert not server.shutdown_checkpoint_ok and not checkpoint.exists()
-            return
         assert server.shutdown_checkpoint_ok and checkpoint.is_file()
         restored = restore_checkpoint(checkpoint.read_bytes())
         assert restored.find_node("/test/t1").state.node_status is NodeStatus.complete

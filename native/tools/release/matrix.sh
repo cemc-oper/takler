@@ -22,28 +22,25 @@ probe old --native-client
 uv pip install --offline --python "$p" --no-deps --upgrade "$root"/candidate/takler-*.whl
 probe python --native-client
 probe missing
-install_wheel "$dist"/candidate/takler_summary_kernel-*.whl
-probe python --native-client
-uv pip uninstall --python "$p" takler-summary-kernel
-probe python
-# Optionally exercise a real API 1 installation before replacing it with API 3.
+# Optionally check a previously released service API before installing API 4.
 if [[ -n "$legacy" ]]; then
     install_wheel "$legacy/$minor"/candidate/takler_core_native-*.whl
     probe stale
-    probe python
 fi
 install_wheel "$dist"/candidate/takler_core_native-*.whl
 probe incompatible
+probe default --native-client
+test -s "$work/state.check.b"
+probe python --native-client
+uv pip uninstall --python "$p" takler-summary-kernel
 probe default
 probe rust
 install_wheel "$dist"/candidate/takler_summary_kernel-*.whl
-probe rust --native-client
-probe rust --native-client
-probe rust --mismatched-client
 probe default --native-client
+probe rust --native-client
+probe default --mismatched-client
 uv pip uninstall --python "$p" takler-core-native
 probe missing
-probe python --native-client
 install_wheel "$dist"/candidate/takler_core_native-*.whl
-probe rust --native-client
+probe default --native-client
 uv pip check --python "$p"

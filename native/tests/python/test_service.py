@@ -60,7 +60,6 @@ def test_live_core_handles_suspension_completion_and_shared_slots():
 
 
 def test_live_actions_are_chosen_by_rust(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     root = Bunch()
     flow = root.add_flow("f")
     tasks = [flow.add_task(str(i)) for i in range(16)]
@@ -79,7 +78,7 @@ def test_live_actions_are_chosen_by_rust(monkeypatch):
     assert server.core_backend.calls - before == 2
 
 
-def test_opaque_dependency_hook_runs_once(monkeypatch):
+def test_opaque_dependency_hook_runs_once():
     class Delegate(NodeContainer):
         calls = 0
 
@@ -87,7 +86,6 @@ def test_opaque_dependency_hook_runs_once(monkeypatch):
             self.calls += 1
             return False
 
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     root = Bunch()
     flow = root.add_flow("f")
     group = flow.add_container(Delegate("d"))

@@ -45,10 +45,7 @@ def read(scheduler, client, pure):
         stack.enter_context(patch.object(query_client, "create_receiver", observe))
         timed(stack, stats, scheduler.version_store, "pin_query", "pin")
         native = scheduler.core_backend.native
-        if native:
-            timed(stack, stats, native.PublicVersion, "page", "rows")
-        else:
-            timed(stack, stats, query_service, "_fixed_summary", "rows")
+        timed(stack, stats, native.PublicVersion, "page", "rows")
         timed(stack, stats, query_service.PageReply, "model_validate_json", "validate")
         timed(stack, stats, scheduler.query_service, "_capture", "capture")
         timed(stack, stats, scheduler.query_service, "_snapshot_page", "page_lookup")
@@ -68,7 +65,7 @@ def read(scheduler, client, pure):
     assert len(view.ordered_paths) == 2050 and stats["rpc_calls"] >= 2
     assert stats["capture_calls"] == 1 and stats["decode_calls"] == stats["rpc_calls"]
     assert stats["pin_calls"] == 1
-    assert stats["rows_calls"] == (stats["rpc_calls"] if native else 2050)
+    assert stats["rows_calls"] == stats["rpc_calls"]
     assert stats["validate_calls"] == stats["rpc_calls"]
     stats["native"], stats["fallback"] = (
         (0, 0) if pure else receivers[0].kernel.counts()
@@ -211,21 +208,19 @@ def launch(folder):
 
         def scan(*args):
             if "applied" in stamp and "scan" not in stamp:
-                if s.core_backend.native:
-                    probe.calls.clear()
-                    probe.durations.clear()
+                probe.calls.clear()
+                probe.durations.clear()
                 stamp["scan"] = now()
             yield from work(*args)
 
         def run(task):
             stamp["hook"] = now()
-            if s.core_backend.native:
-                stats.update(
-                    ffi=probe.durations.total(),
-                    ffi_calls=probe.calls.total(),
-                    visit=probe.durations["visit"],
-                    visits=probe.calls["visit"],
-                )
+            stats.update(
+                ffi=probe.durations.total(),
+                ffi_calls=probe.calls.total(),
+                visit=probe.durations["visit"],
+                visits=probe.calls["visit"],
+            )
             result = hook(task)
             stamp["scheduled"] = now()
             return result
@@ -244,12 +239,11 @@ def launch(folder):
             stack.enter_context(
                 patch.object(asyncio, "create_subprocess_exec", execute)
             )
-            if s.core_backend.native:
-                from native.benches.binding import Probe
+            from native.benches.binding import Probe
 
-                tree = s.core_backend.tree
-                probe = Probe(tree.core, timing=True)
-                stack.enter_context(patch.object(tree, "core", probe))
+            tree = s.core_backend.tree
+            probe = Probe(tree.core, timing=True)
+            stack.enter_context(patch.object(tree, "core", probe))
             stamp["send"] = now()
             assert (
                 client.run_command_complete(source.node_path, source.attempt_id).flag
@@ -277,8 +271,8 @@ def launch(folder):
             )
         ]
         assert times == sorted(times)
-        assert bool(stats["ffi_calls"]) == bool(s.core_backend.native)
-        assert bool(stats["visits"]) == bool(s.core_backend.native)
+        assert stats["ffi_calls"] > 0
+        assert stats["visits"] > 0
         return dict(
             ack=ack,
             total=times[-1] - times[0],

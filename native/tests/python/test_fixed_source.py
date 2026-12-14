@@ -15,8 +15,7 @@ from takler.server.scheduler import Scheduler
 
 
 @pytest.fixture
-def example(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def example():
     root = Bunch("root", host="localhost", port="4302")
     flow = root.add_flow("f")
     flow.add_limit("pool", 2)
@@ -112,11 +111,10 @@ def test_reentrant_projection_cannot_publish_mixed_records(example, monkeypatch)
     assert final["meters"][0]["value"] == 3
 
 
-def test_local_redaction_does_not_weaken_external_definition_validation(monkeypatch):
+def test_local_redaction_does_not_weaken_external_definition_validation():
     from takler.schema.definition import DefinitionError
     from takler.serialization import export_definition
 
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     root = Bunch("root", host="localhost", port="4302")
     flow = root.add_flow("f")
     task = flow.add_task("t")

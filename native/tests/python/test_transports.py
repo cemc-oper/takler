@@ -46,7 +46,6 @@ def live_query(directory, transport):
 
 @pytest.mark.parametrize("transport", ["grpc", "http"])
 def test_live_details_and_fixed_views(tmp_path, monkeypatch, transport):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     from takler.server import query_service
 
     monkeypatch.setattr(query_service, "PAGE_TARGET_BYTES", 1201)
@@ -92,7 +91,6 @@ def test_disconnected_delta_keeps_watermark_until_retry(
 ):
     from takler.server import query_changes, query_service
 
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     monkeypatch.setattr(query_service, "PAGE_TARGET_BYTES", 1201)
     with live_query(tmp_path, transport) as (server, client):
         query = client.query_client
@@ -147,7 +145,6 @@ def test_abandoned_reader_releases_old_version_on_idle_timeout(
     from takler.protocol.query_v1 import FullSnapshotRequest
     from takler.server import full_snapshot
 
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     monkeypatch.setattr(full_snapshot, "IDLE_SECONDS", 0.6)
     monkeypatch.setattr(full_snapshot, "COMPACT_PAGE_TARGET_BYTES", 5400)
     request = FullSnapshotRequest(kind="full_snapshot_request", schema_version=1)
@@ -196,7 +193,6 @@ def test_reader_opens_while_another_client_replaces_a_flow(
         path.write_text(export_definition(flow).model_dump_json())
         return str(path)
 
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     with live_query(tmp_path, transport) as (server, writer):
         assert not writer.run_command_load(definition("backdrop", 1000)).flag
         replacement = definition("f", 4)

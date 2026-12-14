@@ -17,7 +17,6 @@ from takler.server.scheduler import Scheduler
 
 @pytest.fixture
 def server(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     monkeypatch.setattr(loading, "MIN_BACKGROUND_BYTES", 0)
     bunch = Bunch()
     flow = bunch.add_flow("jobs")

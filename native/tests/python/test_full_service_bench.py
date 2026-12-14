@@ -9,8 +9,7 @@ from takler.client import full_snapshot
 
 
 @pytest.mark.parametrize("mode", ["stream", "assemble"])
-def test_count_full_wire_and_cleanup(monkeypatch, tmp_path, mode):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_count_full_wire_and_cleanup(tmp_path, mode):
     result = asyncio.run(exercise(mode, 3, True, tmp_path, False))
     assert result["nodes"] == 5
     assert result["outcome"] == "complete"
@@ -23,7 +22,6 @@ def test_count_full_wire_and_cleanup(monkeypatch, tmp_path, mode):
 
 
 def test_refused_assembly_is_not_a_complete_read(monkeypatch, tmp_path):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     monkeypatch.setattr(full_snapshot, "MAX_ASSEMBLED_BYTES", 1)
     result = asyncio.run(exercise("assemble", 3, True, tmp_path, False))
     assert result["outcome"] == "assembly_limit"
@@ -31,8 +29,7 @@ def test_refused_assembly_is_not_a_complete_read(monkeypatch, tmp_path):
     assert "nodes" not in result
 
 
-def test_stable_revision_excludes_initial_load(monkeypatch, tmp_path):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_stable_revision_excludes_initial_load(tmp_path):
     result = asyncio.run(exercise("stable", 3, False, tmp_path, True))
     assert result["checkpoint_bytes"] > 0
     assert result["nodes"] == 5
@@ -54,7 +51,6 @@ def test_full_readers_pin_different_versions_and_release_capacity(
 ):
     from native.benches.live_full import exercise as live
 
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     if reduce_budget:
         # Allow the final single-node read but reject whole-tree assembly.
         monkeypatch.setattr(full_snapshot, "MAX_ASSEMBLED_BYTES", 64 * 1024)

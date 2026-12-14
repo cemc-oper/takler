@@ -1,5 +1,9 @@
 # Python object binding and scheduling boundary
 
+These measurements and the commands below refer to the historical
+dual-core [checkout](../tests/dual-core.md). For a current single-core
+run, omit the backend argument and use the installed server package.
+
 The [driver](binding.py) uses the same waiters as the [M5 comparison](timing.md). The first waiter is released by one meter change after the producer starts. The Python reference uses its ordinary synchronous resolver and CPython 3.14.3 from the development environment. The candidate uses the M9-07 service wheel and a budget of 256 children per visit. Both paths must invoke exactly the expected callbacks in order, keep resource counts consistent and leave no pending action.
 
 ## One-process local construction

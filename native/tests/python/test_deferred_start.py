@@ -9,7 +9,6 @@ from takler.tasks.shell import ShellScriptTask, shell_runner
 
 @pytest.fixture
 def submission(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     bunch = Bunch()
     flow = bunch.add_flow("f")
     limit = flow.add_limit("pool", 1)

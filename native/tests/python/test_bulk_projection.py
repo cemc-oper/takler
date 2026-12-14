@@ -19,8 +19,7 @@ def make_flow(name, count):
 
 
 @pytest.fixture
-def example(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def example():
     bunch = Bunch()
     bunch.add_flow(make_flow("first", 1200))
     bunch.add_flow(make_flow("second", 600))

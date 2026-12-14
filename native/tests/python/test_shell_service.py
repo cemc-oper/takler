@@ -18,8 +18,7 @@ def wait_for(condition):
         time.sleep(0.02)
 
 
-def test_two_real_processes_and_child_rpc(tmp_path, monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_two_real_processes_and_child_rpc(tmp_path):
     runner = ServerRunner(tmp_path / "state.check", interval_main_loop=0.03)
     flow = Flow("jobs")
     flow.add_parameter("TAKLER_HOME", str(tmp_path))

@@ -13,8 +13,7 @@ def live(bunch):
     return getattr(bunch, "_native_tree", None) or LiveTree(bunch, native)
 
 
-def test_register_original_objects(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_register_original_objects():
     server = TaklerServer()
     tree = live(server.bunch)
     flow = Flow("sample")

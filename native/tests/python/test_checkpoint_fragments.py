@@ -46,8 +46,7 @@ def sample():
     return bunch, source
 
 
-def test_plain_public_bytes_match_python_restore(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_plain_public_bytes_match_python_restore():
     root = Bunch()
     flow = root.add_flow("flow")
     flow.add_limit("work", 3)
@@ -66,8 +65,7 @@ def test_plain_public_bytes_match_python_restore(monkeypatch):
 
 
 @pytest.mark.parametrize("custom_redaction", [False, True])
-def test_v3_private_records_and_transfer(monkeypatch, custom_redaction):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_v3_private_records_and_transfer(custom_redaction):
     root, source = sample()
     scheduler = Scheduler(
         root, query_redacted_parameters=("key", "TASK") if custom_redaction else ()
@@ -122,8 +120,7 @@ def test_v3_private_records_and_transfer(monkeypatch, custom_redaction):
         scheduler.query_service.close()
 
 
-def test_registered_extension_round_trips_beside_plain_records(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_registered_extension_round_trips_beside_plain_records():
     registry = builtin_registry()
     registry.register(registration())
     with using_registry(registry):

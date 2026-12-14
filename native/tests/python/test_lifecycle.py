@@ -45,7 +45,6 @@ def assert_closed(server, tree):
 
 @pytest.mark.parametrize("reason", ["stop", "concurrent", "fatal", "cancel", "no_loop"])
 def test_shutdown_after_listening_once(tmp_path, monkeypatch, reason):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
 
     async def scenario():
         server = local_server(tmp_path)
@@ -95,10 +94,7 @@ def test_shutdown_after_listening_once(tmp_path, monkeypatch, reason):
 
 
 @pytest.mark.parametrize("reason", ["fatal", "cancel"])
-def test_run_until_complete_does_not_leave_waiter_on_empty_tree(
-    tmp_path, monkeypatch, reason
-):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_run_until_complete_does_not_leave_waiter_on_empty_tree(tmp_path, reason):
 
     async def scenario():
         server = local_server(tmp_path)
@@ -123,7 +119,6 @@ def test_run_until_complete_does_not_leave_waiter_on_empty_tree(
 def test_partial_start_unwinds_listener_and_never_overwrites_recovery(
     tmp_path, monkeypatch
 ):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
 
     async def scenario():
         server = local_server(tmp_path)
@@ -143,10 +138,7 @@ def test_partial_start_unwinds_listener_and_never_overwrites_recovery(
     asyncio.run(asyncio.wait_for(scenario(), timeout=5))
 
 
-def test_stop_after_failed_recovery_never_publishes_an_empty_tree(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_stop_after_failed_recovery_never_publishes_an_empty_tree(tmp_path):
 
     async def scenario():
         server = local_server(tmp_path)

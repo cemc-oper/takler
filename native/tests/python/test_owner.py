@@ -75,7 +75,6 @@ def test_default_rejects_unavailable_core_before_server_writes(
 
 @pytest.mark.parametrize("version", [1, 2, 3, 4])
 def test_legacy_or_incomplete_service_wheel_cannot_bind(monkeypatch, version):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     root = Bunch()
     t = root.add_flow("f").add_task("t")
     before = root.to_dict()
@@ -91,8 +90,7 @@ def test_legacy_or_incomplete_service_wheel_cannot_bind(monkeypatch, version):
     assert "_native_ref" not in vars(t)
 
 
-def test_invalid_paused_builder_cannot_resume_until_repaired(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_invalid_paused_builder_cannot_resume_until_repaired():
     root = Bunch()
     flow = root.add_flow("f")
     first = flow.add_task("job")
@@ -115,8 +113,7 @@ def test_invalid_paused_builder_cannot_resume_until_repaired(monkeypatch):
     assert first._native_ref.tree is second._native_ref.tree is tree
 
 
-def test_root_pool_is_shared_and_manual_edits_use_the_engine(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_root_pool_is_shared_and_manual_edits_use_the_engine():
     root = Bunch("root")
     pool = root.add_limit("pool", 2)
     flow = root.add_flow("f")
@@ -137,8 +134,7 @@ def test_root_pool_is_shared_and_manual_edits_use_the_engine(monkeypatch):
     assert not pool.value and not pool.node_paths
 
 
-def test_foreign_observer_can_read_while_scheduler_releases_gil(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_foreign_observer_can_read_while_scheduler_releases_gil():
     bunch = Bunch()
     flow = bunch.add_flow("f")
     for index in range(150):

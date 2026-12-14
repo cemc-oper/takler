@@ -22,7 +22,7 @@ from takler.serialization import export_definition
 from takler.server import TaklerServer
 
 
-REJECTED = {"missing", "stale", "incompatible"}
+REJECTED = {"python", "missing", "stale", "incompatible"}
 
 
 def digest(path):
@@ -84,7 +84,10 @@ async def exercise(root, mode, receiver_mode):
         import takler_core_native
 
         assert Path(takler_core_native.__file__).is_relative_to(sys.prefix)
-        assert takler_core_native.SERVICE_API == (1 if mode == "stale" else 4)
+        if mode == "stale":
+            assert takler_core_native.SERVICE_API in (1, 2, 3)
+        else:
+            assert takler_core_native.SERVICE_API == 4
         if mode == "incompatible":
             takler_core_native.SERVICE_API = -1
     if mode == "missing":
@@ -102,16 +105,22 @@ async def exercise(root, mode, receiver_mode):
     files = [checkpoint, root / "state.check.b"]
     original = list(map(digest, files))
     if mode in REJECTED:
-        assert all(original)
+        assert original[0]  # The original server may have published only once.
     try:
         server = TaklerServer(host="127.0.0.1", port=port, checkpoint_file=checkpoint)
-    except RuntimeError as error:
+    except (RuntimeError, ValueError) as error:
         assert mode in REJECTED
-        assert str(error) == (
-            "Rust backend requires takler-core-native"
-            if mode == "missing"
-            else "incompatible takler-core-native service API"
-        )
+        if mode == "python":
+            assert isinstance(error, ValueError)
+            assert "TAKLER_CORE_BACKEND=python is no longer supported" in str(error)
+            assert "Unset TAKLER_CORE_BACKEND" in str(error)
+        else:
+            assert isinstance(error, RuntimeError)
+            assert str(error) == (
+                "Rust backend requires takler-core-native"
+                if mode == "missing"
+                else "incompatible takler-core-native service API"
+            )
         assert list(map(digest, files)) == original
         with socket.socket() as probe:
             probe.settimeout(1)
@@ -121,14 +130,10 @@ async def exercise(root, mode, receiver_mode):
     if mode == "old":
         assert not hasattr(server.scheduler, "core_backend")
     else:
-        assert server.scheduler.core_backend.name == (
-            "python" if mode == "python" else "rust"
+        assert server.scheduler.core_backend.name == "rust"
+        assert (
+            server.scheduler.core_backend.state_owner == "takler_core_native.LiveCore"
         )
-        if mode != "python":
-            assert (
-                server.scheduler.core_backend.state_owner
-                == "takler_core_native.LiveCore"
-            )
     # The announced host and the transport listener are separate settings.
     server.grpc_transport.host = "127.0.0.1"
     await server.start()
@@ -146,9 +151,7 @@ async def exercise(root, mode, receiver_mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument(
-        "mode", choices=["old", "default", "rust", "python", *sorted(REJECTED)]
-    )
+    parser.add_argument("mode", choices=["old", "default", "rust", *sorted(REJECTED)])
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
         "--native-client", dest="receiver", action="store_const", const="native"

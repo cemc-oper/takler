@@ -24,7 +24,6 @@ def definition(trigger="/large/source:step >= 1", count=1):
 
 @pytest.fixture
 def handler(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     monkeypatch.setattr(loading, "MIN_BACKGROUND_BYTES", 0)
     return CommandHandlers(Scheduler(Bunch()))
 

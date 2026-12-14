@@ -121,7 +121,7 @@ def main():
         server, receiver, transport, folder = args.probe
         probe(server, receiver, transport, Path(folder))
         return
-    servers = ["python", "rust"]
+    servers = ["rust"]
     if args.reference:
         servers.insert(0, "reference")
     for server, receiver, transport in itertools.product(
@@ -133,8 +133,6 @@ def main():
             if server == "reference":
                 with ZipFile(args.reference) as archive:
                     archive.extractall(folder)
-            elif server == "python":
-                env["TAKLER_CORE_BACKEND"] = server
             if receiver != "python":
                 with ZipFile(
                     args.original if receiver == "old" else args.candidate

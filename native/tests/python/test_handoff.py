@@ -33,7 +33,6 @@ def new_server(path):
 @pytest.mark.parametrize("preload", [False, True])
 @pytest.mark.parametrize("source", ["fresh", "primary", "backup", "corrupt"])
 def test_first_pass_and_original_handles(monkeypatch, tmp_path, source, preload):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     path = tmp_path / "main"
     if source != "fresh":
         saved_tree(path)
@@ -114,10 +113,7 @@ def test_first_pass_and_original_handles(monkeypatch, tmp_path, source, preload)
     asyncio.run(asyncio.wait_for(scenario(), timeout=7))
 
 
-def test_direct_restore_replaces_read_and_save_roots_without_start(
-    monkeypatch, tmp_path
-):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_direct_restore_replaces_read_and_save_roots_without_start(tmp_path):
     path = tmp_path / "main"
     saved_tree(path)
     server = new_server(path)

@@ -2,7 +2,6 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-import os
 from uuid import uuid4
 
 import pytest
@@ -70,19 +69,10 @@ def write_flow(flow, directory):
     return str(path)
 
 
-def backend():
-    return (
-        "python"
-        if os.environ.get("TAKLER_TEST_REFERENCE")
-        else os.environ.get("TAKLER_CORE_BACKEND", "rust")
-    )
-
-
 @pytest.mark.parametrize("transport", ["grpc", "http"])
 def test_preloaded_and_empty_service_have_the_same_trace(
     transport, tmp_path, monkeypatch
 ):
-    selected = backend()
     starts = []
     original = Task.do_run
 
@@ -107,8 +97,7 @@ def test_preloaded_and_empty_service_have_the_same_trace(
             client,
         ):
             bunch = server.bunch
-            if selected == "rust":
-                owner = server.scheduler.core_backend.tree
+            owner = server.scheduler.core_backend.tree
             snapshot = client.query_client.read_snapshot
             if not preload:
                 assert bunch.get_node_status() is NodeStatus.unknown
@@ -119,8 +108,7 @@ def test_preloaded_and_empty_service_have_the_same_trace(
                 await command(client.run_command_load, document)
             pair = bunch.find_flow("pair")
             assert (pair is flow) == preload
-            if selected == "rust":
-                assert pair._native_ref.tree is bunch._native_tree is owner
+            assert pair._native_ref.tree is bunch._native_tree is owner
             await asyncio.sleep(0.04)
             assert not pair.begun and not starts
             view = await asyncio.to_thread(snapshot)
@@ -166,24 +154,23 @@ def test_preloaded_and_empty_service_have_the_same_trace(
             identities = [job.attempt_id for job in pair.children]
             assert len(set(identities)) == 2 and all(identities)
 
-        if not os.environ.get("TAKLER_TEST_REFERENCE"):
-            async with connected(directory, transport) as (restored, reader):
-                assert restored.scheduler.core_backend.name == selected
-                assert restored.scheduler.restore_summary["source"] == "primary"
-                recovered = restored.bunch.find_flow("pair")
-                assert recovered is not pair
-                assert recovered.state.node_status is NodeStatus.complete
-                assert [job.attempt_id for job in recovered.children] == identities
-                assert [job.try_no for job in recovered.children] == [1, 1]
-                slots = recovered.find_limit("slots")
-                assert not slots.value and not slots.node_paths
-                result = await asyncio.to_thread(reader.query_client.read_snapshot)
-                assert result.ordered_paths == view.ordered_paths
-                assert all(
-                    result.get(job.node_path).status == "complete"
-                    for job in recovered.children
-                )
-                assert starts == [("/pair/first", 1), ("/pair/next", 1)]
+        async with connected(directory, transport) as (restored, reader):
+            assert restored.scheduler.core_backend.name == "rust"
+            assert restored.scheduler.restore_summary["source"] == "primary"
+            recovered = restored.bunch.find_flow("pair")
+            assert recovered is not pair
+            assert recovered.state.node_status is NodeStatus.complete
+            assert [job.attempt_id for job in recovered.children] == identities
+            assert [job.try_no for job in recovered.children] == [1, 1]
+            slots = recovered.find_limit("slots")
+            assert not slots.value and not slots.node_paths
+            result = await asyncio.to_thread(reader.query_client.read_snapshot)
+            assert result.ordered_paths == view.ordered_paths
+            assert all(
+                result.get(job.node_path).status == "complete"
+                for job in recovered.children
+            )
+            assert starts == [("/pair/first", 1), ("/pair/next", 1)]
         return trace, list(starts)
 
     async def compare():
@@ -194,7 +181,6 @@ def test_preloaded_and_empty_service_have_the_same_trace(
 
 @pytest.mark.parametrize("transport", ["grpc", "http"])
 def test_shared_token_serializes_local_and_remote_writes(transport, tmp_path):
-    selected = backend()
     local = Flow("local")
     pool = local.add_limit("slots", 1)
     first = local.add_task("owner")
@@ -212,12 +198,9 @@ def test_shared_token_serializes_local_and_remote_writes(transport, tmp_path):
             await until(lambda: first.state.node_status is NodeStatus.submitted)
             await command(client.run_command_load, document)
             other = bunch.find_node("/remote/consumer")
-            if selected == "rust":
-                assert (
-                    first._native_ref.tree
-                    is other._native_ref.tree
-                    is bunch._native_tree
-                )
+            assert (
+                first._native_ref.tree is other._native_ref.tree is bunch._native_tree
+            )
             await command(client.run_command_begin, "remote")
             other.suspend()
             await asyncio.sleep(0.05)

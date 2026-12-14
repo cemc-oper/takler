@@ -14,18 +14,17 @@ from takler.core import Bunch, NodeStatus
 
 def test_idle_scan_uses_batches_and_only_one_callback_crosses():
     data = fixture(1000).encode()
-    result = trial(data, "rust", 256)
+    result = trial(data, 256)
     assert result["registration"][0] == 1
     idle, released = result["scans"]
     assert idle["methods"] == {"walk": 1, "visit": 4, "commit": 4}
     assert released["callbacks"] == 1
     assert released["methods"]["visit"] == 5
     assert released["counts"][0] < 60
-    assert [s["callbacks"] for s in trial(data, "python", 256)["scans"]] == [0, 1]
+    assert [s["callbacks"] for s in result["scans"]] == [0, 1]
 
 
-def test_timed_scan_counts_one_prepare_per_launch(monkeypatch, capsys):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_timed_scan_counts_one_prepare_per_launch(capsys):
     # A single trial never forks the test process.
     schedule.trial(fixture(10).encode(), [], profile=[10], local=True)
     result = json.loads(capsys.readouterr().out.strip().splitlines()[-1])

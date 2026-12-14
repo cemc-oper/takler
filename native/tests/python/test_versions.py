@@ -7,8 +7,7 @@ from takler.serialization.version import VersionUnavailable
 from takler.server.scheduler import Scheduler
 
 
-def tree(monkeypatch):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def tree():
     root = Bunch()
     flow = root.add_flow("f")
     task = flow.add_task("t")
@@ -17,8 +16,8 @@ def tree(monkeypatch):
     return Scheduler(root), task
 
 
-def test_frozen_reader_secret_isolation_and_release(monkeypatch):
-    server, task = tree(monkeypatch)
+def test_frozen_reader_secret_isolation_and_release():
+    server, task = tree()
     store = server.version_store
     before = store.pin()
     server.query_changes.begin()
@@ -48,8 +47,8 @@ def test_frozen_reader_secret_isolation_and_release(monkeypatch):
         submitted.native.revision = 99
 
 
-def test_failed_public_version_never_replaces_pinned_root(monkeypatch):
-    server, task = tree(monkeypatch)
+def test_failed_public_version_never_replaces_pinned_root():
+    server, task = tree()
     store = server.version_store
     old = store.pin()
     store.max_bytes = old.retained_bytes - old.native.retained
@@ -64,7 +63,7 @@ def test_native_preorder_and_meter_reuse(monkeypatch):
     from takler.server import query_service
     from tests.unit.server.test_summary_capture_encoding import capture, normalized
 
-    server, task = tree(monkeypatch)
+    server, task = tree()
     group = task.parent.add_container("子")
     for i in range(9):
         group.add_task(f"task{i}")
@@ -92,10 +91,10 @@ def test_native_preorder_and_meter_reuse(monkeypatch):
     service.close()
 
 
-def test_clock_ticks_keep_scoped_summary_live(monkeypatch):
+def test_clock_ticks_keep_scoped_summary_live():
     from datetime import timedelta
 
-    server, task = tree(monkeypatch)
+    server, task = tree()
     flow = task.get_flow()
     service = server.query_service
     try:
@@ -117,12 +116,12 @@ def test_clock_ticks_keep_scoped_summary_live(monkeypatch):
         service.close()
 
 
-def test_incremental_replacement_excludes_old_generation(monkeypatch):
+def test_incremental_replacement_excludes_old_generation():
     from takler.protocol.commands import ReplaceCommand
     from takler.core import Flow
     from takler.serialization import export_definition
 
-    server, task = tree(monkeypatch)
+    server, task = tree()
     before = server.version_store.pin()
     service = server.query_service
     old = service._project_delta({task.node_path}, set(), before)[0]

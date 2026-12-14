@@ -11,8 +11,7 @@ from takler.tasks.shell import ShellScriptTask
 
 
 @pytest.fixture
-def example(monkeypatch, tmp_path):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def example(tmp_path):
     bunch = Bunch()
     flow = bunch.add_flow("jobs")
     flow.add_parameter("TAKLER_HOME", str(tmp_path))
@@ -123,8 +122,7 @@ def test_rejected_hook_restores_previous_file_owner(example, monkeypatch):
         second._artifact_paths()
 
 
-def test_custom_task_keeps_host_projection(monkeypatch, tmp_path):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
+def test_custom_task_keeps_host_projection(tmp_path):
 
     class CustomTask(Task):
         pass

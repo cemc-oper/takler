@@ -78,3 +78,39 @@ reads the submitted snapshot again after the live task completes.
 The focused run passed 134 tests. The wider run passed 703, excluding
 one check that needs the optional Summary wheel. Four Orvix cases
 produced five distinct starts and all five processes exited.
+
+## Test and build audit
+
+Current tests always check ownership and recovery, including the
+getting-started Path parameter. Only migration diagnostics exercise a
+legacy environment setting. The [binding probe](../benches/binding.py)
+checks a fixed callback order. [Shadow capture](../tools/reference/chain.py)
+requires the original checkout. For historical commands and the former
+two-engine matrix, use the scripts in the [archived merge](dual-core.md).
+The original installed scheduler remains a separate process in recovery
+rehearsals. Python in the [receiver matrix](../tools/reference/matrix.py)
+is the supported pure client.
+
+The locked server extra supplies the binding. The remaining Python
+dependencies also serve the public model, host, transports, extensions,
+clients or development tools. CI already runs the default service and
+checks the install variants separately. Neither the lock nor CI requires
+another scheduler job.
+
+On Linux x86-64 with CPython 3.14.3 the five isolated wheel installs
+passed for client, server, HTTP, TUI and server plus Summary. The 175
+affected tests passed with Summary available, including the real decoder.
+The source unit run without Summary passed 3,229 tests with two expected
+skips and 12 warnings. All nine CI coverage checks passed.
+
+| Scope | Coverage | Required |
+| --- | ---: | ---: |
+| Client and protocol | 87% | 85% |
+| Serialization | 89% | 85% |
+| Schema | 99% | 85% |
+| Flow replacement | 93% | 85% |
+| Auth, zombie, audit, TLS | 91%, 97%, 95%, 100% | 85% each |
+| TUI | 62% | 60% |
+
+The 159 public signatures and the recorded object and exception checks
+matched. The lock, Ruff, shell syntax and whitespace checks passed.

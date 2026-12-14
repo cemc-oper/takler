@@ -40,7 +40,6 @@ def original(path):
     ],
 )
 def test_candidate_rejected_before_publication(tmp_path, monkeypatch, damage):
-    monkeypatch.setenv("TAKLER_CORE_BACKEND", "rust")
     path = tmp_path / "state"
     identity = original(path)
     root = Bunch("current", host="localhost", port="4302")
