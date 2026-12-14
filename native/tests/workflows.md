@@ -53,3 +53,16 @@ the raw ledgers private. The separate EXE-003 run used takflow
 `1e108ecdf`, ran seven jobs with at most two simultaneous holders and
 left the merge queued after an injected exit 7. Local Orvix ran the
 scripts. Slurm and Donau coverage ends at command rendering.
+
+## Extensions
+
+Run the [extension workflow](python/test_extension_workflow.py) with
+`test_{live_hooks,hooks,callbacks,lifetime}.py` in the same directory
+and `tests/unit/core/test_async_task_rejection.py`. All 39 cases passed.
+The paired workflow observed one before, submit, report and inline
+callback each across two scans. The custom Task completed inside its
+hook. Reentrant submission while holding the last slot failed without
+allocating an identity. The downstream `@task` then ran on the original
+Python object and released the slot. Changing an old reference after
+replacement left the new task untouched. The native cases also checked
+revocation, rejected hooks, unwinding exceptions and late callbacks.
