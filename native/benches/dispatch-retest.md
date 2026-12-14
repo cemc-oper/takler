@@ -339,3 +339,68 @@ the final sample with no predecessors or full leases. It includes
 no expiry phase. The service stopped normally. The original workload
 counts child outcomes. The [traced workloads](child-retest.md#method)
 measure individual CLI times separately.
+
+## CAP-003 endurance
+
+A single uninterrupted run covered 7200.0046 seconds including 600
+seconds of warmup. The suite process used `-X faulthandler` for
+diagnostics after the [earlier interrupted run](child-retest.md#interrupted-traced-cap-003).
+The workload and service commands were unchanged. There were
+240 rounds, 960 distinct Shell attempts, 1,920 real Meter reports
+and 3,840 successful commands. Both process concurrency bounds were
+four. There were 364 periodic publications through settling.
+
+| Operation | n | Median | p95 | p99 | Max | Save n | Median | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Loop | 733253 | 1.331 | 2.324 | 2.487 | 34.910 | 4234 | 1.255 | 2.276 | 2.438 | 18.757 |
+| Summary | 3532 | 10.031 | 19.090 | 23.836 | 39.850 | 25 | 9.902 | 15.018 | 16.164 | 16.164 |
+| Full stream | 3532 | 76.632 | 99.622 | 113.961 | 146.155 | 22 | 73.513 | 103.471 | 117.820 | 117.820 |
+| Slow cancellation | 48 | 2019.686 | 2027.361 | 2039.414 | 2039.414 | 6 | 2020.685 | 2039.414 | 2039.414 | 2039.414 |
+
+| Read | RPCs | Reply bytes |
+| --- | ---: | ---: |
+| Summary | 3532 | 396943139 |
+| Full stream | 24724 | 2728417850 |
+| Slow cancellation | 144 | 7506328 |
+
+The two concurrent readers issued 3,531 summaries and 3,532 full
+streams. Median gaps between consecutive starts were 2.001 s for
+both, with maximum gaps of 2.655 and 2.653 s including reconnects.
+After settling, one final summary started 7,335.166 s from the
+beginning of the workload. All 48 intentionally slow reads were
+cancelled and none reported completion. All other reads completed.
+No RPC failed or required a retry. All four loop limits passed.
+
+| Phase | n | Median | p95 | p99 | Max | Over 250 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| setup | 144 | 1.458 | 6.251 | 6.685 | 9.694 | 0 |
+| warmup | 59900 | 1.334 | 2.327 | 2.494 | 28.790 | 0 |
+| steady | 659565 | 1.328 | 2.322 | 2.485 | 34.910 | 0 |
+| settle | 13644 | 1.449 | 2.374 | 2.509 | 3.551 | 0 |
+
+### Growth and expiry
+
+Recomputed medians for the first and last 600 seconds of steady
+state using 580 and 581 resource samples. The median timestamps were
+1.667040 hours apart.
+
+| Measure | First | Last | Change | Limit |
+| --- | ---: | ---: | ---: | ---: |
+| RSS MiB | 260.95 | 296.46 | 21.301 MiB/h | 64 MiB/h |
+| FDs | 62 | 62 | 0 | 32 |
+| Threads | 50 | 51 | 1 | 32 |
+
+| Load | Samples | RSS MiB | Artifact MiB | Processes | FDs | Threads | Free RAM GiB | Free disk GiB | Swap rise MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CAP-003 | 7089 | 525.80 | 63.53 | 25 | 145 | 108 | 29.82 | — | — |
+
+| Load | Samples | Seen | Old roots | Snapshots | Captures | Query leases | Full leases | Active or waiting | Reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CAP-003 | 7295 | 1904 | 1 / 0 | 28 / 1 | 1 / 0 | 1 / 1 | 2 / 0 | 1 / 0 | 1 / 0 |
+
+There were 133 quiet samples in the 135-second settling interval.
+The last was 732.171 ms before the final query. Old roots, cached
+summaries, captures, query and full leases, waiting work and
+reservations were all zero then. The probe created one new
+snapshot and one query lease. All owned listeners closed and the
+server exited normally. This run bounds growth over two hours only.
