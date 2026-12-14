@@ -57,6 +57,7 @@ separately from [takler-client](https://github.com/cemc-oper/takler-client).
 - [User guide](https://takler.readthedocs.io/zh-cn/latest/guide/index.html) for workflow definitions, client commands, and queries.
 - [Operations guide](https://takler.readthedocs.io/zh-cn/latest/operation/index.html) for deployment, service control, and checkpoint recovery.
 - [Contributing guide](https://takler.readthedocs.io/zh-cn/latest/develop/contributing.html) for development, testing, and releases.
+- [Product roadmap](doc/source/develop/roadmap.rst) for local workflows, open features and performance qualification.
 
 ## LICENSE
 
