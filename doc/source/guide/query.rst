@@ -207,6 +207,12 @@ Python迭代器最后返回 ``FullSnapshotComplete``，Go的 ``IterFullSnapshot`
 Python迭代时关闭生成器；Go回调返回error可中止读取。客户端会尝试释放租约，
 断线时仍依赖服务端到期回收。组装接口失败不会返回半份结果。
 
+Python的 ``read_full_snapshot()`` 按每个节点解码后重新编码为紧凑JSON的
+字节数乘以3，累计估算组装开销。估算超过640MiB时，客户端会关闭迭代器，
+丢弃已组装的节点并抛出 ``resource_exhausted``。保留这个异常用于排查
+也不会保留整棵未完成的树。遇到这个限制可缩小范围或参照上例，
+用 ``contextlib.closing`` 管理 ``iter_full_snapshot()``，逐条处理并核对完成标记。
+
 命令行可先写临时结果，成功后才替换目标文件；这不是checkpoint持久化流程：
 
 .. code-block:: bash

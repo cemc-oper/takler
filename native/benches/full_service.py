@@ -165,6 +165,7 @@ async def exercise(mode, size, wide, directory, during_save):
     transport = Client(host=host, port=port, single_timeout=60, retry_window=0)
     checkpoint = directory / "state.check"
     manager = None
+    service = scheduler.query_service.full_snapshots
     await server.start()
     try:
         transport.open()
@@ -193,6 +194,7 @@ async def exercise(mode, size, wide, directory, during_save):
         prepared = inode(temporary)
         if prepared is None:
             temporary = None
+        prepared_peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         result = await asyncio.to_thread(read, query, mode, size, wide, view, temporary)
         if save is not None:
             if not await save:
@@ -206,7 +208,7 @@ async def exercise(mode, size, wide, directory, during_save):
         if result["outcome"] == "complete":
             assert result["read_revision"] in (revision, final)
         assert not wire.failures
-        assert not scheduler.query_service.full_snapshots._leases
+        assert not service._leases and not service._waiting
         return result | dict(
             mode=mode,
             size=size,
@@ -216,12 +218,18 @@ async def exercise(mode, size, wide, directory, during_save):
             reply_bytes=wire.reply_bytes,
             revision=revision,
             final_revision=final,
+            prepared_peak_kib=prepared_peak,
+            cache_peak_bytes=service._node_cache.info()["peak_bytes"],
+            leases=len(service._leases),
+            waiting=service._waiting,
             peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         )
     finally:
         transport.close()
         await server.stop()
         scheduler.query_service.close()
+        cache = service._node_cache.info()
+        assert cache["closed"] and not cache["bytes"] and not cache["entries"]
         if manager is not None and not await manager.stop():
             raise RuntimeError("final checkpoint failed")
 

@@ -17,6 +17,9 @@ def test_count_full_wire_and_cleanup(tmp_path, mode):
     assert result["calls"]["GetCapabilities"] == 1
     assert result["calls"]["CancelFullSnapshot"] == 1
     assert result["calls"]["ReadFullSnapshot"] >= 1
+    assert result["peak_kib"] >= result["prepared_peak_kib"] > 0
+    assert result["cache_peak_bytes"] >= 0
+    assert result["leases"] == result["waiting"] == 0
     assert len(result["timings"]) == 1
     assert not result["timings"][0]["overlap"]
 
@@ -25,6 +28,7 @@ def test_refused_assembly_is_not_a_complete_read(monkeypatch, tmp_path):
     monkeypatch.setattr(full_snapshot, "MAX_ASSEMBLED_BYTES", 1)
     result = asyncio.run(exercise("assemble", 3, True, tmp_path, False))
     assert result["outcome"] == "assembly_limit"
+    assert result["leases"] == result["waiting"] == 0
     assert result["calls"]["CancelFullSnapshot"] == 1
     assert "nodes" not in result
 

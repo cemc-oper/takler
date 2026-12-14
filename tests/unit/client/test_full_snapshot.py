@@ -1,15 +1,59 @@
 """Check the full snapshot reader with a small in-process transport."""
 
 import asyncio
+import gc
+import weakref
 
 import pytest
 
+from takler.client import full_snapshot
 from takler.client.full_snapshot import FullSnapshotClient
 from takler.core import Bunch, Flow
 from takler.exceptions import QueryResponseError, ServerResponseError
 from takler.protocol.query_v1 import FullSnapshotRequest
 from takler.server.scheduler import Scheduler
 from tests.full_snapshot_fixtures import _LocalTransport, _service
+
+
+def test_rejected_snapshot_releases_rows_with_live_exception_and_iterator(monkeypatch):
+    class Row(dict):
+        pass
+
+    rows = []
+    closed = []
+
+    def records():
+        try:
+            for i in range(10):
+                row = Row(path=f"/t{i}", payload="x" * 128)
+                rows.append(weakref.ref(row))
+                yield row
+        finally:
+            closed.append(True)
+
+    client = FullSnapshotClient(None)
+    stream = records()
+    monkeypatch.setattr(client, "iter_full_snapshot", lambda **kwargs: stream)
+    monkeypatch.setattr(full_snapshot, "MAX_ASSEMBLED_BYTES", 1500)
+    with pytest.raises(QueryResponseError) as caught:
+        client.read_full_snapshot()
+    assert caught.value.code == "resource_exhausted"
+    assert 1 < len(rows) < 10
+    assert closed == [True]
+    gc.collect()
+    assert all(ref() is None for ref in rows)
+    assert caught.value.__traceback__ is not None
+
+
+def test_complete_snapshot_closes_retained_iterator_without_dropping_rows(monkeypatch):
+    scheduler, _ = _service()
+    client = FullSnapshotClient(_LocalTransport(scheduler))
+    stream = client.iter_full_snapshot(scope_path="/f")
+    monkeypatch.setattr(client, "iter_full_snapshot", lambda **kwargs: stream)
+    view = client.read_full_snapshot(scope_path="/f")
+    assert len(view.nodes_by_path) == view.completion.total_nodes == 2
+    assert not scheduler.query_service.full_snapshots._leases
+    assert next(stream, None) is None
 
 
 def test_full_snapshot_client_resolves_blob_and_checks_completion():

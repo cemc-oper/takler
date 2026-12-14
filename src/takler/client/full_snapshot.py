@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+from contextlib import closing
 import hashlib
 import json
 import time
 from dataclasses import dataclass
-from typing import Callable, Iterator
+from typing import Callable, Generator
 
 from takler.exceptions import QueryResponseError, ServerResponseError
 from takler.protocol.query_v1 import (
@@ -141,7 +142,7 @@ class FullSnapshotClient:
         depth: int | None = None,
         field_groups: list[str] | None = None,
         cancelled: Callable[[], bool] | None = None,
-    ) -> Iterator[dict | FullSnapshotComplete]:
+    ) -> Generator[dict | FullSnapshotComplete, None, None]:
         valid_path(scope_path)
         groups = field_groups or list(FULL_DEFAULT_GROUPS)
         capabilities = self._reply(
@@ -332,6 +333,8 @@ class FullSnapshotClient:
                 )
             raise ServerResponseError("full snapshot page limit exceeded")
         finally:
+            # A retained traceback must not keep the entire path index alive.
+            seen.clear()
             if snapshot_id and session_id:
                 try:
                     self.transport.query(
@@ -348,17 +351,23 @@ class FullSnapshotClient:
     def read_full_snapshot(self, **selection) -> FullSnapshot:
         nodes = {}
         used = 0
-        for item in self.iter_full_snapshot(**selection):
-            if isinstance(item, FullSnapshotComplete):
-                return FullSnapshot(item, nodes)
-            size = len(_canonical(item))
-            # The retained mapping, decoded strings, and JSON scratch storage
-            # cost substantially more than the compact wire representation.
-            used += size * 3
-            if used > MAX_ASSEMBLED_BYTES:
-                raise QueryResponseError(
-                    "resource_exhausted",
-                    "full snapshot assembly budget; use iter_full_snapshot",
-                )
-            nodes[item["path"]] = item
-        raise ServerResponseError("full snapshot ended without completion")
+        try:
+            with closing(self.iter_full_snapshot(**selection)) as stream:
+                for item in stream:
+                    if isinstance(item, FullSnapshotComplete):
+                        return FullSnapshot(item, nodes)
+                    # Charge decoded strings, the retained mapping and JSON scratch.
+                    used += len(_canonical(item)) * 3
+                    if used > MAX_ASSEMBLED_BYTES:
+                        raise QueryResponseError(
+                            "resource_exhausted",
+                            "full snapshot assembly budget; use iter_full_snapshot",
+                        )
+                    nodes[item["path"]] = item
+            raise ServerResponseError("full snapshot ended without completion")
+        except BaseException:
+            # Callers can keep the exception for much longer than the read.
+            # Drop the unfinished tree and last row from this traceback frame.
+            nodes.clear()
+            item = None
+            raise

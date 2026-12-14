@@ -247,3 +247,82 @@ from detached builders, live reservations, failed candidates, restart
 and unrelated deferred triggers. We also checked the 162 API signatures,
 307 binding cases and a further selection of 641 checks including the
 strict documentation build. Test selections overlap.
+
+## Wide fields and reader lifetime
+
+**Question.** In the [previous reader controls](reader-retest.md)
+100,101 ordinary records could be assembled, but the wide assembly
+reached its 640 MiB client estimate on page 713. A caller may also
+retain a rejection or cancellation exception for diagnosis. Check
+whether that keeps an abandoned tree or an open iterator alive.
+
+**Plan and stopping rule.** First hold a traceback and an iterator
+reference across a small deliberate rejection. Require immediate stream
+closure and no reference to previously assembled rows. On the same
+candidate run the existing loopback driver in separate processes with
+10,000 and 100,000 tasks, ordinary and wide, streamed and assembled.
+Count JSON reply bytes and RPCs including cleanup, completion nodes,
+wall time, peak process RSS, leases and waiting workers. Check cancellation
+and early close separately. Retain a cleanup change only if the rejected
+tree is released while the caller holds the exception and successful
+paths still validate completion. Stop on any partial success, unexpected
+budget change, lost cancellation or leak. Keep all existing limits.
+
+### Measurements and decision
+
+The reduced test keeps a generator reference and a caught exception
+alive. With a 4 MiB assembly budget and 2,048 ASCII characters per
+value, both installed clients rejected row 674. The earlier client
+kept 674 rows and did not close the generator. With the cleanup, weak
+references found zero live rows and the generator closed once.
+[The regression](../../tests/unit/client/test_full_snapshot.py) uses a
+smaller budget and also holds a successful stream open from the caller.
+
+Use the Python changes on `2806ef9d5743` before the annotation-only
+refinement (wheel SHA-256
+`1e57b8197f836564a1d76b86458048937106bc489d259372f8a924f4ba9f0f2b`)
+with the [same native wheels](product.sha256). Run
+`python -B -m native.benches.full_service --size 10000 --mode stream`
+with both sizes and modes below, adding `--wide` for the second shape.
+Each row is one fresh process with gRPC on loopback. Record bytes
+come from the completion proof. Reply bytes count all JSON payloads
+including metadata, excluding gRPC framing. RPC totals include one
+capabilities request and one cancellation. RSS shows the process high
+water marks before and after the read, including the service, tree and
+client. The node cache reports its own peak accounting in MiB.
+
+| Tasks | Fields | Client | Nodes | Record bytes | Reply bytes | Pages / RPCs | Read ms | RSS MiB | Cache MiB |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10000 | ordinary | stream | 10011 | 4756618 | 4787607 | 31 / 33 | 875.3 | 176.2 / 189.4 | 7.7 |
+| 10000 | ordinary | assemble | 10011 | 4756618 | 4787607 | 31 / 33 | 1112.9 | 176.3 / 236.1 | 7.7 |
+| 10000 | wide | stream | 10011 | 25436618 | 25523329 | 114 / 116 | 1669.1 | 270.0 / 305.7 | 27.4 |
+| 10000 | wide | assemble | 10011 | 25436618 | 25523329 | 114 / 116 | 1915.3 | 270.2 / 368.2 | 27.4 |
+| 100000 | ordinary | stream | 100101 | 47559448 | 47866139 | 307 / 309 | 10003.9 | 1044.7 / 1120.5 | 77.2 |
+| 100000 | ordinary | assemble | 100101 | 47559448 | 47866139 | 307 / 309 | 10289.2 | 1044.6 / 1597.6 | 77.2 |
+| 100000 | wide | stream | 100101 | 254359448 | 255223113 | 1134 / 1136 | 15141.1 | 1933.5 / 2133.3 | 192.0 |
+| 100000 | wide | assemble | refused | – | 160570463 | 713 / 715 | 11397.6 | 1933.6 / 2523.4 | 172.6 |
+
+All seven completed reads validated their digest, revision 1, node
+counts and endpoint values. The wide 100,000-task assembly returned
+`resource_exhausted` on page 713. Its time, bytes and peak cover only
+the refused attempt. All eight runs ended with zero leases and waiters.
+Closing the service freed its node cache. Peak RSS still includes the
+temporary cost of constructing a mapping that will be rejected.
+
+As a separate control run `python -B -m native.benches.live_full --size
+10000 --wide`. The stream and assembly read 10,011 nodes each from
+revisions 1 and 2 respectively during edits and a 28,249,079-byte save.
+Closing after one node and cancelling after 83 nodes each sent one
+cancellation. The two-worker, two-waiter and per-owner guards refused
+excess work. All 20 observed obsolete versions were released.
+
+**Decision.** Close the owned iterator on every path and clear incomplete
+assemblies and the stream's path index on failure. Keep the existing
+640 MiB assembly estimate and 512 MiB encoded budget. Use streaming with
+a completion check or a smaller scope for the wide 100,000-task shape.
+The measurements establish object lifetime and limits. They do not
+establish a smaller peak or guarantee a drop in process RSS after a read.
+
+The installed snapshot, pressure, example and strict documentation
+selection passed 209 tests. All six client tests passed again on the
+final source. Both checks used a host with working asyncio socket pairs.
