@@ -30,6 +30,27 @@ API versions and lock digests in `manifest.json`. Use
 `(cd ../wheels && sha256sum -c SHA256SUMS)` to recheck the artifacts.
 Discard an incomplete directory if any step fails.
 
+## Install the scheduler or just the client
+
+Use `uv sync --locked --all-groups` for development. The server extra pins
+the binding version, and uv builds it from `native/crates/takler-py`. Run
+`uv sync --locked --all-groups --reinstall-package takler-core-native`
+to force a rebuild after a toolchain change. A smaller service environment
+can use `uv sync --locked --no-default-groups --extra server`.
+
+For a wheel installation select the Python wheel from the same build and
+provide the directory containing its matching binding, for example
+
+```bash
+wheel=$(find ../wheels -name 'takler-*.whl' -print -quit)
+python -m pip install --find-links ../wheels "${wheel}[server]"
+```
+
+Use `python -m pip install "$wheel"` for a pure Python client. The Summary
+wheel can be installed and removed independently. Remove the scheduler
+with `python -m pip uninstall takler takler-core-native`. Installing just
+the Python wheel again leaves the client able to read Summary pages.
+
 ## Offline reference
 
 Run `PYTHONPATH=../../repo/takler/src .venv/bin/python -B native/tools/reference/chain.py` from the development clone to compare against the pinned checkout. Use `--write` only when deliberately regenerating [the fixture](tests/fixtures/chain.json). Each case contains the exported definition and ordered inputs with their expected results. The runner records identities by order of first observation. Attempt zero denotes a syntactically valid stale identifier. Timestamp flags mean submitted, started and ended, respectively. No credential, job body or private snapshot is exported.

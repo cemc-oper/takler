@@ -5,7 +5,7 @@ install step itself. What these tests pin down is the *shape* of the metadata,
 which is what makes a deployment reproducible and keeps the console entry
 points from drifting back to names that clash with the Go client:
 
-* the two user-facing extras (``tui`` / ``log``) exist and carry the members
+* the user-facing extras exist and carry the members
   the design prescribes; test tooling is *not* a published extra,
 * every requirement, runtime or optional, declares a minimum version lower
   bound so a resolver cannot pick an arbitrarily old release,
@@ -39,7 +39,7 @@ import pytest
 # ``tests/unit/packaging/test_pyproject.py`` -> project root.
 PYPROJECT_PATH = Path(__file__).resolve().parents[3] / "pyproject.toml"
 
-EXPECTED_EXTRAS = {"tui", "log", "http"}
+EXPECTED_EXTRAS = {"server", "tui", "log", "http"}
 EXPECTED_GROUPS = {"dev", "test", "docs"}
 EXPECTED_SCRIPTS = {"takler-server", "takler-client-py", "takler-tui"}
 FORBIDDEN_SCRIPTS = {"takler", "takler_client"}
@@ -129,7 +129,24 @@ def _all_requirements(
 # ---------------------------------------------------------------------------
 
 
-def test_optional_dependency_groups_are_exactly_tui_log_http(
+def test_server_extra_matches_the_workspace_binding(pyproject, project):
+    package = "takler-core-native"
+    source = pyproject["tool"]["uv"]["sources"][package]["path"]
+    binding = tomllib.loads(
+        (PYPROJECT_PATH.parent / source / "pyproject.toml").read_text()
+    )
+    assert binding["project"]["name"] == package
+    assert project["optional-dependencies"]["server"] == [
+        f"{package}=={binding['project']['version']}"
+    ]
+    assert all(not req.startswith("takler-") for req in project["dependencies"])
+    assert any(
+        isinstance(req, str) and "server" in req
+        for req in pyproject["dependency-groups"]["dev"]
+    )
+
+
+def test_optional_dependency_groups(
     optional_dependencies: dict[str, list[str]],
 ):
     """The user-facing extras exist, and no other extra is declared.
