@@ -1,16 +1,17 @@
 # Takler native components
 
-The scheduler migration starts from Takler `16e11efc9b09c70f59d56f4f0bb162095216852f`. This revision is the Python behavior reference, including the optional [summary receiver](summary/README.md). Keep the reference checkout separate from development builds. When comparing implementations, record the imported package path and revision rather than assuming that a sibling checkout points at the expected version.
-
 **A single Rust scheduler runs in the Python process.**
 Install the [server extra](#install-the-scheduler-or-just-the-client) before
-creating a server. The [M12 local review](tests/preview-review.md) records
-the earlier preview. [Preloaded Flows](tests/service.md#original-python-example)
+creating a server. [Preloaded Flows](tests/service.md#original-python-example)
 and an [initially empty service](tests/service.md#initially-empty-service)
-share one `TaklerServer` API. The latest local controls met the loop and
-child latency limits. Cold starts, large assembled reads and deployment
-qualification remain open. The optional Summary receiver works independently
+share one `TaklerServer` API. The optional Summary receiver works independently
 in a client-only installation.
+
+The [migration archive](tests/migration-archive.md) records the merge,
+the removal of the Python scheduler and the verified builds. Develop from
+the main repository. Use `16e11efc9b09c70f59d56f4f0bb162095216852f` for
+the original Python behavior in an isolated checkout. Record the imported
+package path and revision when comparing builds.
 
 The [Cargo workspace](Cargo.toml) contains `takler-core`, `takler-protocol`,
 `takler-query`, the `takler-py` service binding and the [Summary receiver](summary/README.md).
