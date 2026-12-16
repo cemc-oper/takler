@@ -9,6 +9,7 @@ import pytest
 from takler.client.service_client import TaklerServiceClient
 from takler.core import Flow, NodeStatus, Task
 from takler.serialization import export_definition
+from takler.serialization.checkpoint import restore_checkpoint
 from takler.server import TaklerServer, start_server
 from takler.server.connect_config import Address, ConnectConfig, HttpSettings, Server
 from tests.integration.conftest import free_ports
@@ -250,3 +251,61 @@ def test_shared_token_serializes_local_and_remote_writes(transport, tmp_path):
             assert bunch.get_node_status() is NodeStatus.complete
 
     asyncio.run(asyncio.wait_for(scenario(), timeout=15))
+
+
+@pytest.mark.parametrize("preload", [True, False], ids=["attached", "loaded"])
+def test_live_leaf_controls_keep_handles_until_replace_and_restore(tmp_path, preload):
+    async def exercise():
+        source = Flow("f")
+        original = source.add_task("t")
+        original.add_event("ready")
+        document = write_flow(source, tmp_path)
+        async with connected(tmp_path, "grpc", source if preload else None) as (
+            server,
+            client,
+        ):
+            if not preload:
+                await command(client.run_command_load, document)
+            flow = server.bunch.find_flow("f")
+            task = server.bunch.find_node("/f/t")
+            assert (flow is source) is preload and (task is original) is preload
+            await command(client.run_command_suspend, ["/f"])
+            await command(client.run_command_begin, "f")
+            assert task.state.node_status is NodeStatus.queued and flow.begun
+            event = task.find_event("ready")
+            owner = task._native_ref
+
+            async def visible():
+                snapshot = await asyncio.to_thread(client.query_client.read_snapshot)
+                detail = await asyncio.to_thread(
+                    client.query_client.read_detail, snapshot, "/f/t", ["runtime"]
+                )
+                return detail.groups.runtime.events[0]["value"]
+
+            event.value = True
+            assert await visible()
+            reply = await command(client.run_command_requeue, ["/f/t", "/f/t"])
+            assert [r.effect for r in reply.results] == ["applied", "none"]
+            assert not event.value and not await visible()
+            await command(client.run_command_force, ["/f/t:ready"], "set", False)
+            assert event.value and await visible()
+            assert owner.resolve() is task and task.find_event("ready") is event
+            await command(client.run_command_replace, "/f", document)
+            current = server.bunch.find_node("/f/t")
+            assert current is not task and current.get_flow() is not flow
+            with pytest.raises(RuntimeError, match="detached"):
+                owner.resolve()
+            current.set_event("ready", True)
+            event.value = False
+            assert await visible()
+            saved_owner = current._native_ref
+
+        with pytest.raises(RuntimeError, match="detached"):
+            saved_owner.resolve()
+        restored = restore_checkpoint((tmp_path / "server.check").read_bytes())
+        restored_task = restored.find_node("/f/t")
+        assert restored_task is not current
+        current.set_event("ready", False)
+        assert restored_task.find_event("ready").value
+
+    asyncio.run(asyncio.wait_for(exercise(), 15))
