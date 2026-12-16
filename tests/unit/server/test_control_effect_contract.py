@@ -5,12 +5,14 @@ from copy import deepcopy
 from unittest.mock import Mock, patch
 
 import pytest
+from hypothesis import example, given, settings, strategies as st
 
 from takler.core import Bunch
-from takler.exceptions import FlowStateError
+from takler.exceptions import AttemptMismatchError, FlowStateError
 from takler.protocol.commands import (
     BeginCommand,
     Command,
+    CompleteCommand,
     ForceCommand,
     RequeueCommand,
     ResumeCommand,
@@ -142,12 +144,21 @@ async def replay_controls(initial, commands, scheduler_type, install=None):
     history = []
     callbacks = []
     try:
+        original = scheduler.bunch.find_node("/f/a")
+        attempt = original.attempt_id
         if install:
             install(scheduler, callbacks)
         with patch.object(batch, "_snapshot", wraps=batch._snapshot) as spy:
             for kind, request in commands:
                 old_revision = scheduler.query_changes.revision
                 reply = await handler.handle(kind, request.model_copy(deep=True))
+                if attempt and original.attempt_id != attempt:
+                    with pytest.raises(AttemptMismatchError):
+                        scheduler.run_command_complete(
+                            CompleteCommand(
+                                node_path=original.node_path, attempt_id=attempt
+                            )
+                        )
                 version = scheduler.version_store.pin()
                 limit = scheduler.bunch.find_flow("f").find_limit("slots")
                 history.append(
@@ -392,3 +403,102 @@ def test_serialization_override_is_scoped_to_its_current_registration(quiet_cont
     finally:
         server.query_service.close()
         independent.query_service.close()
+
+
+@st.composite
+def control_cases(draw):
+    active = draw(st.booleans())
+    armed = draw(st.booleans())
+    progress = draw(st.integers(0, 10))
+    extra = draw(st.integers(0, 3))
+    swap = draw(st.booleans())
+    paths = ["/f/a", "/f/b", "/f", "/missing", "bad", "/f/../a", "/f/g/t0"]
+    events = [p + ":ready" for p in paths[:2]] + [
+        "/f/a:progress",
+        "/f/a:absent",
+        "/f/a:",
+    ]
+    steps = []
+    for _ in range(draw(st.integers(1, 6))):
+        op = draw(
+            st.sampled_from(["reset", "set", "clear", "complete", "suspend", "resume"])
+        )
+        choices = paths + events if op in ("set", "clear", "complete") else paths
+        if draw(st.booleans()):
+            targets = draw(st.lists(st.sampled_from(choices), max_size=4))
+        else:
+            target = draw(
+                st.sampled_from(events[:2] if op in ("set", "clear") else paths[:2])
+            )
+            targets = [target] * draw(st.integers(1, 3))
+        steps.append((op, targets))
+    return active, armed, progress, extra, swap, steps
+
+
+def swap_on_reset(server, calls):
+    left, right = server.bunch.find_flow("f").children[:2]
+
+    def interrupt():
+        calls.append("interrupt")
+        right.suspend()
+        del left.requeue
+        raise FlowStateError("interrupted")
+
+    def swap():
+        calls.append("swap")
+        left.requeue = interrupt
+        del right.requeue
+
+    right.requeue = swap
+
+
+@pytest.mark.usefixtures("quiet_controls")
+@settings(max_examples=80, deadline=None)
+@given(case=control_cases())
+@example(
+    case=(
+        True,
+        True,
+        9,
+        2,
+        True,
+        [
+            ("reset", ["/f/b", "/f/a", "/f/a"]),
+            ("clear", ["/f/b:ready", "bad"]),
+            ("resume", ["/f/b"]),
+            ("set", ["/f/a:ready"] * 2),
+            ("reset", []),
+        ],
+    )
+)
+def test_generated_control_sequences_match_snapshot_execution(case):
+    active, armed, progress, extra, swap, steps = case
+    bunch = build_controls()
+    flow = bunch.find_flow("f")
+    if extra:
+        group = flow.add_container("g")
+        for i in range(extra):
+            group.add_task(f"t{i}")
+    task = bunch.find_node("/f/a")
+    task.add_in_limit("slots")
+    if active:
+        assert task.run()
+    task.set_event("ready", armed)
+    task.set_meter("progress", progress)
+    # Include a qualified operation in every trial so two fallback executions
+    # cannot pass this property simply by producing identical snapshots.
+    commands = [(Command.FORCE, ForceCommand(paths=["/f/a:ready"], state="set"))]
+    for op, paths in steps:
+        if op in ("set", "clear", "complete"):
+            commands.append((Command.FORCE, ForceCommand(paths=paths, state=op)))
+        else:
+            kind, model = {
+                "reset": (Command.REQUEUE, RequeueCommand),
+                "suspend": (Command.SUSPEND, SuspendCommand),
+                "resume": (Command.RESUME, ResumeCommand),
+            }[op]
+            commands.append((kind, model(node_paths=paths)))
+    _, full, selected = compare_strategies(
+        bunch, commands, swap_on_reset if swap else None
+    )
+    assert selected < full
