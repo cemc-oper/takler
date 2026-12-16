@@ -1,6 +1,8 @@
 """Characterize the original snapshot contract, including failure boundaries."""
 
-from unittest.mock import Mock
+import asyncio
+from copy import deepcopy
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -8,6 +10,7 @@ from takler.core import Bunch
 from takler.exceptions import FlowStateError
 from takler.protocol.commands import (
     BeginCommand,
+    Command,
     ForceCommand,
     RequeueCommand,
     ResumeCommand,
@@ -15,6 +18,7 @@ from takler.protocol.commands import (
     SuspendCommand,
 )
 from takler.server import batch
+from takler.server.handlers import CommandHandlers
 from takler.server.scheduler import Scheduler
 
 
@@ -117,3 +121,121 @@ def test_failure_observes_off_target_effect_only_when_classifiable(
     assert [item.effect for item in response.results] == ["none", expected]
     assert other.state.suspended is mutate
     assert response._had_exception and "do not expose" not in response.model_dump_json()
+
+
+def build_controls():
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    flow.add_limit("slots", 2)
+    for name in ("a", "b"):
+        task = flow.add_task(name)
+        task.add_event("ready")
+        task.add_meter("progress", 0, 10)
+    flow.begin()
+    return bunch
+
+
+async def replay_controls(initial, commands, scheduler_type, install=None):
+    """Use independent trees but identical identities, timestamps and inputs."""
+    scheduler = scheduler_type(deepcopy(initial))
+    handler = CommandHandlers(scheduler)
+    history = []
+    callbacks = []
+    try:
+        if install:
+            install(scheduler, callbacks)
+        with patch.object(batch, "_snapshot", wraps=batch._snapshot) as spy:
+            for kind, request in commands:
+                old_revision = scheduler.query_changes.revision
+                reply = await handler.handle(kind, request.model_copy(deep=True))
+                version = scheduler.version_store.pin()
+                limit = scheduler.bunch.find_flow("f").find_limit("slots")
+                history.append(
+                    dict(
+                        results=[r.model_dump() for r in reply.results],
+                        batch=(reply.flag, reply.message, reply._had_exception),
+                        tree=deepcopy(scheduler.bunch.to_dict()),
+                        resources=(limit.value, frozenset(limit.node_paths)),
+                        revision=version.state_version,
+                        # Compare all exposed rows without the wall-clock as_of.
+                        public={r.path: r.public for r in version.iter_nodes()},
+                        changes=tuple(
+                            b.changes
+                            for b in scheduler.query_changes.since(old_revision)
+                        ),
+                        callbacks=tuple(callbacks),
+                    )
+                )
+            return history, spy.call_count
+    finally:
+        scheduler.query_service.close()
+
+
+def compare_controls(expected, actual):
+    for step, (left, right) in enumerate(zip(expected, actual, strict=True)):
+        for index, (item, other) in enumerate(
+            zip(left["results"], right["results"], strict=True)
+        ):
+            assert item == other, f"command {step}, target {index}"
+        for key in left.keys() - {"results"}:
+            assert left[key] == right[key], f"command {step}, {key}"
+
+
+def compare_strategies(initial, commands, install=None):
+    async def exercise():
+        results = []
+        for cls in (SnapshotScheduler, Scheduler):
+            results.append(await replay_controls(initial, commands, cls, install))
+        return results
+
+    (reference, legacy_count), (chosen, selected_count) = asyncio.run(exercise())
+    compare_controls(reference, chosen)
+    return chosen, legacy_count, selected_count
+
+
+def test_control_differential_and_first_wrong_item():
+    commands = [
+        (Command.SUSPEND, SuspendCommand(node_paths=["/f/b", "/f/b"])),
+        (Command.RESUME, ResumeCommand(node_paths=["/f/b"])),
+        (Command.FORCE, ForceCommand(paths=["/f/a:ready"] * 2, state="set")),
+        (Command.REQUEUE, RequeueCommand(node_paths=["/f/a", "/missing", "/f/a"])),
+    ]
+    history, legacy_count, selected_count = compare_strategies(
+        build_controls(), commands
+    )
+    assert selected_count < legacy_count
+    corrupted = deepcopy(history)
+    corrupted[2]["results"][1]["effect"] = "applied"
+    corrupted[3]["results"][0]["target"] = "/f/b"
+    with pytest.raises(AssertionError, match="command 2, target 1"):
+        compare_controls(history, corrupted)
+
+
+def test_differential_preserves_nonlocal_writes_and_callback_counts():
+    def install(scheduler, calls):
+        def interrupt():
+            calls.append("first")
+            scheduler.bunch.find_node("/f/b").suspend()
+            raise FlowStateError("interrupted")
+
+        scheduler.bunch.find_node("/f/a").requeue = interrupt
+
+    commands = [(Command.REQUEUE, RequeueCommand(node_paths=["/f/a", "/f/b"]))]
+    history, _, _ = compare_strategies(build_controls(), commands, install)
+    assert history[0]["callbacks"] == ("first",)
+    assert history[0]["results"][0]["effect"] == "partial"
+
+
+def test_differential_observes_slot_release_only_once():
+    bunch = build_controls()
+    task = bunch.find_node("/f/b")
+    task.add_in_limit("slots")
+    assert task.run()
+    assert task.parent.find_limit("slots").value == 1
+    commands = [
+        (Command.REQUEUE, RequeueCommand(node_paths=["/f/b"])),
+        (Command.REQUEUE, RequeueCommand(node_paths=["/f/b"])),
+    ]
+    history, _, _ = compare_strategies(bunch, commands)
+    assert [h["resources"] for h in history] == [(0, frozenset())] * 2
+    assert [h["results"][0]["effect"] for h in history] == ["applied", "none"]
