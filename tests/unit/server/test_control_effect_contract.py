@@ -345,7 +345,19 @@ def test_failed_evidence_does_not_hide_writes_or_replay_the_item(
 
 @pytest.mark.parametrize("path", ["/f/a", "/f/b"])
 @pytest.mark.parametrize("op", ["event", "requeue"])
-@pytest.mark.parametrize("timing", ["offline", "live", "field"])
+@pytest.mark.parametrize(
+    "timing",
+    [
+        "offline",
+        "live",
+        "field",
+        "parameter",
+        "limit",
+        "root",
+        "root_parameter",
+        "config",
+    ],
+)
 def test_nonlocal_serializer_failure_is_independent_of_lookup_order(
     path, op, timing, quiet_controls
 ):
@@ -358,7 +370,35 @@ def test_nonlocal_serializer_failure_is_independent_of_lookup_order(
             calls.append("serialize")
             raise RuntimeError("custom serialization failed")
 
-        other.to_dict = broken
+        if timing in ("parameter", "root_parameter"):
+            from takler.core.parameter import Parameter
+
+            class CustomParameter(Parameter):
+                def to_dict(self):
+                    return broken()
+
+            owner = bunch if timing == "root_parameter" else other
+            owner.add_parameter(CustomParameter("extra", "0"))
+        elif timing == "limit":
+            from takler.core.limit import Limit
+
+            class CustomLimit(Limit):
+                def to_dict(self):
+                    return broken()
+
+            other.add_limit_object(CustomLimit("extra", 1))
+        elif timing == "root":
+            bunch.state.to_dict = broken
+        elif timing == "config":
+            from takler.core.bunch import ServerConfig
+
+            class CustomConfig(ServerConfig):
+                def to_dict(self):
+                    return broken()
+
+            bunch.server_config = CustomConfig()
+        else:
+            other.to_dict = broken
 
     if op == "event":
         command = (Command.FORCE, ForceCommand(paths=[path + ":ready"], state="clear"))
@@ -370,11 +410,12 @@ def test_nonlocal_serializer_failure_is_independent_of_lookup_order(
     for cls in (SnapshotScheduler, Scheduler):
         calls = []
         bunch = build_controls()
-        if timing == "offline":
+        offline = timing in ("offline", "parameter", "limit", "root_parameter")
+        if offline:
             install(bunch, calls)
         server = cls(bunch)
         try:
-            if timing != "offline":
+            if not offline:
                 install(server.bunch, calls)
             result = asyncio.run(CommandHandlers(server).handle(*command))
             observed.append((result.results[0].effect, calls))
@@ -382,6 +423,45 @@ def test_nonlocal_serializer_failure_is_independent_of_lookup_order(
             server.query_service.close()
     assert observed[0] == ("applied", ["serialize"])
     assert observed[1] == observed[0]
+
+
+@pytest.mark.parametrize("kind", ["manager", "claim", "repeat", "root_parameter"])
+@pytest.mark.parametrize("timing", ["offline", "live", "class"])
+def test_nested_serializer_revokes_evidence_without_running_during_qualification(
+    kind, timing, monkeypatch, quiet_controls
+):
+    from takler.core import RepeatDate
+    from takler.server.run_effect import controlled_event, controlled_requeue
+
+    bunch = build_controls()
+    other = bunch.find_node("/f/b")
+    claim = other.add_in_limit("slots")
+    other.add_repeat(RepeatDate("DAY", "20260101", "20260131"))
+    field = {
+        "manager": other.in_limit_manager,
+        "claim": claim,
+        "repeat": other.repeat,
+        "root_parameter": bunch.add_parameter("marker", "0"),
+    }[kind]
+    broken = Mock(side_effect=RuntimeError("unrelated serializer"))
+    if timing == "offline":
+        monkeypatch.setattr(field, "to_dict", broken)
+    server = Scheduler(bunch)
+    try:
+        if timing != "offline":
+            assert controlled_requeue(server, "/f/a") is not None
+            assert controlled_event(server, "/f/a:ready") is not None
+            monkeypatch.setattr(
+                type(field) if timing == "class" else field, "to_dict", broken
+            )
+        assert controlled_requeue(server, "/f/a") is None
+        assert controlled_event(server, "/f/a:ready") is None
+        broken.assert_not_called()
+        result = server.run_command_requeue(RequeueCommand(node_paths=["/f/a"]))
+        assert result.results[0].effect == "applied"
+        broken.assert_called_once()
+    finally:
+        server.query_service.close()
 
 
 def test_serialization_override_is_scoped_to_its_current_registration(quiet_controls):

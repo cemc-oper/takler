@@ -17,7 +17,10 @@ from . import task_node as _task_node
 from . import Bunch, Flow, NodeContainer, Task
 from .node import Node
 from .state import State
-from .limit import InLimitManager
+from .limit import InLimit, InLimitManager, Limit
+from .expression import Expression
+from .repeat import Repeat, RepeatDate
+from .time_attr import TimeAttribute
 from .parameter import Parameter
 from .meter import Meter
 from .event import Event
@@ -44,6 +47,13 @@ CORE_CLASSES = {
         ServerConfig,
         Calendar,
     )
+}
+
+
+# A snapshot of an unrelated branch also invokes these field implementations.
+CONTROL_FIELDS = {
+    cls: fingerprint(cls)
+    for cls in (Limit, InLimit, Repeat, RepeatDate, Expression, TimeAttribute)
 }
 
 

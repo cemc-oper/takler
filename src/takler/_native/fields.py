@@ -2,7 +2,24 @@
 
 from pathlib import PurePath
 
-from takler.core import Flow, Task, NodeStatus, Parameter
+from takler.core import (
+    Event,
+    Flow,
+    InLimit,
+    Limit,
+    Meter,
+    NodeContainer,
+    NodeStatus,
+    Parameter,
+    Repeat,
+    RepeatDate,
+    State,
+    Task,
+    TimeAttribute,
+)
+from takler.core.calendar import Calendar
+from takler.core.expression import Expression
+from takler.core.limit import InLimitManager
 from takler.core._fields import (
     NODE,
     FLOW,
@@ -19,6 +36,52 @@ from takler.core._fields import (
     encode,
     decode,
 )
+
+
+_BOUND_TYPES = {
+    FLOW: Flow,
+    NODE: NodeContainer,
+    TASK: Task,
+    STATE: State,
+    CALENDAR: Calendar,
+    PARAMETER: Parameter,
+    EVENT: Event,
+    METER: Meter,
+    LIMIT: Limit,
+    TIME: TimeAttribute,
+    EXPRESSION: Expression,
+    REPEAT: RepeatDate,
+}
+
+
+def _watch_wrapper(obj, expected, ref):
+    # An InLimit or Repeat wrapper participates in to_dict without owning a
+    # native slot. Keep exactly the same revocation scope as its host node.
+    if type(obj) is not expected:
+        if ref is not None:
+            ref.owner.custom_serializers = True
+        return
+    values = vars(obj)
+    if ref is None:
+        values.pop("_serializer_ref", None)
+    else:
+        values["_serializer_ref"] = ref
+        if "to_dict" in values:
+            ref.owner.custom_serializers = True
+
+
+def _watch_wrappers(node, ref):
+    manager = node.in_limit_manager
+    if type(manager) is not InLimitManager or type(manager.in_limit_list) is not list:
+        if ref is not None:
+            ref.owner.custom_serializers = True
+        return
+    if manager.in_limit_list:
+        _watch_wrapper(manager, InLimitManager, ref)
+        for claim in manager.in_limit_list:
+            _watch_wrapper(claim, InLimit, ref)
+    if node.repeat is not None:
+        _watch_wrapper(node.repeat, Repeat, ref)
 
 
 def generated(node):
@@ -89,8 +152,10 @@ def capture(layout, node, index, obj, spec, pos):
 
 def bind(obj, fields, ref):
     values = vars(obj)
-    if "to_dict" in values:
+    if type(obj) is not _BOUND_TYPES[fields] or "to_dict" in values:
         ref.owner.custom_serializers = True
+    elif fields is NODE or fields is FLOW or fields is TASK:
+        _watch_wrappers(obj, ref)
     for attr, _ in fields:
         value = values.pop(attr, None)
         if isinstance(value, PurePath):
@@ -117,6 +182,10 @@ def detach(obj, fields):
     values.pop("_native_ref", None)
     values.pop("_native_paths", None)
     values.pop("_native_generated", None)
+    if (fields is NODE or fields is FLOW or fields is TASK) and type(
+        obj
+    ) is _BOUND_TYPES[fields]:
+        _watch_wrappers(obj, None)
     if fields is FLOW or fields is TASK:
         for param, _ in generated(obj):
             detach(param, PARAMETER)

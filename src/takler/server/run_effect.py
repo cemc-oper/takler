@@ -15,7 +15,7 @@ from takler.core._fields import Field
 from takler.core import _fixed
 from takler._native.tree import LiveTree, Reference, RegistryOwner
 from takler.logging.backends import stdlib_backend
-from takler.core._run_effect import CORE_CLASSES, CORE_HELPERS
+from takler.core._run_effect import CONTROL_FIELDS, CORE_CLASSES, CORE_HELPERS
 from takler._run_effect import class_members as _methods, stamp as _stamp, fingerprint
 from takler.core.bunch import ServerState, ServerConfig
 from takler.core.calendar import Calendar
@@ -72,6 +72,7 @@ _HELPERS = ()
 _TREE_METHODS = {
     cls: fingerprint(cls) for cls in (LiveTree, Reference, RegistryOwner, Field)
 }
+_TREE_METHODS.update(CONTROL_FIELDS)
 
 
 def initialize(scheduler_type):
@@ -392,12 +393,36 @@ def _bound_field(value, cls, owner, pos):
     )
 
 
+def _plain_root(bunch):
+    """Bunch fields outside the native registration still appear in snapshots."""
+    return (
+        _plain(bunch.server_config, ServerConfig)
+        and _plain(bunch.state, State)
+        and type(bunch.user_parameters) is dict
+        and all(_plain(value, Parameter) for value in bunch.user_parameters.values())
+        and _plain(bunch.in_limit_manager, InLimitManager)
+        and type(bunch.in_limit_manager.in_limit_list) is list
+        and not bunch.in_limit_manager.in_limit_list
+        and bunch.repeat is None
+        and bunch.trigger_expression is None
+        and bunch.complete_trigger_expression is None
+        and all(
+            type(items) is list and not items
+            for items in (bunch.children, bunch.events, bunch.meters, bunch.times)
+        )
+    )
+
+
 def _control_target(scheduler, target):
     """Resolve an ordinary registered path without calling custom lookups."""
     from takler.server import scheduler as scheduler_module
 
     bunch = _controlled_bunch(scheduler, target)
-    if bunch is None or not _control_logger(scheduler_module.logger):
+    if (
+        bunch is None
+        or not _plain_root(bunch)
+        or not _control_logger(scheduler_module.logger)
+    ):
         return None
     tree = vars(bunch).get("_native_tree")
     if (

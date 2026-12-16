@@ -13,11 +13,11 @@ from .calendar import Calendar
 from .event import Event
 from .expression import Expression
 from .flow import Flow
-from .limit import Limit
+from .limit import InLimit, InLimitManager, Limit
 from .meter import Meter
 from .node import Node
 from .parameter import Parameter
-from .repeat import RepeatDate
+from .repeat import Repeat, RepeatDate
 from .state import NodeStatus, State
 from .task_node import Task
 from .time_attr import TimeAttribute
@@ -111,17 +111,24 @@ class Field:
         ref.tree.publish()
 
 
-def _fields(cls, *names, **aliases):
+def _watch_serializers(cls):
     if cls.__setattr__ is object.__setattr__ and hasattr(cls, "to_dict"):
         # A serializer on *any* registered object can fail or run a callback
         # during a full batch snapshot, even when lookup never visits it.
         # Install this once per base, alongside its scalar descriptors.
         def assign(obj, name, value):
-            if name == "to_dict" and (ref := vars(obj).get("_native_ref")) is not None:
-                ref.owner.custom_serializers = True
+            if name in ("to_dict", "__class__"):
+                values = vars(obj)
+                ref = values.get("_native_ref", values.get("_serializer_ref"))
+                if ref is not None:
+                    ref.owner.custom_serializers = True
             super(cls, obj).__setattr__(name, value)
 
         cls.__setattr__ = assign
+
+
+def _fields(cls, *names, **aliases):
+    _watch_serializers(cls)
     fields = {name: name for name in names}
     fields.update(aliases)
     for attr, name in fields.items():
@@ -157,3 +164,8 @@ TIME = _fields(TimeAttribute, free="time")
 EXPRESSION = _fields(Expression, free="trigger")
 REPEAT = _fields(RepeatDate, _value="repeat")
 LIMIT = _fields(Limit, "limit", "value", "node_paths")
+
+# These wrappers are serialized, but have no scalar slots of their own.
+_watch_serializers(InLimit)
+_watch_serializers(InLimitManager)
+_watch_serializers(Repeat)
