@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from takler.core import Bunch
+from takler.serialization.version import SHARD_NODES
 from takler.server.scheduler import Scheduler
 
 MARKER = "LOAD_MARKER"
@@ -109,3 +110,32 @@ def test_new_parameter_invalidates_the_definition_and_reinstalls_once(branches):
     _, latest = asyncio.run(local_write(server, left, "again"))
     assert params(latest, left) == {MARKER: "again", "extra": "new"}
     assert tree.serial == serial + 2
+
+
+def test_a_sparse_write_shares_other_rows_and_shards():
+    server, left, right = build_branches(background=2 * SHARD_NODES)
+    try:
+        prior = server.version_store.pin()
+        assert prior.index[left.node_path][0] != prior.index[right.node_path][0]
+        for task in (left, right, left):
+            before, after = asyncio.run(local_write(server, task, "value"))
+            assert before is prior and before.index is after.index
+            touched, slot = before.index[task.node_path]
+            for shards, updated in (
+                (before.nodes, after.nodes),
+                (before.secrets, after.secrets),
+            ):
+                assert [i for i, old in enumerate(shards) if old is not updated[i]] == [
+                    touched
+                ]
+            for i, row in enumerate(before.nodes[touched]):
+                assert (row is after.nodes[touched][i]) == (i != slot)
+            assert (
+                before.node(task.node_path).summary
+                is after.node(task.node_path).summary
+            )
+            assert after.native.revision == after.state_version
+            assert after.native.changed == 0
+            prior = after
+    finally:
+        server.query_service.close()

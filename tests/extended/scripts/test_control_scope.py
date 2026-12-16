@@ -39,6 +39,7 @@ def test_scope_census_and_warmup(layout, fallback):
     assert len(counts) == 6
     assert counts["write"]["paths"] == ["/f/focus/task"]
     assert all(not row["installs"] and not row["rebuilds"] for row in counts.values())
+    assert all(row["index_reused"] for row in counts.values())
     assert len(report["samples"]) == 2 * len(counts)
     for sample in report["samples"]:
         assert sample["round"] in (0, 1)
@@ -52,3 +53,15 @@ def test_scope_census_and_warmup(layout, fallback):
             assert counts[name]["snapshots"] == counts[name + "_same"]["snapshots"] == 0
             assert counts[name]["effect"] == "applied"
             assert counts[name + "_same"]["effect"] == "none"
+        for name, row in counts.items():
+            changed = name not in ("force_same", "requeue_same")
+            paths = ["/f/focus/task"] if changed else []
+            assert row["paths"] == row["changes"] == paths
+            assert (
+                row["captures"]
+                == row["copied_shards"]
+                == row["revisions"]
+                == len(paths)
+            )
+            assert row["publishes"] == int(name != "force_same")
+            assert row["marks"] == (2 if name == "force" else len(paths))

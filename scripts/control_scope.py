@@ -21,6 +21,7 @@ from takler.protocol.commands import Command, ForceCommand, RequeueCommand
 from takler.serialization.version import VersionStore
 from takler.server import batch
 from takler.server.handlers import CommandHandlers
+from takler.server.query_changes import QueryChanges
 from takler.server.scheduler import Scheduler
 
 
@@ -56,6 +57,8 @@ def census():
     watched = {
         batch._snapshot.__code__: "snapshots",
         LiveTree.install.__code__: "installs",
+        LiveTree.publish.__code__: "publishes",
+        QueryChanges.mark.__code__: "marks",
         VersionStore.rebuild.__code__: "rebuilds",
         VersionStore._capture.__code__: "captures",
     }
@@ -129,16 +132,33 @@ async def measure(scheduler, task, other, repeats, fallback):
         for name in names:
             before = tree.core.counts()[0]
             if trial == -1:
+                old = scheduler.version_store.pin()
                 with census() as (calls, captures):
                     reply = await invoke(name)
+                binding_calls = tree.core.counts()[0] - before
+                current = scheduler.version_store.pin()
+                changes = scheduler.query_changes.since(old.state_version)
                 counts[name] = dict(
                     snapshots=calls["snapshots"],
                     installs=calls["installs"],
+                    publishes=calls["publishes"],
+                    marks=calls["marks"],
                     rebuilds=calls["rebuilds"],
                     captures=calls["captures"],
                     paths=captures,
-                    binding_calls=tree.core.counts()[0] - before,
+                    binding_calls=binding_calls,
+                    revisions=current.state_version - old.state_version,
+                    changes=[
+                        change.path for group in changes for change in group.changes
+                    ],
+                    index_reused=current.index is old.index,
+                    shards=len(old.nodes),
+                    copied_shards=sum(
+                        a is not b
+                        for a, b in zip(old.nodes, current.nodes, strict=True)
+                    ),
                 )
+                del old, current
             else:
                 loop = asyncio.get_running_loop()
                 ready = loop.create_future()
