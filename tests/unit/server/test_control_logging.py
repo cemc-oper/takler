@@ -8,11 +8,17 @@ from unittest.mock import Mock
 
 import pytest
 
-from takler.core import Bunch
+from takler.core import Bunch, NodeStatus
 from takler.exceptions import FlowStateError
 from takler.logging.backends import loguru_backend, stdlib_backend
 from takler.logging.config import resolve_config
-from takler.protocol.commands import Command, ForceCommand, RequeueCommand
+from takler.protocol.commands import (
+    Command,
+    EventCommand,
+    ForceCommand,
+    RequeueCommand,
+    RunCommand,
+)
 from takler.server import batch, run_effect, scheduler as scheduler_module
 from takler.server.handlers import CommandHandlers
 from takler.server.scheduler import Scheduler
@@ -312,3 +318,28 @@ def test_backend_handled_error_keeps_success_and_off_target_effect(
         assert reply.flag == 0 and reply.results[0].effect == "applied"
         assert not task.events[0].value and other.state.suspended
         assert calls == [1] and spy.call_count == 2
+
+
+def test_node_force_run_and_child_reports_keep_their_own_dispatch(backend, monkeypatch):
+    with log_tree(backend, monkeypatch) as (scheduler, task, other, _, _):
+        spy = Mock(wraps=batch._snapshot)
+        monkeypatch.setattr(batch, "_snapshot", spy)
+        assert run_effect.controlled_event(scheduler, "/f/t:ready") is not None
+        assert run_effect.controlled_run(scheduler, task.node_path) is None
+        result = scheduler.run_command_run(RunCommand(node_paths=[task.node_path]))
+        assert result.flag == 0 and task.attempt_id and spy.call_count == 1
+        scheduler.run_command_event(
+            EventCommand(
+                node_path=task.node_path,
+                source_task_path=task.node_path,
+                attempt_id=task.attempt_id,
+                event_name="ready",
+            )
+        )
+        assert task.events[0].value and spy.call_count == 1
+        response = scheduler.run_command_force(
+            ForceCommand(paths=["/f/t", "/f"], state="complete", recursive=True)
+        )
+        assert [r.effect for r in response.results] == ["applied", "applied"]
+        assert task.state.node_status is other.state.node_status is NodeStatus.complete
+        assert spy.call_count == 5
