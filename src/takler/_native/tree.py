@@ -17,10 +17,11 @@ from .fields import bind, capture, components, detach
 class RegistryOwner:
     """A prepared, unpublished set of handles can move as one unit."""
 
-    __slots__ = ("target",)
+    __slots__ = ("target", "custom_serializers")
 
     def __init__(self, tree):
         self.target = weakref.ref(tree)
+        self.custom_serializers = False
 
     def __call__(self):
         return self.target()
@@ -254,6 +255,9 @@ class LiveTree:
         for obj, fields, _ in self.components:
             if id(obj) not in seen:
                 detach(obj, fields)
+        # A full rebind is the only point at which every possible old
+        # instance override has either been detached or checked again.
+        self.owner.custom_serializers = False
         for obj, fields, ref in staged:
             bind(obj, fields, ref)
         for expr, node in layout.validated_expressions:

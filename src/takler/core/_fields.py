@@ -112,6 +112,16 @@ class Field:
 
 
 def _fields(cls, *names, **aliases):
+    if cls.__setattr__ is object.__setattr__ and hasattr(cls, "to_dict"):
+        # A serializer on *any* registered object can fail or run a callback
+        # during a full batch snapshot, even when lookup never visits it.
+        # Install this once per base, alongside its scalar descriptors.
+        def assign(obj, name, value):
+            if name == "to_dict" and (ref := vars(obj).get("_native_ref")) is not None:
+                ref.owner.custom_serializers = True
+            super(cls, obj).__setattr__(name, value)
+
+        cls.__setattr__ = assign
     fields = {name: name for name in names}
     fields.update(aliases)
     for attr, name in fields.items():

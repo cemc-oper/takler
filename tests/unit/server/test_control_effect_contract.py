@@ -239,3 +239,156 @@ def test_differential_observes_slot_release_only_once():
     history, _, _ = compare_strategies(bunch, commands)
     assert [h["resources"] for h in history] == [(0, frozenset())] * 2
     assert [h["results"][0]["effect"] for h in history] == ["applied", "none"]
+
+
+def test_batch_rechecks_another_nodes_new_method_and_then_recovers(quiet_controls):
+    def install(server, calls):
+        first = server.bunch.find_node("/f/a")
+        second = server.bunch.find_node("/f/b")
+
+        def interrupted():
+            calls.append("second")
+            first.suspend()
+            del second.requeue
+            raise FlowStateError("off-target update")
+
+        def replace():
+            calls.append("first")
+            second.requeue = interrupted
+            del first.requeue
+
+        first.requeue = replace
+
+    request = RequeueCommand(node_paths=["/f/a", "/f/b", "/f/b"])
+    history, full, selected = compare_strategies(
+        build_controls(), [(Command.REQUEUE, request)], install
+    )
+    assert (full, selected) == (6, 4)
+    assert history[0]["callbacks"] == ("first", "second")
+    assert [r["effect"] for r in history[0]["results"]] == ["none", "partial", "none"]
+    assert [c.path for c in history[0]["changes"][0]] == ["/f/a"]
+
+
+@pytest.mark.parametrize("operation", ["force", "requeue"])
+@pytest.mark.parametrize(
+    "failure, error, flag, effect, shots",
+    [
+        ("before", FlowStateError, 14, "unknown", 1),
+        ("after", FlowStateError, 14, "unknown", 2),
+        (None, FlowStateError, 14, "partial", 2),
+        (None, RuntimeError, 99, "unknown", 1),
+    ],
+)
+def test_failed_evidence_does_not_hide_writes_or_replay_the_item(
+    operation, failure, error, flag, effect, shots, quiet_controls, monkeypatch
+):
+    scheduler = Scheduler(build_controls())
+    source = scheduler.bunch.find_node("/f/a")
+    other = scheduler.bunch.find_node("/f/b")
+    calls = []
+    serialize = source.to_dict
+
+    def snapshot():
+        if failure == ("after" if calls else "before"):
+            raise RuntimeError("private snapshot text")
+        return serialize()
+
+    def fail(*args):
+        calls.append(args)
+        other.suspend()
+        raise error("private operation text")
+
+    monkeypatch.setattr(source, "to_dict", snapshot)
+    spy = Mock(wraps=batch._snapshot)
+    monkeypatch.setattr(batch, "_snapshot", spy)
+    if operation == "force":
+        monkeypatch.setattr(source, "find_event", fail)
+        request = ForceCommand(paths=["/f/a:ready", "/f/b:ready"], state="set")
+        kind = Command.FORCE
+    else:
+        monkeypatch.setattr(source, "requeue", fail)
+        other.set_event("ready", True)
+        request = RequeueCommand(node_paths=["/f/a", "/f/b"])
+        kind = Command.REQUEUE
+    try:
+        before = scheduler.version_store.pin()
+        result = asyncio.run(CommandHandlers(scheduler).handle(kind, request))
+        assert result.flag == 16 and "private" not in result.model_dump_json()
+        assert [(r.flag, r.effect) for r in result.results] == [
+            (flag, effect),
+            (0, "applied"),
+        ]
+        # The custom serializer remains installed for the second target.
+        # A missing pre-snapshot short-circuits the success comparison.
+        subsequent = 1 if failure == "after" else 2
+        assert len(calls) == 1 and spy.call_count == shots + subsequent
+        after = scheduler.version_store.pin()
+        assert after.state_version == before.state_version + 1
+        public = after.public_node(other.node_path)
+        assert public["state"]["suspended"]
+        assert public["events"][0]["value"] is (operation == "force")
+        assert not before.public_node(other.node_path)["state"]["suspended"]
+    finally:
+        scheduler.query_service.close()
+
+
+@pytest.mark.parametrize("path", ["/f/a", "/f/b"])
+@pytest.mark.parametrize("op", ["event", "requeue"])
+@pytest.mark.parametrize("timing", ["offline", "live", "field"])
+def test_nonlocal_serializer_failure_is_independent_of_lookup_order(
+    path, op, timing, quiet_controls
+):
+    def install(bunch, calls):
+        other = bunch.find_node("/f/b" if path.endswith("a") else "/f/a")
+        if timing == "field":
+            other = other.events[0]
+
+        def broken():
+            calls.append("serialize")
+            raise RuntimeError("custom serialization failed")
+
+        other.to_dict = broken
+
+    if op == "event":
+        command = (Command.FORCE, ForceCommand(paths=[path + ":ready"], state="clear"))
+    else:
+        command = (Command.REQUEUE, RequeueCommand(node_paths=[path]))
+    # Compare the receipt directly. The injected serializer cannot be used
+    # to produce a post-command tree for the general differential helper.
+    observed = []
+    for cls in (SnapshotScheduler, Scheduler):
+        calls = []
+        bunch = build_controls()
+        if timing == "offline":
+            install(bunch, calls)
+        server = cls(bunch)
+        try:
+            if timing != "offline":
+                install(server.bunch, calls)
+            result = asyncio.run(CommandHandlers(server).handle(*command))
+            observed.append((result.results[0].effect, calls))
+        finally:
+            server.query_service.close()
+    assert observed[0] == ("applied", ["serialize"])
+    assert observed[1] == observed[0]
+
+
+def test_serialization_override_is_scoped_to_its_current_registration(quiet_controls):
+    from takler.server.run_effect import controlled_requeue
+
+    server = Scheduler(build_controls())
+    independent = Scheduler(build_controls())
+    try:
+        branch = server.bunch.find_node("/f/b")
+        branch.to_dict = Mock(wraps=branch.to_dict)
+        assert controlled_requeue(server, "/f/a") is None
+        assert controlled_requeue(independent, "/f/a") is not None
+        branch.to_dict.assert_not_called()
+        del branch.to_dict
+        # The next normal structural registration checks every field again.
+        branch.add_parameter("added", "value")
+        server.version_store.pin()
+        assert controlled_requeue(server, "/f/a") is not None
+    finally:
+        server.query_service.close()
+        independent.query_service.close()

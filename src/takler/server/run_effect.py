@@ -411,6 +411,7 @@ def _control_target(scheduler, target):
         or tree.quarantined is not False
         or type(tree.nodes) is not list
         or type(tree.owner) is not RegistryOwner
+        or tree.owner.custom_serializers is not False
         or type(tree.owner.target) is not weakref.ReferenceType
         or tree.owner.target() is not tree
         or type(tree.serial) is not int

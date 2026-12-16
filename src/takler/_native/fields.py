@@ -89,6 +89,8 @@ def capture(layout, node, index, obj, spec, pos):
 
 def bind(obj, fields, ref):
     values = vars(obj)
+    if "to_dict" in values:
+        ref.owner.custom_serializers = True
     for attr, _ in fields:
         value = values.pop(attr, None)
         if isinstance(value, PurePath):
