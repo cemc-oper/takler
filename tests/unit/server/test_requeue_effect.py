@@ -6,10 +6,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from takler.core import Bunch, Task
-from takler.exceptions import FlowStateError
+from takler.core import Bunch, NodeStatus, RepeatDate, Task
+from takler.exceptions import AttemptMismatchError, FlowStateError
 from takler.logging.backends.stdlib_backend import StdlibBackend
-from takler.protocol.commands import RequeueCommand
+from takler.protocol.commands import CompleteCommand, RequeueCommand
 from takler.server import batch, run_effect, scheduler as scheduler_module
 from takler.server.scheduler import Scheduler
 
@@ -276,3 +276,88 @@ def test_reset_rechecks_method_replacement_after_a_fallback(leaf, monkeypatch):
         (14, "partial"),
     ]
     assert spy.call_count == 4 and calls == ["first", "next"]
+
+
+def test_active_reset_releases_cross_flow_claim_once_and_rejects_stale_completion(
+    monkeypatch,
+):
+    bunch = Bunch()
+    pool = bunch.add_flow("pool").add_limit("slots", 2)
+    flow = bunch.add_flow("f")
+    task = flow.add_task("t")
+    sibling = flow.add_task("s")
+    for child in (task, sibling):
+        child.add_in_limit("slots", "/pool")
+    task.add_event("ready")
+    task.add_event("enabled", True)
+    task.add_meter("x", 0, 10)
+    task.add_meter("y", 2, 20)
+    flow.begin()
+    scheduler = Scheduler(bunch)
+    try:
+        assert task.run() and sibling.run()
+        task.init("job")
+        task.job_path = "job"
+        task.jobout_path = "jobout"
+        task.set_event("ready", True)
+        task.set_event("enabled", False)
+        task.set_meter("y", 7)
+        assert pool.node_paths == {task.node_path, sibling.node_path}
+        old = CompleteCommand(node_path=task.node_path, attempt_id=task.attempt_id)
+        before_parent = flow.state.node_status
+        spy = Mock(wraps=batch._snapshot)
+        monkeypatch.setattr(batch, "_snapshot", spy)
+        result = scheduler.run_command_requeue(
+            RequeueCommand(node_paths=[task.node_path] * 2)
+        )
+        assert [r.effect for r in result.results] == ["applied", "none"]
+        spy.assert_not_called()
+        assert task.state.node_status is NodeStatus.queued
+        assert flow.state.node_status is before_parent
+        assert pool.value == 1 and pool.node_paths == {sibling.node_path}
+        assert task.try_no == 0 and task.task_id is None
+        assert task.job_path is task.jobout_path is task.job_password is None
+        assert task.submitted_at is task.started_at is task.attempt_id is None
+        assert [e.value for e in task.events] == [False, True]
+        assert [m.value for m in task.meters] == [0, 2]
+        generated = task.generated_parameters
+        assert generated.takler_pass.value is generated.takler_rid.value is None
+        assert generated.takler_attempt_id.value is None
+        with pytest.raises(AttemptMismatchError):
+            scheduler.run_command_complete(old)
+        assert task.run() and task.attempt_id != old.attempt_id
+        assert pool.value == 2 and task.try_no == 1
+        before = deepcopy(bunch.to_dict())
+        with pytest.raises(AttemptMismatchError):
+            scheduler.run_command_complete(old)
+        assert before == bunch.to_dict()
+    finally:
+        scheduler.query_service.close()
+
+
+def test_complex_leaf_uses_snapshots_and_resets_time_trigger_and_repeat(monkeypatch):
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    flow.add_task("prior")
+    task = flow.add_task("t")
+    date = task.add_repeat(RepeatDate("DAY", "20260101", "20260131"))
+    at = task.add_time("12:30")
+    task.add_trigger("./prior == complete")
+    flow.begin()
+    scheduler = Scheduler(bunch)
+    try:
+        date.change("20260110")
+        at.free = task.trigger_expression.free = True
+        assert date.value == 20260110 and at.free and task.trigger_expression.free
+        spy = Mock(wraps=batch._snapshot)
+        monkeypatch.setattr(batch, "_snapshot", spy)
+        result = scheduler.run_command_requeue(
+            RequeueCommand(node_paths=[task.node_path] * 2)
+        )
+        assert [r.effect for r in result.results] == ["applied", "none"]
+        assert spy.call_count == 4
+        assert (
+            date.value == 20260101 and not at.free and not task.trigger_expression.free
+        )
+    finally:
+        scheduler.query_service.close()
