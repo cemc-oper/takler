@@ -10,7 +10,8 @@ import pytest
 from takler.core import Bunch
 from takler.logging.backends import loguru_backend, stdlib_backend
 from takler.logging.config import resolve_config
-from takler.server import run_effect, scheduler as scheduler_module
+from takler.protocol.commands import RequeueCommand
+from takler.server import batch, run_effect, scheduler as scheduler_module
 from takler.server.scheduler import Scheduler
 
 
@@ -111,3 +112,25 @@ def test_control_rechecks_context_registry_and_live_reference(backend, monkeypat
         assert run_effect._control_target(scheduler, path)[1] is task
         monkeypatch.setattr(task, "_native_ref", other._native_ref)
         assert run_effect._control_target(scheduler, path) is None
+
+
+@pytest.mark.parametrize("level", ["INFO", "WARNING"])
+def test_reset_logs_each_item_and_never_snapshots_builtin_leaves(
+    backend, level, monkeypatch
+):
+    with log_tree(backend, monkeypatch) as (scheduler, task, other, adapter, stream):
+        adapter._backend.apply_config(resolve_config({"level": level}, {}))
+        task.set_event("ready", True)
+        spy = Mock(wraps=batch._snapshot)
+        monkeypatch.setattr(batch, "_snapshot", spy)
+        reply = scheduler.run_command_requeue(
+            RequeueCommand(node_paths=["/f/t", "/f/t", "/f/other"])
+        )
+        assert reply.flag == 0
+        assert [r.effect for r in reply.results] == ["applied", "none", "none"]
+        assert not task.find_event("ready").value
+        assert other.attempt_id is None
+        spy.assert_not_called()
+        text = stream.getvalue()
+        assert text.count("Requeue: /f/t") == (2 if level == "INFO" else 0)
+        assert text.count("Requeue: /f/other") == (1 if level == "INFO" else 0)

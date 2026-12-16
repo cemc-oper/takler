@@ -68,14 +68,21 @@ def batch_targets(field):
                             "invalid target path", node_path=target
                         )
                     run = operation.__name__ == "run_command_run"
-                    if run or attribute:
+                    requeue = operation.__name__ == "run_command_requeue"
+                    if run or requeue or attribute:
                         from takler.server.run_effect import (
                             controlled_event,
+                            controlled_requeue,
                             controlled_run,
                         )
 
                         try:
-                            qualify = controlled_run if run else controlled_event
+                            if run:
+                                qualify = controlled_run
+                            elif requeue:
+                                qualify = controlled_requeue
+                            else:
+                                qualify = controlled_event
                             evidence = qualify(scheduler, target)
                         except Exception:
                             # Qualification, like snapshots, is optional evidence.

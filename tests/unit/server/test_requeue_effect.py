@@ -10,7 +10,7 @@ from takler.core import Bunch, Task
 from takler.exceptions import FlowStateError
 from takler.logging.backends.stdlib_backend import StdlibBackend
 from takler.protocol.commands import RequeueCommand
-from takler.server import run_effect, scheduler as scheduler_module
+from takler.server import batch, run_effect, scheduler as scheduler_module
 from takler.server.scheduler import Scheduler
 
 
@@ -211,3 +211,68 @@ def test_unpaired_generated_binding_can_be_public_on_another_node(leaf):
     before = deepcopy(scheduler.bunch.to_dict())
     task.requeue()
     assert alias.value is None and scheduler.bunch.to_dict() != before
+
+
+def test_mixed_requeue_checks_eligibility_per_item(monkeypatch):
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    pending = flow.add_task("pending")
+    active = flow.add_task("active")
+    idle = bunch.add_flow("idle").add_task("t")
+    flow.begin()
+    scheduler = Scheduler(bunch)
+    try:
+        assert pending.run() and active.run()
+        pending.submission_unknown_reason = "pending"
+        attempt = pending.attempt_id
+        spy = Mock(wraps=batch._snapshot)
+        monkeypatch.setattr(batch, "_snapshot", spy)
+        paths = [
+            "bad",
+            idle.node_path,
+            "/missing",
+            pending.node_path,
+            active.node_path,
+            active.node_path,
+        ]
+        result = scheduler.run_command_requeue(RequeueCommand(node_paths=paths))
+        assert result.flag == 16 and result._had_exception
+        assert [r.target for r in result.results] == paths
+        assert [(r.flag, r.effect) for r in result.results] == [
+            (11, "none"),
+            (14, "none"),
+            (10, "none"),
+            (14, "none"),
+            (0, "applied"),
+            (0, "none"),
+        ]
+        assert pending.attempt_id == attempt and active.attempt_id is None
+        assert spy.call_count == 2  # Only the missing path uses snapshots.
+    finally:
+        scheduler.query_service.close()
+
+
+def test_reset_rechecks_method_replacement_after_a_fallback(leaf, monkeypatch):
+    scheduler, task = leaf
+    spy = Mock(wraps=batch._snapshot)
+    monkeypatch.setattr(batch, "_snapshot", spy)
+    calls = []
+
+    def replace():
+        calls.append("first")
+        task.requeue = reject
+
+    def reject():
+        calls.append("next")
+        task.parent.suspend()
+        raise FlowStateError("interrupted")
+
+    monkeypatch.setattr(task, "requeue", replace)
+    result = scheduler.run_command_requeue(
+        RequeueCommand(node_paths=[task.node_path] * 2)
+    )
+    assert [(r.flag, r.effect) for r in result.results] == [
+        (0, "none"),
+        (14, "partial"),
+    ]
+    assert spy.call_count == 4 and calls == ["first", "next"]
