@@ -1,13 +1,20 @@
 """Control and local parameter writes publish a consistent public revision."""
 
 import asyncio
+from io import StringIO
+import pickle
 
 import pytest
 
 from takler.core import Bunch
 from takler.protocol.commands import Command, ForceCommand, RequeueCommand
 from takler.protocol.query_v1 import PageRequest, SinceRequest
-from takler.serialization.version import SHARD_NODES, VersionUnavailable
+from takler.serialization.checkpoint import restore_checkpoint
+from takler.serialization.version import (
+    CheckpointTransfer,
+    SHARD_NODES,
+    VersionUnavailable,
+)
 from takler.server import query_changes
 from takler.server.handlers import CommandHandlers
 from takler.server.scheduler import Scheduler
@@ -268,3 +275,42 @@ def test_expired_marker_history_requires_a_fresh_page(branches, monkeypatch):
         assert delta.kind == "reset" and delta.reason == "history_expired"
 
     asyncio.run(exercise())
+
+
+def test_checkpoint_worker_restores_both_sides_of_mixed_controls(
+    branches, quiet_controls
+):
+    server, task, _ = branches
+    assert task.run()
+    attempt = task.attempt_id
+    assert attempt and task.job_password
+    handler = CommandHandlers(server)
+
+    async def exercise():
+        forced = await handler.handle(
+            Command.FORCE, ForceCommand(paths=[task.node_path + ":ready"], state="set")
+        )
+        assert forced.results[0].effect == "applied"
+        _, pinned = await local_write(server, task, "before")
+        reset = await handler.handle(
+            Command.REQUEUE, RequeueCommand(node_paths=[task.node_path])
+        )
+        assert reset.results[0].effect == "applied"
+        _, current = await local_write(server, task, "after")
+        return pinned, current
+
+    pinned, current = asyncio.run(exercise())
+    # Serialize both only after the live attempt has been cleared.
+    for version, value, identity, ready in (
+        (pinned, "before", attempt, True),
+        (current, "after", None, False),
+    ):
+        transferred = pickle.loads(pickle.dumps(CheckpointTransfer(version)))
+        output = StringIO()
+        transferred.checkpoint_stream(output.write)
+        restored = restore_checkpoint(output.getvalue()).find_node(task.node_path)
+        assert restored.find_user_parameter(MARKER).value == value
+        assert restored.attempt_id == identity
+        assert bool(restored.job_password) is ready
+        assert restored.events[0].value is ready
+        assert restored.try_no == int(ready)
