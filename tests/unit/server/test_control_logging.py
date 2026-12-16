@@ -1,5 +1,6 @@
 """Exercise real adapters without sharing log sinks with other tests."""
 
+import asyncio
 from contextlib import contextmanager, redirect_stderr
 import io
 import logging
@@ -8,10 +9,12 @@ from unittest.mock import Mock
 import pytest
 
 from takler.core import Bunch
+from takler.exceptions import FlowStateError
 from takler.logging.backends import loguru_backend, stdlib_backend
 from takler.logging.config import resolve_config
-from takler.protocol.commands import ForceCommand, RequeueCommand
+from takler.protocol.commands import Command, ForceCommand, RequeueCommand
 from takler.server import batch, run_effect, scheduler as scheduler_module
+from takler.server.handlers import CommandHandlers
 from takler.server.scheduler import Scheduler
 
 
@@ -156,3 +159,156 @@ def test_force_event_logs_each_occurrence_under_managed_logging(
                 2 if level == "INFO" else 0
             )
         spy.assert_not_called()
+
+
+def install_callback(kind, adapter, callback, monkeypatch):
+    """Attach through the actual backend APIs, leaving dispatch intact."""
+    logger = adapter._logger
+    if type(adapter) is stdlib_backend._StdlibNamedLogger:
+        if kind == "filter":
+            logger.addFilter(lambda record: callback() or True)
+        elif kind == "sink":
+            handler = logging.Handler()
+            handler.emit = lambda record: callback()
+            logger.addHandler(handler)
+        elif kind == "formatter":
+            formatter = logging.Formatter()
+            formatter.format = lambda record: callback() or record.getMessage()
+            logger.handlers[0].setFormatter(formatter)
+        elif kind == "bound":
+            logger.handlers[0].addFilter(lambda record: callback() or True)
+        else:
+            factory = logging.getLogRecordFactory()
+
+            def custom_factory(*args, **kwargs):
+                record = factory(*args, **kwargs)
+                if record.name == "takler" and record.getMessage().startswith("Force:"):
+                    callback()
+                return record
+
+            monkeypatch.setattr(logging, "_logRecordFactory", custom_factory)
+    elif kind == "filter":
+        logger.add(lambda msg: None, filter=lambda record: callback() or True)
+    elif kind == "sink":
+        logger.add(lambda msg: callback(), catch=False)
+    elif kind == "formatter":
+        logger.add(lambda msg: None, format=lambda record: callback() or "{message}")
+    elif kind == "global":
+        logger.configure(patcher=lambda record: callback())
+    else:
+        adapter._logger = logger.patch(lambda record: callback())
+
+
+@pytest.mark.parametrize("kind", ["filter", "sink", "formatter", "global", "bound"])
+def test_user_logging_can_change_only_an_unrelated_node(backend, monkeypatch, kind):
+    with log_tree(backend, monkeypatch) as (scheduler, task, other, adapter, _):
+        calls = []
+        spy = Mock(wraps=batch._snapshot)
+        monkeypatch.setattr(batch, "_snapshot", spy)
+
+        def mutate():
+            calls.append(spy.call_count)
+            other.suspend()
+
+        install_callback(kind, adapter, mutate, monkeypatch)
+        target = task.node_path + ":ready"
+        assert run_effect.controlled_event(scheduler, target) is None
+        assert not calls
+        reply = scheduler.run_command_force(ForceCommand(paths=[target], state="clear"))
+        assert reply.results[0].effect == "applied" and not task.events[0].value
+        assert other.state.suspended and calls == [1] and spy.call_count == 2
+
+
+@pytest.mark.parametrize("operation", ["reset", "force"])
+@pytest.mark.parametrize(
+    "error, flag, effect, shots",
+    [
+        (FlowStateError, 14, "partial", 2),
+        (RuntimeError, 99, "unknown", 1),
+    ],
+)
+def test_logging_failure_observes_dispatch_order_and_audits_once(
+    backend, monkeypatch, operation, error, flag, effect, shots
+):
+    with log_tree(backend, monkeypatch) as (scheduler, task, other, adapter, _):
+        audit = Mock()
+        handler = CommandHandlers(scheduler, audit_logger=audit)
+        spy = Mock(wraps=batch._snapshot)
+        monkeypatch.setattr(batch, "_snapshot", spy)
+        calls = []
+
+        def interrupt():
+            calls.append((task.events[0].value, spy.call_count))
+            other.suspend()
+            raise error("private text")
+
+        install_callback("sink", adapter, interrupt, monkeypatch)
+        if operation == "force":
+            kind = Command.FORCE
+            request = ForceCommand(paths=["/f/t:ready"], state="set")
+        else:
+            task.set_event("ready", True)
+            kind = Command.REQUEUE
+            request = RequeueCommand(node_paths=["/f/t"])
+        reply = asyncio.run(handler.handle(kind, request))
+        # Requeue logs before reset. Force logs after changing the event.
+        assert calls == [(True, 1)] and spy.call_count == shots
+        assert task.events[0].value and other.state.suspended
+        assert reply.flag == 16 and reply.results[0].flag == flag
+        assert reply.results[0].effect == effect
+        audit.record.assert_called_once()
+        record = audit.record.call_args.args[0]
+        assert record.results == [r.model_dump() for r in reply.results]
+        assert "private text" not in record.to_json_line() + reply.model_dump_json()
+
+
+def test_reconfigure_during_callback_qualifies_next_occurrence(backend, monkeypatch):
+    with log_tree(backend, monkeypatch) as (scheduler, task, other, adapter, _):
+        spy = Mock(wraps=batch._snapshot)
+        monkeypatch.setattr(batch, "_snapshot", spy)
+        calls = []
+
+        def reconfigure():
+            calls.append(spy.call_count)
+            other.suspend()
+            adapter._backend.apply_config(resolve_config({"level": "WARNING"}, {}))
+
+        # Use a callback before handler dispatch, outside any sink write lock.
+        install_callback(
+            "bound" if backend == "loguru" else "filter",
+            adapter,
+            reconfigure,
+            monkeypatch,
+        )
+        reply = scheduler.run_command_force(
+            ForceCommand(paths=["/f/t:ready"] * 2, state="clear")
+        )
+        assert [r.effect for r in reply.results] == ["applied", "none"]
+        assert calls == [1] and other.state.suspended
+        assert spy.call_count == 2 and not task.events[0].value
+
+
+def test_backend_handled_error_keeps_success_and_off_target_effect(
+    backend, monkeypatch
+):
+    with log_tree(backend, monkeypatch) as (scheduler, task, other, adapter, _):
+        spy = Mock(wraps=batch._snapshot)
+        monkeypatch.setattr(batch, "_snapshot", spy)
+        calls = []
+
+        def fail(*args):
+            calls.append(spy.call_count)
+            other.suspend()
+            raise RuntimeError("handled by logging")
+
+        if backend == "stdlib":
+            monkeypatch.setattr(logging, "raiseExceptions", False)
+            install_callback("formatter", adapter, fail, monkeypatch)
+        else:
+            adapter._logger.add(fail, catch=True)
+        reply = scheduler.run_command_force(
+            ForceCommand(paths=["/f/t:ready"], state="clear")
+        )
+        assert reply.flag == 0 and reply.results[0].effect == "applied"
+        assert not task.events[0].value and other.state.suspended
+        assert calls == [1] and spy.call_count == 2
