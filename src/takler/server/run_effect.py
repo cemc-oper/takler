@@ -220,6 +220,35 @@ class NativeEffect:
         return "none" if self.tree.serial == self.serial else "partial"
 
 
+class RequeueEffect:
+    """Compare the visible write set of a single native leaf reset."""
+
+    def __init__(self, tree, node, owner):
+        self.core = tree.core
+        self.index = owner.index
+        self.events = range(len(node.events))
+        self.meters = range(len(node.meters))
+        self.before = self.current()
+
+    def current(self):
+        # reset_node uses set_only. It never swims, and can change limit
+        # holders only on a visible status transition. Compare raw scalars
+        # so optional empty attempt details equal absent details. Neither a
+        # private password nor the existence of a journal entry is evidence.
+        read = self.core.read
+        i = self.index
+        return (
+            read(i, "node_status", 0),
+            read(i, "is_complete_triggered", 0),
+            tuple(read(i, name, 0) for name in _RUNTIME),
+            tuple(read(i, "event", pos) for pos in self.events),
+            tuple(read(i, "meter", pos) for pos in self.meters),
+        )
+
+    def effect(self):
+        return "none" if self.current() == self.before else "partial"
+
+
 def controlled_native(scheduler, target, operation):
     if type(scheduler) is not _SCHEDULER or type(target) is not str:
         return None
@@ -457,6 +486,23 @@ def _requeue_target(scheduler, target):
         ):
             return None
     return resolved
+
+
+def controlled_requeue(scheduler, target):
+    resolved = _requeue_target(scheduler, target)
+    if resolved is None:
+        return None
+    tree, node, owner = resolved
+    # Extensions can alias generated Parameters into another node's public
+    # fields. When there is an attempt, clearing it is already visible.
+    # Without one, use snapshots for orphaned bindings whose visibility is
+    # impossible to establish locally. Never retain credentials as evidence.
+    if node.attempt_id is None and any(
+        tree.core.read(owner.index, name, 0) is not None
+        for name in ("TAKLER_RID", "TAKLER_ATTEMPT_ID", "job_password")
+    ):
+        return None
+    return RequeueEffect(tree, node, owner)
 
 
 def controlled_event(scheduler, target):

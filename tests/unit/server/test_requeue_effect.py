@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from takler.core import Bunch, Task
+from takler.exceptions import FlowStateError
 from takler.logging.backends.stdlib_backend import StdlibBackend
 from takler.protocol.commands import RequeueCommand
 from takler.server import run_effect, scheduler as scheduler_module
@@ -65,12 +66,16 @@ def test_reset_serial_does_not_define_the_result(leaf, initial, serial_delta, ex
     tree = scheduler.core_backend.tree
     serial = tree.serial
     before = deepcopy(scheduler.bunch.to_dict())
+    evidence = run_effect.controlled_requeue(scheduler, task.node_path)
+    assert (evidence is None) == (initial == "private")
     response = scheduler.run_command_requeue(
         RequeueCommand(node_paths=[task.node_path, task.node_path])
     )
     assert response.flag == 0
     assert [r.effect for r in response.results] == [expected, "none"]
     assert (before != scheduler.bunch.to_dict()) == (expected == "applied")
+    if evidence is not None:
+        assert evidence.effect() == ("partial" if expected == "applied" else "none")
     assert tree.serial == serial + serial_delta
     assert task.job_password is None and task.attempt_id is None
     assert not task.find_event("ready").value
@@ -140,3 +145,69 @@ def test_custom_task_never_qualifies():
         assert run_effect._requeue_target(scheduler, task.node_path) is None
     finally:
         scheduler.query_service.close()
+
+
+@pytest.mark.parametrize(
+    "attr",
+    [
+        "task_id",
+        "aborted_reason",
+        "try_no",
+        "attempt_id",
+        "submitted_at",
+        "started_at",
+        "ended_at",
+        "job_path",
+        "jobout_path",
+        "orvix_info_path",
+        "is_complete_triggered",
+    ],
+)
+def test_single_visible_attempt_field_is_sufficient(leaf, attr):
+    scheduler, task = leaf
+    value = {"try_no": 3, "is_complete_triggered": True}.get(attr, "test")
+    setattr(task, attr, value)
+    before = deepcopy(scheduler.bunch.to_dict())
+    evidence = run_effect.controlled_requeue(scheduler, task.node_path)
+    task.requeue()
+    assert before != scheduler.bunch.to_dict()
+    assert evidence.effect() == "partial"
+
+
+def test_rejection_preserves_live_attempt_and_limit():
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    slots = flow.add_limit("slots", 1)
+    task = flow.add_task("t")
+    task.add_in_limit("slots")
+    flow.begin()
+    scheduler = Scheduler(bunch)
+    try:
+        assert task.run()
+        task.submission_unknown_reason = "pending"
+        before = deepcopy(bunch.to_dict())
+        evidence = run_effect.controlled_requeue(scheduler, task.node_path)
+        with pytest.raises(FlowStateError):
+            task.requeue()
+        assert before == bunch.to_dict()
+        assert evidence.effect() == "none"
+        assert slots.value == 1 and slots.node_paths == {task.node_path}
+        task.submission_unknown_reason = None
+        evidence = run_effect.controlled_requeue(scheduler, task.node_path)
+        task.requeue()
+        assert evidence.effect() == "partial"
+        assert slots.value == 0 and not slots.node_paths
+    finally:
+        scheduler.query_service.close()
+
+
+def test_unpaired_generated_binding_can_be_public_on_another_node(leaf):
+    scheduler, task = leaf
+    alias = task.generated_parameters.takler_rid
+    alias.value = "unpaired"
+    assert task.task_id is None and task.attempt_id is None
+    task.parent.user_parameters[alias.name] = alias
+    assert run_effect.controlled_requeue(scheduler, task.node_path) is None
+    before = deepcopy(scheduler.bunch.to_dict())
+    task.requeue()
+    assert alias.value is None and scheduler.bunch.to_dict() != before
