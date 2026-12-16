@@ -12,6 +12,7 @@ import weakref
 
 from takler.core import Bunch, Flow, NodeContainer, Task
 from takler.core._fields import Field
+from takler.core import _fixed
 from takler._native.tree import LiveTree, Reference, RegistryOwner
 from takler.logging.backends import stdlib_backend
 from takler.core._run_effect import CORE_CLASSES, CORE_HELPERS
@@ -68,7 +69,9 @@ _OVERRIDES = {
 }
 _SCHEDULER = None
 _HELPERS = ()
-_TREE_METHODS = {cls: fingerprint(cls) for cls in (LiveTree, Reference, RegistryOwner)}
+_TREE_METHODS = {
+    cls: fingerprint(cls) for cls in (LiveTree, Reference, RegistryOwner, Field)
+}
 
 
 def initialize(scheduler_type):
@@ -308,12 +311,6 @@ def _controlled_bunch(scheduler, target, *, single=False):
     bunch = scheduler.bunch
     if not _plain(bunch, Bunch) or type(bunch.flows) is not dict:
         return None
-    if (
-        not _plain(bunch.server_state, ServerState)
-        or not _plain(bunch.server_config, ServerConfig)
-        or type(bunch._service_stopping) is not bool
-    ):
-        return None
     tracker, store = scheduler.query_changes, scheduler.version_store
     if not _plain(tracker, QueryChanges) or not _plain(store, VersionStore):
         return None
@@ -344,6 +341,37 @@ def _controlled_bunch(scheduler, target, *, single=False):
     return bunch
 
 
+def _node_owner(tree, node):
+    owner = vars(node).get("_native_ref")
+    if (
+        type(owner) is Reference
+        and owner.owner is tree.owner
+        and type(owner.index) is int
+        and 0 <= owner.index < len(tree.nodes)
+        and tree.nodes[owner.index] is node
+        and type(owner.pos) is int
+        and owner.pos == 0
+        and "_native_generated" not in vars(node)
+    ):
+        return owner
+    return None
+
+
+def _bound_field(value, cls, owner, pos):
+    if not _plain(value, cls):
+        return False
+    ref = vars(value).get("_native_ref")
+    return (
+        type(ref) is Reference
+        and ref.owner is owner.owner
+        and type(ref.index) is int
+        and ref.index == owner.index
+        and type(ref.pos) is int
+        and ref.pos == pos
+        and "_native_generated" not in vars(value)
+    )
+
+
 def _control_target(scheduler, target, *, managed=True):
     """Resolve an ordinary registered path without calling custom lookups."""
     bunch = _controlled_bunch(scheduler, target, single=managed)
@@ -364,6 +392,9 @@ def _control_target(scheduler, target, *, managed=True):
         or type(tree.owner.target) is not weakref.ReferenceType
         or tree.owner.target() is not tree
         or type(tree.serial) is not int
+        or tree.native is not sys.modules.get("takler_core_native")
+        or type(tree.core) is not tree.native.LiveCore
+        or _fixed._source.get() is not None
     ):
         return None
     # The batch adapter has already checked path syntax. Check every
@@ -380,7 +411,7 @@ def _control_target(scheduler, target, *, managed=True):
     ):
         return None
     for part in parts:
-        if type(node.children) is not list:
+        if _node_owner(tree, node) is None or type(node.children) is not list:
             return None
         for child in node.children:
             if (
@@ -395,16 +426,37 @@ def _control_target(scheduler, target, *, managed=True):
                 break
         else:
             return None
-    owner = vars(node).get("_native_ref")
-    if (
-        type(owner) is not Reference
-        or owner.owner is not tree.owner
-        or type(owner.index) is not int
-        or not 0 <= owner.index < len(tree.nodes)
-        or tree.nodes[owner.index] is not node
-    ):
+    owner = _node_owner(tree, node)
+    if owner is None:
         return None
     return tree, node, owner
+
+
+def _requeue_target(scheduler, target):
+    """Limit native reset to a single registered Task with known scalar slots."""
+    resolved = _control_target(scheduler, target)
+    if resolved is None:
+        return None
+    tree, node, owner = resolved
+    if (
+        type(node) is not Task
+        or type(node.children) is not list
+        or node.children
+        or tree.bunch._artifact_path_index is not None
+        or not _bound_field(node.state, State, owner, 0)
+        or type(node.times) is not list
+        or node.times
+        or node.repeat is not None
+        or node.trigger_expression is not None
+        or node.complete_trigger_expression is not None
+    ):
+        return None
+    for values, cls in ((node.events, Event), (node.meters, Meter)):
+        if type(values) is not list or any(
+            not _bound_field(value, cls, owner, pos) for pos, value in enumerate(values)
+        ):
+            return None
+    return resolved
 
 
 def controlled_event(scheduler, target):
@@ -443,7 +495,14 @@ def controlled_run(scheduler, target):
     statuses. Builtin tracking changes only ephemeral query/version metadata.
     """
     bunch = _controlled_bunch(scheduler, target)
-    if bunch is None:
+    # Only RUN depends on the service state. A control must check the
+    # registration before accessing any descriptors backed by the core.
+    if (
+        bunch is None
+        or not _plain(bunch.server_state, ServerState)
+        or not _plain(bunch.server_config, ServerConfig)
+        or type(bunch._service_stopping) is not bool
+    ):
         return None
     pending = [bunch, *bunch.flows.values()]
     seen = set()

@@ -1,12 +1,24 @@
 """Requeue effects reflect serialized differences, including repeated resets."""
 
 from copy import deepcopy
+import logging
+from unittest.mock import Mock
 
 import pytest
 
-from takler.core import Bunch
+from takler.core import Bunch, Task
+from takler.logging.backends.stdlib_backend import StdlibBackend
 from takler.protocol.commands import RequeueCommand
+from takler.server import run_effect, scheduler as scheduler_module
 from takler.server.scheduler import Scheduler
+
+
+@pytest.fixture(autouse=True)
+def quiet_controls(monkeypatch):
+    adapter = StdlibBackend().get_named_logger("server.scheduler")
+    monkeypatch.setattr(adapter._logger, "level", logging.WARNING)
+    monkeypatch.setattr(adapter._logger, "_cache", {})
+    monkeypatch.setattr(scheduler_module, "logger", adapter)
 
 
 @pytest.fixture
@@ -76,3 +88,55 @@ def test_overlapping_reset_reports_only_the_first_visible_change(leaf, leaf_firs
     assert [r.target for r in response.results] == paths
     assert [r.effect for r in response.results] == ["applied", "none"]
     assert response.flag == 0 and not task.find_event("ready").value
+
+
+def test_only_registered_leaves_qualify(leaf):
+    scheduler, task = leaf
+    for path in ("/f", "/f/g", "/f/g/missing"):
+        assert run_effect._requeue_target(scheduler, path) is None
+    tree, node, owner = run_effect._requeue_target(scheduler, task.node_path)
+    assert node is owner.resolve() is task
+    assert tree is scheduler.core_backend.tree
+    task.parent.add_task("new")
+    assert tree.dirty
+    assert run_effect._requeue_target(scheduler, task.node_path) is None
+    assert tree.dirty
+
+
+@pytest.mark.parametrize(
+    "change", ["parent", "field", "target", "lookup", "reset", "ancestor", "core"]
+)
+def test_qualification_rejects_changed_owners_and_hooks(leaf, change, monkeypatch):
+    scheduler, task = leaf
+    path = task.node_path
+    tree = scheduler.core_backend.tree
+    spy = Mock()
+    owner, attr, value = {
+        "parent": (task.parent, "_native_ref", task._native_ref),
+        "field": (task.meters[0], "_native_ref", task.parent._native_ref),
+        "target": (task, "_native_ref", task.parent._native_ref),
+        "lookup": (scheduler.bunch, "find_node", spy),
+        "ancestor": (task.parent, "get_root", spy),
+        "reset": (task, "requeue", spy),
+        "core": (tree, "core", spy),
+    }[change]
+    assert run_effect._requeue_target(scheduler, path) is not None
+    monkeypatch.setattr(owner, attr, value)
+    assert run_effect._requeue_target(scheduler, path) is None
+    assert not spy.mock_calls
+
+
+def test_custom_task_never_qualifies():
+    class CustomTask(Task):
+        def requeue(self, reset_repeat=True):
+            pytest.fail("qualification must not run a task")
+
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    task = CustomTask("custom")
+    flow.add_task(task)
+    scheduler = Scheduler(bunch)
+    try:
+        assert run_effect._requeue_target(scheduler, task.node_path) is None
+    finally:
+        scheduler.query_service.close()
