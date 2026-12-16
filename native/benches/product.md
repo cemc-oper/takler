@@ -49,12 +49,15 @@ package bytecode files before and after the runs. `CACHED` had 1,042.
 The operating system page cache and interpreter standard library were
 left in place. These labels refer to installed package bytecode only.
 
+Set `TRACER` to the absolute path of the original scenario tracer, as in
+the [four-process experiment](cli-contention.md#isolate-interpreter-work).
+
 ```bash
 umask 077
 unset TAKLER_CORE_BACKEND PYTHONPATH
 for env in "$COLD" "$CACHED" "$COLD" "$CACHED" "$COLD" "$CACHED" "$CACHED" "$CACHED"
 do
-    "$env/bin/python" -B -m native.benches.child_contention ../takler-test-suite/assets/monitor_child.py
+    "$env/bin/python" -B -m native.benches.child_contention "$TRACER"
 done
 for env in "$COLD" "$CACHED"
 do

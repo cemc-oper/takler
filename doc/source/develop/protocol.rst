@@ -166,7 +166,7 @@ HTTP 编码的线上形式是信封 JSON
         客户端、transport 与服务端日志；响应信封**回显**请求的
         ``trace_id``
     * - ``target``
-      - 为路线图中的代理路由预留，本阶段从不设置
+      - 为代理路由预留，当前实现不设置该字段
     * - ``auth``
       - 凭据进入消息体时的载体（三个字段名与 gRPC metadata 键对应：
         ``job_password`` / ``secret`` / ``user`` ）。 gRPC 与 HTTP

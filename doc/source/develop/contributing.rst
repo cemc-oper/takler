@@ -174,16 +174,16 @@ CI
 本地配对检查与发布验证
 ~~~~~~~~~~~~~~~~~~~~~~
 
-本地联调时，把两个仓库检出到同一父目录，并从 ``takler-client/``
-运行以下命令。
+本地联调时，将环境变量 ``TAKLER_REPO`` 设为 Takler 仓库根目录的绝对路径，
+再从 ``takler-client/`` 根目录运行以下命令。
 
 .. code-block:: bash
 
-    export TAKLER_REPO=../takler
+    export TAKLER_CLIENT_REPO="$PWD"
     (
-      cd "$TAKLER_REPO"
+      cd "$TAKLER_REPO" || exit 1
       uv sync --locked --all-groups --extra http
-      TAKLER_CLIENT_REPO=../takler-client bash scripts/check_proto.sh
+      bash scripts/check_proto.sh
     )
     make proto-check wire-check
     make http-contract load-contract replace-contract show-contract

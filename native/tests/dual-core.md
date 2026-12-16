@@ -10,23 +10,22 @@ Python/gRPC and QRY-001 on Go/HTTP.
 
 ## Independent reconstruction
 
-Keep the reference in a private directory outside the working tree.
-The [archived checksums](../benches/dual-core.sha256) are relative to
-that directory. The bundle contains the complete merge history and
-the version tag `v0.1.0`. Verify trusted bytes before using them.
+Start at the root of a full clone with tags, including `v0.1.0`.
+Set `REPLAY` to a fresh private directory outside the working tree.
+The merge and both parents are in this repository's history.
 
 ```sh
-git bundle verify /private/archive/dual.bundle
-git clone -b main /private/archive/dual.bundle /private/replay/takler
-cd /private/replay/takler
+git clone --no-checkout . "${REPLAY:?}/takler" || exit 1
+cd "$REPLAY/takler" || exit 1
+git checkout --detach 2466d28a50b0b7c091314ff51a6ad466258a33ff || exit 1
 git rev-parse HEAD
 uv lock --check
 python scripts/build_wheels.py ../wheels
 (cd ../wheels && sha256sum -c SHA256SUMS)
 ```
 
-The same sources are available by checking out the full merge hash in
-a fresh local clone with tags. Use the archived revision's
+The [archived checksums](../benches/dual-core.sha256) identify the original
+bundle, wheels and source files. Use the archived revision's
 [isolated install steps](default-core.md#candidate). The original Linux
 x86-64 CPython 3.14.3 build yielded Takler `0.1.1.dev398+g2466d28a5`,
 Core `0.1.1` service API 3 and optional Summary `0.1.0` API 1. A rebuild

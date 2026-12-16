@@ -22,12 +22,12 @@ Preflight and the production replacement are independent measurements. The initi
 
 ## Reproduce
 
-Use an existing private evidence directory for `PRIVATE`.
+Use an existing private evidence directory for `PRIVATE`. Set `REFERENCE_SRC` as described in [scheduler compatibility](../README.md#scheduler-compatibility).
 
 ```sh
 cargo test --locked --manifest-path native/Cargo.toml -p takler-core
 cargo build --locked --manifest-path native/Cargo.toml -p takler-core --example trigger_trace
-export PYTHONPATH=../../repo/takler/src
+export PYTHONPATH="$REFERENCE_SRC"
 .venv/bin/python -B native/tools/reference/triggers.py
 .venv/bin/python -B native/tools/reference/guards.py
 .venv/bin/python -B native/tools/reference/trigger_diff.py --mismatch "$PRIVATE/trigger-mismatch.json"

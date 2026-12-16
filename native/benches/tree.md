@@ -19,12 +19,12 @@ The reference is Python `16e11efc9b09` on CPython 3.14.3. The structural driver 
 
 ## Reproduce from the development checkout
 
-Use the same private input as the paired M5 run. Both Python drivers compare against the separate reference checkout.
+Use the same private input as the paired M5 run. Both Python drivers use the [pinned Python reference](../README.md#scheduler-compatibility) selected by `REFERENCE_SRC`.
 
 ```sh
 cargo build --manifest-path native/Cargo.toml --locked -p takler-core --example trace --example tree_trace
-PYTHONPATH=../../repo/takler/src .venv/bin/python -B native/tools/reference/tree.py
-PYTHONPATH=../../repo/takler/src .venv/bin/python -B native/tools/reference/differential.py
+PYTHONPATH="$REFERENCE_SRC" .venv/bin/python -B native/tools/reference/tree.py
+PYTHONPATH="$REFERENCE_SRC" .venv/bin/python -B native/tools/reference/differential.py
 cargo build --manifest-path native/Cargo.toml --locked -p takler-core --release --example tree_cost
 for trial in 1 2 3
 do

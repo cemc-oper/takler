@@ -28,12 +28,12 @@ The M8-10 build passed 81 workspace tests. The Python writer at `16e11efc9b09` a
 
 The [interleaving generator](../tools/reference/interleave.py) matched 250 generated cases, 3,530 steps and 582 simulated submissions. It includes two flows, shared limits, repeated tasks, time jumps, halts, event and meter changes, control commands and child reports. It compares order, task identity presence, status, repeat, latches, values, total tokens and exact holder paths after each step. The built-in executor has a fixed successful outcome for these generated cases. Separate launch tests inject definite failure and uncertainty. The two earlier differential suites still match 150 structural cases (1,188 steps) and 150 scheduling cases (752 steps).
 
-From the development checkout with the matching `takler-core-native` wheel installed, use a private directory for `PRIVATE`.
+From the development checkout with the matching `takler-core-native` wheel installed, use a private directory for `PRIVATE`. Set `REFERENCE_SRC` as described in [scheduler compatibility](../README.md#scheduler-compatibility).
 
 ```sh
 cargo test --locked --manifest-path native/Cargo.toml --workspace
 cargo build --locked --manifest-path native/Cargo.toml -p takler-core --example interleave --example trace --example tree_trace
-export PYTHONPATH=../../repo/takler/src
+export PYTHONPATH="$REFERENCE_SRC"
 .venv/bin/python -B native/tools/reference/interleave.py --failure "$PRIVATE/interleave-mismatch.json"
 .venv/bin/python -B native/tools/reference/tree.py
 .venv/bin/python -B native/tools/reference/differential.py

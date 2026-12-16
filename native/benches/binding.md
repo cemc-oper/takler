@@ -48,14 +48,14 @@ The [boundary tests](../tests/python/test_binding_cost.py) reject a foreign curs
 
 ## Reproduction
 
-Use a private directory and install the matching wheel first. The 100,000-waiter input has SHA-256 `c52127e30aba06abf8af993c95a3f855d59ba873c4d2f90c020a8be6b340a7d3`.
+Use a private directory and install the matching wheel first. Set `REFERENCE_SRC` as described in [scheduler compatibility](../README.md#scheduler-compatibility). The 100,000-waiter input has SHA-256 `c52127e30aba06abf8af993c95a3f855d59ba873c4d2f90c020a8be6b340a7d3`.
 
 ```sh
 umask 077
 for n in 1 100
 do
     .venv/bin/python -B -c 'from native.benches.schedule import fixture; import sys; sys.stdout.write(fixture(int(sys.argv[1])*1000))' "$n" > "$PRIVATE/waiters${n}k.json"
-    PYTHONPATH=../../repo/takler/src .venv/bin/python -B native/benches/binding.py "$PRIVATE/waiters${n}k.json" python
+    PYTHONPATH="$REFERENCE_SRC" .venv/bin/python -B native/benches/binding.py "$PRIVATE/waiters${n}k.json" python
     PYTHONPATH=src .venv/bin/python -B native/benches/binding.py "$PRIVATE/waiters${n}k.json" rust
 done
 for budget in 16 64 256 1024

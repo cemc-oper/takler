@@ -52,7 +52,6 @@ The paired Go client passed its checks, including protocol freshness.
 The [platform matrix](installation-matrix.md#results) and
 [support boundaries](../../doc/source/operation/support-boundaries.rst)
 still apply. The archived [capacity review](../benches/performance-evidence.md)
-excludes the interrupted observation run. The observer investigation,
-mixed-load acceptance, final release pairing and cluster validation
-remain open. See the [product roadmap](../../doc/source/develop/roadmap.rst)
-for follow-up work.
+excludes the interrupted observation run. The cause of the crash remains
+unknown. Mixed-load acceptance, final release pairing and cluster validation
+remain open.

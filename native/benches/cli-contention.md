@@ -17,9 +17,11 @@ and one Complete per task. Each group waits for all four previous
 calls to exit. This creates more sustained process contention than
 the large monitor. There is no Shell body, periodic load or TUI.
 
-Run from the scheduler root with `ENV` set to the installed environment
-and `SUITE` to the pinned scenario checkout. The original suite tracer
-executes the console script with `-B` and times the entire process.
+Run from the scheduler root with `ENV` set to the installed environment.
+Set `TRACER` to the absolute path of the pinned scenario suite's
+`monitor_child.py`. The [driver](child_contention.py) checks its SHA-256
+before running it. The tracer executes the console script with `-B` and
+times the entire process.
 That flag suppresses bytecode writes. Existing caches can still be read.
 Use separate runs before and after compiling the installed packages.
 
@@ -29,12 +31,12 @@ export TAKLER_CORE_BACKEND=rust
 unset PYTHONPATH
 for n in 1 2 3
 do
-    "$ENV/bin/python" -B -m native.benches.child_contention "$SUITE/assets/monitor_child.py"
+    "$ENV/bin/python" -B -m native.benches.child_contention "$TRACER"
 done
 "$ENV/bin/python" -I -m compileall -q "$ENV/lib/python3.14/site-packages"
 for n in 1 2 3 4 5
 do
-    "$ENV/bin/python" -B -m native.benches.child_contention "$SUITE/assets/monitor_child.py"
+    "$ENV/bin/python" -B -m native.benches.child_contention "$TRACER"
 done
 ```
 
