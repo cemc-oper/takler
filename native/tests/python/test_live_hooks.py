@@ -1,6 +1,7 @@
 """Real trusted callbacks against the registered object, without trace replay."""
 
 import warnings
+from unittest.mock import Mock
 
 import pytest
 import takler_core_native as native
@@ -9,7 +10,12 @@ from native.tests.python.test_node_api import Marker, document, registered
 from takler._native.tree import LiveTree
 from takler.core import Bunch, NodeContainer, NodeStatus, task
 from takler.exceptions import FlowStateError, UnsupportedValueError
+from takler.protocol.commands import ForceCommand, RequeueCommand
 from takler.serialization import build_definition
+from takler.serialization.checkpoint import restore_checkpoint
+from takler.serialization.registry import using_registry
+from takler.server import batch
+from takler.server.scheduler import Scheduler
 
 
 def test_custom_codec_and_reentrant_reports():
@@ -269,3 +275,53 @@ def test_new_child_cannot_bypass_registration_during_submission(monkeypatch):
     assert executions == ["outer", "inner"] and pool.node_paths == {child.node_path}
     child.complete()
     assert not pool.node_paths and pool.value == 0
+
+
+def test_control_fallback_preserves_registered_data_and_reentrant_lookup(monkeypatch):
+    calls = []
+
+    class WithControls(Marker):
+        def requeue(self, reset_repeat=True):
+            calls.append("reset")
+            super().requeue(reset_repeat)
+            self.tag = "updated"
+            self.notify_query_change("runtime")
+
+        def find_event(self, name):
+            if getattr(self, "watch", False):
+                calls.append("lookup")
+                self.parent.find_node("/f/next").suspend()
+            return super().find_event(name)
+
+    codec = registered(WithControls)
+    with using_registry(codec):
+        root = Bunch()
+        flow = root.add_flow("f")
+        custom = flow.add_task(WithControls("t", "original"))
+        custom.add_event("ready")
+        other = flow.add_task("next")
+        server = Scheduler(root)
+        try:
+            flow.begin()
+            before = server.version_store.pin()
+            spy = Mock(wraps=batch._snapshot)
+            monkeypatch.setattr(batch, "_snapshot", spy)
+            result = server.run_command_requeue(RequeueCommand(node_paths=["/f/t"]))
+            assert result.results[0].effect == "applied"
+            assert custom.tag == "updated"
+            custom.watch = True
+            forced = server.run_command_force(
+                ForceCommand(paths=["/f/t:ready"], state="clear")
+            )
+            assert forced.results[0].effect == "applied"
+            assert calls == ["reset", "lookup"] and spy.call_count == 4
+            assert not custom.events[0].value and other.state.suspended
+            current = server.version_store.pin()
+            row = current.public_node("/f/t")
+            assert row["type_id"] == "example.marker" and "tag" not in row
+            for version, tag in ((before, "original"), (current, "updated")):
+                saved = version.checkpoint_document(registry=codec)
+                recovered = restore_checkpoint(saved, registry=codec).find_node("/f/t")
+                assert type(recovered) is WithControls and recovered.tag == tag
+        finally:
+            server.query_service.close()
