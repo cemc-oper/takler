@@ -5,7 +5,11 @@ import asyncio
 import pytest
 
 from takler.core import Bunch
-from takler.serialization.version import SHARD_NODES
+from takler.protocol.commands import Command, ForceCommand, RequeueCommand
+from takler.protocol.query_v1 import PageRequest, SinceRequest
+from takler.serialization.version import SHARD_NODES, VersionUnavailable
+from takler.server import query_changes
+from takler.server.handlers import CommandHandlers
 from takler.server.scheduler import Scheduler
 
 MARKER = "LOAD_MARKER"
@@ -139,3 +143,128 @@ def test_a_sparse_write_shares_other_rows_and_shards():
             prior = after
     finally:
         server.query_service.close()
+
+
+def since(page):
+    return SinceRequest(
+        kind="since_request",
+        schema_version=1,
+        field_groups=["summary"],
+        session_id=page.session_id,
+        query_id=page.query_id,
+        since_revision=page.base_revision,
+    )
+
+
+def test_mixed_batch_incremental_read_matches_full_publication(
+    branches, quiet_controls
+):
+    server, left, right = branches
+    assert left.run()
+    old = server.version_store.pin()
+    attempt = left.attempt_id
+    handler = CommandHandlers(server)
+    service = server.query_service
+    page_request = PageRequest(
+        kind="page_request", schema_version=1, field_groups=["summary"]
+    )
+
+    async def exercise():
+        page = await service.page(page_request)
+        assert page.complete and page.base_revision == old.state_version
+        cache = {row.path: row for row in page.nodes}
+        assert cache[left.node_path].attempt_id == attempt
+        reply = await handler.handle(
+            Command.FORCE,
+            ForceCommand(
+                paths=[right.node_path + ":ready", "bad", right.node_path + ":ready"],
+                state="set",
+            ),
+        )
+        assert reply.flag == 16
+        assert [r.effect for r in reply.results] == ["applied", "none", "none"]
+        before, written = await local_write(server, right, "final")
+        assert before.public_node(right.node_path)["events"][0]["value"]
+        result = await handler.handle(
+            Command.REQUEUE, RequeueCommand(node_paths=[left.node_path])
+        )
+        assert result.results[0].effect == "applied"
+        current = server.version_store.pin()
+        assert current.state_version == old.state_version + 3
+        assert current.state_version == written.state_version + 1
+        delta = await service.since(since(page))
+        assert delta.kind == "since" and delta.target_revision == current.state_version
+        assert {(op.op, op.path) for op in delta.operations} == {
+            ("upsert_summary", left.node_path),
+            ("invalidate_scope", right.node_path),
+        }
+        for op in delta.operations:
+            if op.op == "upsert_summary":
+                cache[op.path] = op.node
+            else:
+                refresh = await service.page(
+                    page_request.model_copy(update={"scope_path": op.path})
+                )
+                assert refresh.base_revision == current.state_version
+                cache.update({row.path: row for row in refresh.nodes})
+        fresh = await service.page(page_request)
+        assert fresh.base_revision == current.state_version
+        assert cache == {row.path: row for row in fresh.nodes}
+        assert cache[left.node_path].attempt_id is None
+        assert old.public_node(left.node_path)["attempt_id"] == attempt
+        assert not old.public_node(right.node_path)["events"][0]["value"]
+        assert params(old, right)[MARKER] == "start"
+        assert params(current, right)[MARKER] == "final"
+        assert current.public_node(right.node_path)["events"][0]["value"]
+
+    asyncio.run(exercise())
+
+
+def test_failed_publication_never_promotes_a_stale_or_partial_version(
+    branches, quiet_controls, monkeypatch
+):
+    server, left, right = branches
+    store = server.version_store
+    old = store.pin()
+    with monkeypatch.context() as limit:
+        limit.setattr(store, "max_bytes", 1)
+        response = asyncio.run(
+            CommandHandlers(server).handle(
+                Command.FORCE,
+                ForceCommand(
+                    paths=[node.node_path + ":ready" for node in (left, right)],
+                    state="set",
+                ),
+            )
+        )
+        assert [r.effect for r in response.results] == ["applied", "applied"]
+        assert left.events[0].value and right.events[0].value
+        assert (
+            store.current is old and old.state_version < server.query_changes.revision
+        )
+        for pin in (store.pin, store.pin_query):
+            with pytest.raises(VersionUnavailable, match="version_memory_limit"):
+                pin()
+    store.rebuild(state_version=server.query_changes.revision)
+    restored = store.pin()
+    assert restored.state_version == old.state_version + 1
+    for node in (left, right):
+        assert not old.public_node(node.node_path)["events"][0]["value"]
+        assert restored.public_node(node.node_path)["events"][0]["value"]
+
+
+def test_expired_marker_history_requires_a_fresh_page(branches, monkeypatch):
+    server, left, right = branches
+    monkeypatch.setattr(query_changes, "MAX_CHANGE_BATCHES", 1)
+
+    async def exercise():
+        service = server.query_service
+        page = await service.page(
+            PageRequest(kind="page_request", schema_version=1, field_groups=["summary"])
+        )
+        await local_write(server, left, "first")
+        await local_write(server, right, "second")
+        delta = await service.since(since(page))
+        assert delta.kind == "reset" and delta.reason == "history_expired"
+
+    asyncio.run(exercise())

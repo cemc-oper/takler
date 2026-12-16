@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from unittest import mock
@@ -33,6 +34,7 @@ import pytest
 
 from takler.serialization import export_definition
 from takler.core import Bunch, Flow, NodeStatus
+from takler.logging.backends.stdlib_backend import StdlibBackend
 from takler.protocol.commands import (
     REQUEST_TYPE_BY_COMMAND,
     BeginCommand,
@@ -43,6 +45,17 @@ from takler.server.handlers import METHOD_NAME_BY_COMMAND, CommandHandlers
 from takler.server.grpc_transport import GrpcTransport
 from takler.server.protocol import takler_pb2
 from takler.server.scheduler import Scheduler
+from takler.server import scheduler as scheduler_module
+
+
+@pytest.fixture
+def quiet_controls(monkeypatch):
+    """Use a real suppressed adapter independently of pytest log capture."""
+    adapter = StdlibBackend().get_named_logger("server.scheduler")
+    monkeypatch.setattr(adapter._logger, "level", logging.WARNING)
+    monkeypatch.setattr(adapter._logger, "_cache", {})
+    monkeypatch.setattr(scheduler_module, "logger", adapter)
+
 
 FLOW1 = "flow1"
 TASK1 = "/flow1/container1/task1"

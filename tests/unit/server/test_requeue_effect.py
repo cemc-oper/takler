@@ -1,25 +1,18 @@
 """Requeue effects reflect serialized differences, including repeated resets."""
 
 from copy import deepcopy
-import logging
 from unittest.mock import Mock
 
 import pytest
 
 from takler.core import Bunch, NodeStatus, RepeatDate, Task
 from takler.exceptions import AttemptMismatchError, FlowStateError
-from takler.logging.backends.stdlib_backend import StdlibBackend
 from takler.protocol.commands import CompleteCommand, RequeueCommand
-from takler.server import batch, run_effect, scheduler as scheduler_module
+from takler.server import batch, run_effect
 from takler.server.scheduler import Scheduler
 
 
-@pytest.fixture(autouse=True)
-def quiet_controls(monkeypatch):
-    adapter = StdlibBackend().get_named_logger("server.scheduler")
-    monkeypatch.setattr(adapter._logger, "level", logging.WARNING)
-    monkeypatch.setattr(adapter._logger, "_cache", {})
-    monkeypatch.setattr(scheduler_module, "logger", adapter)
+pytestmark = pytest.mark.usefixtures("quiet_controls")
 
 
 @pytest.fixture
