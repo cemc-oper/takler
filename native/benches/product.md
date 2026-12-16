@@ -332,6 +332,10 @@ final source. Both checks used a host with working asyncio socket pairs.
 
 ## Scheduling under batch event pressure
 
+This section records the original WARNING-only experiment. The later
+[single-task control regression](single-task-controls.md) also covers
+managed INFO output and individual leaf resets on a 106,300-task tree.
+
 **Trigger.** The 10,000-task PERF-04 structural regression took about
 34 s each for a 100-target set and clear. A split control on the frozen
 build measured 30.885 s in the set handler out of 32.705 s total.
@@ -354,8 +358,8 @@ script entry, every acknowledgement and final cleanup.
 
 Keep a specialized path only if the large batch handler time drops at
 least 50%, with no missed or duplicate jobs, incorrect effects, identity
-or capacity differences. Exclude extensions, enabled INFO sinks and
-unproven targets from the optimization. Investigate any repeatable scan
+or capacity differences. For this experiment, exclude extensions,
+enabled INFO sinks and unproven targets. Investigate any repeatable scan
 or launch slowdown above 20% separately. Stop after a decision on this
 workload. The historical sustained mixed load stays a separate test.
 
@@ -435,21 +439,35 @@ explain the initial outlier. Time to process creation p95 fell from
 29.3 to 140.3 jobs/s. All 576 entries across the two sets of comparisons
 matched their attempts. The scan and hook slowdown did not recur.
 
-**Decision.** Use the native commit serial to classify eligible event
-writes. Qualify each target independently. An identical write leaves the
-serial unchanged. A changed value publishes before the next target.
-Keep whole snapshots for node force, other attributes, dirty trees,
-extensions, overridden lookups, custom tracking or active INFO sinks.
-In particular, a default INFO setup can still incur the original cost.
-The results support shorter synchronous release time with suppressed
-INFO. They do not establish faster subprocess creation or higher
-sustained throughput in an external scheduler.
+**Original decision.** Use the native commit serial to classify eligible
+event writes. Qualify each target independently. An identical write
+leaves the serial unchanged. A changed value publishes before the next
+target. The tested build retained whole snapshots for node force, other
+attributes, dirty trees, extensions, overridden lookups, custom tracking
+and active INFO sinks. The results support shorter synchronous release
+time with suppressed INFO. Subprocess creation and sustained throughput
+in an external scheduler need separate measurements.
 
 The installed regression selection passed 232 tests, including the
 original PERF-04 cases. With INFO handling enabled the complete set
 and clear cases still took 31.10 and 33.22 seconds respectively.
 The isolated effect selection passed 139 tests on source. The strict
 documentation build also passed.
+
+### Follow-up on managed logging and leaf resets
+
+The [later regression](single-task-controls.md#measured-results) used the
+same native Service API. It exercised named events with standard library
+logging and Loguru 0.7.3 at INFO and WARNING. All 7,440 measured event
+requests returned successful receipts matching public state. The service
+rechecks the active logging chain and live registration on every target.
+Unknown callbacks and custom serializers retain full snapshot evidence.
+
+A native commit can clear private attempt data while leaving a leaf's
+serialized state unchanged. The [reset proof](../../src/takler/server/run_effect.py)
+compares visible fields before and after dispatch. All six measured idle
+resets returned `none`. These timings cover the original service commands.
+They do not measure dependency release, job launch or production capacity.
 
 ## Checkpoint save and recovery
 
