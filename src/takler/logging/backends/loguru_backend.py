@@ -66,6 +66,7 @@ from takler.logging.backends import (
     _RUN_MAP_LEVEL,
     map_level,
 )
+from takler.logging.backends._control import console_stream, original
 from takler.logging.config import AUDIT_COMPONENT
 from takler.logging.errors import ApplyResult, SettingFailure
 from takler.logging.levels import LEVEL_ORDER, LogLevel
@@ -188,6 +189,7 @@ class LoguruBackend(LoggingBackend):
         # these ids are removed on reconfiguration so other (non-Takler) loguru
         # handlers are left untouched.
         self._handler_ids: List[int] = []
+        self._console_id = None
         # loguru pre-installs a default stderr handler (id 0). We remove it once
         # on first configuration so our canonical console sink is the sole
         # stderr destination and records are not emitted twice.
@@ -266,6 +268,7 @@ class LoguruBackend(LoggingBackend):
                 # Already removed (for example by a direct loguru call); ignore.
                 pass
         self._handler_ids.clear()
+        self._console_id = None
 
     def _take_over_default_handler(self) -> None:
         """Remove loguru's pre-installed default stderr handler once.
@@ -303,6 +306,7 @@ class LoguruBackend(LoggingBackend):
 
         handler_id = self._logger.add(sys.stderr, **add_kwargs)
         self._handler_ids.append(handler_id)
+        self._console_id = handler_id
 
     def _install_file_sink(self, config: "ResolvedConfig") -> Optional[SettingFailure]:
         """Install a rotating file sink, handling open/create failures gracefully.
@@ -435,3 +439,70 @@ _RUN_EFFECT_HELPERS = (
     (sys.modules[__name__], "map_level", _RUN_MAP_LEVEL),
     (sys.modules[__name__], "_SUPPORTED_LEVELS", _run_stamp(_SUPPORTED_LEVELS)),
 )
+
+
+# Restrict these private Loguru details to the adapter. An unknown layout
+# still logs normally, but cannot certify a synchronous command.
+try:
+    from loguru._handler import Handler
+    from loguru._logger import context
+    from loguru._simple_sinks import StreamSink
+except ImportError:
+    Handler = StreamSink = None
+else:
+    _HANDLER = _run_fingerprint(Handler)
+    _SINK = _run_fingerprint(StreamSink)
+
+
+def _controlled_console(adapter):
+    """Check the current sink graph after the caller checked logger identities."""
+    if Handler is None or StreamSink is None:
+        return False
+    logger = adapter._logger
+    core = logger._core
+    handler_id = adapter._backend._console_id
+    if not (
+        core is _loguru_logger._core
+        and type(handler_id) is int
+        and type(core.handlers) is dict
+        and len(core.handlers) == 1
+        and type(next(iter(core.handlers))) is int
+        and core.patcher is None
+        and type(core.extra) is dict
+        and not core.extra
+        and type(context.get()) is dict
+        and not context.get()
+        and type(logger._options) is tuple
+        and len(logger._options) == 9
+    ):
+        return False
+    *options, patchers, extra = logger._options
+    if not (
+        all(
+            actual is expected
+            for actual, expected in zip(
+                options, (None, 0, False, False, False, False, True), strict=True
+            )
+        )
+        and type(patchers) is list
+        and not patchers
+        and type(extra) is dict
+        and len(extra) == 1
+        and type(next(iter(extra))) is str
+        and type(extra.get("takler_name")) is str
+    ):
+        return False
+    handler = core.handlers.get(handler_id)
+    return (
+        original(handler, Handler, _HANDLER)
+        and type(handler._levelno) is int
+        and handler._filter is None
+        and handler._is_formatter_dynamic is False
+        and handler._colorize is False
+        and handler._serialize is False
+        and handler._enqueue is False
+        and type(handler._decolorized_format) is str
+        and handler._decolorized_format == _CONSOLE_FORMAT + "\n{exception}"
+        and original(handler._sink, StreamSink, _SINK)
+        and console_stream(handler._sink._stream)
+    )

@@ -8,11 +8,14 @@ revision or a Task type check cannot certify this operation.
 from types import MethodType
 import sys
 import inspect
+import weakref
 
 from takler.core import Bunch, Flow, NodeContainer, Task
 from takler.core._fields import Field
+from takler._native.tree import LiveTree, Reference, RegistryOwner
+from takler.logging.backends import stdlib_backend
 from takler.core._run_effect import CORE_CLASSES, CORE_HELPERS
-from takler._run_effect import class_members as _methods, stamp as _stamp
+from takler._run_effect import class_members as _methods, stamp as _stamp, fingerprint
 from takler.core.bunch import ServerState, ServerConfig
 from takler.core.calendar import Calendar
 from takler.core.state import State, NodeStatus
@@ -27,7 +30,11 @@ from takler.serialization import registry as registry_module
 from takler.server.query_changes import QueryChanges
 
 try:
-    from takler.logging.backends.loguru_backend import LoguruNamedLogger, LoguruBackend
+    from takler.logging.backends.loguru_backend import (
+        LoguruNamedLogger,
+        LoguruBackend,
+        _controlled_console,
+    )
     from loguru._logger import Logger as LoguruLogger, Core as LoguruCore
 except ImportError:
     LoguruNamedLogger = LoguruBackend = LoguruLogger = LoguruCore = None
@@ -61,6 +68,7 @@ _OVERRIDES = {
 }
 _SCHEDULER = None
 _HELPERS = ()
+_TREE_METHODS = {cls: fingerprint(cls) for cls in (LiveTree, Reference, RegistryOwner)}
 
 
 def initialize(scheduler_type):
@@ -86,9 +94,18 @@ def _plain(value, cls):
     return type(value) is cls and vars(value).keys().isdisjoint(_OVERRIDES[cls])
 
 
+def _control_logger(value):
+    """Single reset/event commands only emit scheduler INFO, never RUN hooks."""
+    if type(value) is stdlib_backend._StdlibNamedLogger:
+        return stdlib_backend._controlled_info(value)
+    return _loguru_info(value, console=True)
+
+
 def _quiet_logger(value):
-    # An enabled user sink/filter/patcher can change arbitrary nodes. Only the
-    # builtin adapter's suppressed INFO path is certified here.
+    return _loguru_info(value, console=False)
+
+
+def _loguru_info(value, *, console):
     if LoguruNamedLogger is None or not _plain(value, LoguruNamedLogger):
         return False
     backend, logger = value._backend, value._logger
@@ -97,11 +114,11 @@ def _quiet_logger(value):
         and _plain(logger, LoguruLogger)
         and _plain(logger._core, LoguruCore)
         and type(logger._core.min_level) is int
-        and logger._core.min_level > 20
         and type(logger._core.levels_lookup) is dict
         and type(logger._core.levels_lookup.get("INFO")) is tuple
         and type(logger._core.levels_lookup["INFO"][2]) is int
         and logger._core.levels_lookup["INFO"][2] == 20
+        and (logger._core.min_level > 20 or (console and _controlled_console(value)))
     )
 
 
@@ -264,7 +281,7 @@ def controlled_native(scheduler, target, operation):
     return NativeEffect(tree)
 
 
-def _controlled_bunch(scheduler, target):
+def _controlled_bunch(scheduler, target, *, single=False):
     """Check shared dispatch, logger, registration and tracking assumptions."""
     if (
         _SCHEDULER is None
@@ -281,7 +298,10 @@ def _controlled_bunch(scheduler, target):
         return None
     from takler.server import scheduler as scheduler_module
 
-    if not _quiet_logger(task_node.logger) or not _quiet_logger(
+    if single:
+        if not _control_logger(scheduler_module.logger):
+            return None
+    elif not _quiet_logger(task_node.logger) or not _quiet_logger(
         scheduler_module.logger
     ):
         return None
@@ -324,26 +344,31 @@ def _controlled_bunch(scheduler, target):
     return bunch
 
 
-def controlled_event(scheduler, target):
-    """Prove a single native event write without calling a custom lookup."""
-    from takler._native.tree import LiveTree, Reference
-
-    bunch = _controlled_bunch(scheduler, target)
+def _control_target(scheduler, target, *, managed=True):
+    """Resolve an ordinary registered path without calling custom lookups."""
+    bunch = _controlled_bunch(scheduler, target, single=managed)
     if bunch is None:
         return None
     tree = vars(bunch).get("_native_tree")
     if (
         type(tree) is not LiveTree
+        or any(fingerprint(cls) != expected for cls, expected in _TREE_METHODS.items())
+        or not vars(tree).keys().isdisjoint(_TREE_METHODS[LiveTree])
         or tree.bunch is not bunch
-        or not tree.builtin_nodes
-        or tree.dirty
-        or tree.closed
-        or tree.quarantined
+        or tree.builtin_nodes is not True
+        or tree.dirty is not False
+        or tree.closed is not False
+        or tree.quarantined is not False
+        or type(tree.nodes) is not list
+        or type(tree.owner) is not RegistryOwner
+        or type(tree.owner.target) is not weakref.ReferenceType
+        or tree.owner.target() is not tree
+        or type(tree.serial) is not int
     ):
         return None
     # The batch adapter has already checked path syntax. Check every
     # object the builtin find_node / find_event loops can encounter.
-    path, _, name = target.partition(":")
+    path = target.partition(":")[0]
     root, *parts = path[1:].split("/")
     node = bunch.flows.get(root)
     if (
@@ -359,7 +384,7 @@ def controlled_event(scheduler, target):
             return None
         for child in node.children:
             if (
-                type(child) not in (NodeContainer, Task)
+                (type(child) is not NodeContainer and type(child) is not Task)
                 or not _plain(child, type(child))
                 or type(child.name) is not str
                 or child.parent is not node
@@ -373,10 +398,23 @@ def controlled_event(scheduler, target):
     owner = vars(node).get("_native_ref")
     if (
         type(owner) is not Reference
-        or owner.tree is not tree
-        or owner.resolve() is not node
-        or type(node.events) is not list
+        or owner.owner is not tree.owner
+        or type(owner.index) is not int
+        or not 0 <= owner.index < len(tree.nodes)
+        or tree.nodes[owner.index] is not node
     ):
+        return None
+    return tree, node, owner
+
+
+def controlled_event(scheduler, target):
+    """Prove a single native event write without calling a custom lookup."""
+    resolved = _control_target(scheduler, target, managed=False)
+    if resolved is None:
+        return None
+    tree, node, owner = resolved
+    name = target.partition(":")[2]
+    if type(node.events) is not list:
         return None
     for pos, event in enumerate(node.events):
         if not _plain(event, Event) or type(event.name) is not str:
@@ -385,7 +423,7 @@ def controlled_event(scheduler, target):
             ref = vars(event).get("_native_ref")
             if (
                 type(ref) is Reference
-                and ref.tree is tree
+                and ref.owner is tree.owner
                 and ref.index == owner.index
                 and ref.pos == pos
                 and "_native_generated" not in vars(event)

@@ -107,6 +107,8 @@ import sys
 from datetime import datetime
 from typing import List, Optional, Tuple, Union
 
+from takler._run_effect import fingerprint, stamp
+from takler.logging.backends._control import console_stream, original
 from takler.logging.backends import LoggingBackend, NamedLogger
 from takler.logging.config import AUDIT_COMPONENT, ResolvedConfig
 from takler.logging.errors import ApplyResult, SettingFailure
@@ -300,9 +302,12 @@ class _StdlibNamedLogger(NamedLogger):
     (Requirement 8.4).
     """
 
-    def __init__(self, component: str, logger: logging.Logger) -> None:
+    def __init__(
+        self, component: str, logger: logging.Logger, backend: StdlibBackend
+    ) -> None:
         super().__init__(component)
         self._logger = logger
+        self._backend = backend
 
     def log(
         self, level: LogLevel, message: str, *args: object, **kwargs: object
@@ -331,6 +336,7 @@ class StdlibBackend(LoggingBackend):
         # representable on stdlib (the design's TRACE=5). ``addLevelName`` is
         # idempotent and safe to call repeatedly.
         logging.addLevelName(int(LogLevel.TRACE.value), LogLevel.TRACE.name)
+        self._console_handler = None
 
     def map_level(self, level: LogLevel) -> int:
         """Map a canonical level to its stdlib numeric value (identity).
@@ -358,7 +364,7 @@ class StdlibBackend(LoggingBackend):
             logger.
         """
         logger = logging.getLogger(ROOT_LOGGER_NAME)
-        return _StdlibNamedLogger(component, logger)
+        return _StdlibNamedLogger(component, logger, self)
 
     def apply_config(self, config: ResolvedConfig) -> ApplyResult:
         """Install the console sink and set the level on the ``takler`` logger.
@@ -389,6 +395,7 @@ class StdlibBackend(LoggingBackend):
         # Remove only the handlers this module installed previously so repeated
         # configuration does not accumulate duplicate sinks (Requirement 1.4).
         self._remove_managed_handlers(logger)
+        self._console_handler = None
 
         # Keep records on the ``takler`` logger's own handlers only; without
         # this they would also propagate to the root logger and risk a second
@@ -415,6 +422,7 @@ class StdlibBackend(LoggingBackend):
                     config.level, isolate_audit
                 )
                 logger.addHandler(console_handler)
+                self._console_handler = console_handler
             except Exception as exc:  # noqa: BLE001 - never raise to the caller
                 console_handler = None
                 failures.append(SettingFailure("console", str(exc)))
@@ -718,3 +726,74 @@ class StdlibBackend(LoggingBackend):
                     handler.close()
                 except Exception:  # noqa: BLE001 - cleanup must not raise
                     pass
+
+
+# The logger, not its configured level alone, owns the effective dispatch.
+_CONTROL_CLASSES = {
+    cls: fingerprint(cls)
+    for cls in (
+        _StdlibNamedLogger,
+        StdlibBackend,
+        logging.Logger,
+        logging.LogRecord,
+        logging.StreamHandler,
+        _TaklerStdlibFormatter,
+    )
+}
+_FORMAT = stamp(format_record)
+_LEVEL = stamp(_levelno_to_loglevel)
+
+
+def _controlled_info(adapter):
+    """Certify the original suppressed call or sole managed console."""
+    if not original(adapter, _StdlibNamedLogger, _CONTROL_CLASSES[_StdlibNamedLogger]):
+        return False
+    logger = adapter._logger
+    if not (
+        original(
+            logger,
+            logging.Logger,
+            _CONTROL_CLASSES[logging.Logger],
+            allowed=("manager",),
+        )
+        and type(logger.manager) is logging.Manager
+        and type(logger.level) is int
+        and type(logger.disabled) is bool
+        and type(logger._cache) is dict
+        and all(type(k) is int for k in logger._cache)
+        and type(logger._cache.get(20, False)) is bool
+        and type(adapter.component) is str
+    ):
+        return False
+    if logger.level > 20 and not logger._cache.get(20):
+        return True
+    if not (
+        original(adapter._backend, StdlibBackend, _CONTROL_CLASSES[StdlibBackend])
+        and type(logger.handlers) is list
+        and len(logger.handlers) == 1
+        and logger.propagate is False
+        and type(logger.filters) is list
+        and not logger.filters
+        and vars(logging).get("_logRecordFactory") is logging.LogRecord
+        and fingerprint(logging.LogRecord) == _CONTROL_CLASSES[logging.LogRecord]
+        and stamp(format_record) == _FORMAT
+        and stamp(_levelno_to_loglevel) == _LEVEL
+    ):
+        return False
+    handler = logger.handlers[0]
+    return (
+        handler is adapter._backend._console_handler
+        and original(
+            handler, logging.StreamHandler, _CONTROL_CLASSES[logging.StreamHandler]
+        )
+        and type(handler.filters) is list
+        and not handler.filters
+        and type(handler.level) is int
+        and type(handler.terminator) is str
+        and original(
+            handler.formatter,
+            _TaklerStdlibFormatter,
+            _CONTROL_CLASSES[_TaklerStdlibFormatter],
+        )
+        and console_stream(handler.stream)
+    )
