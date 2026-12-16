@@ -47,6 +47,8 @@ def test_scope_census_and_warmup(layout, fallback):
     if fallback:
         assert counts["requeue_same"]["snapshots"] == 2
         assert counts["force_same"]["effect"] == "applied"
-    elif report["backend"] == "LoguruBackend":
-        assert counts["force"]["snapshots"] == 0
-        assert counts["force_same"]["effect"] == "none"
+    else:
+        for name in ("force", "requeue"):
+            assert counts[name]["snapshots"] == counts[name + "_same"]["snapshots"] == 0
+            assert counts[name]["effect"] == "applied"
+            assert counts[name + "_same"]["effect"] == "none"

@@ -10,7 +10,7 @@ import pytest
 from takler.core import Bunch
 from takler.logging.backends import loguru_backend, stdlib_backend
 from takler.logging.config import resolve_config
-from takler.protocol.commands import RequeueCommand
+from takler.protocol.commands import ForceCommand, RequeueCommand
 from takler.server import batch, run_effect, scheduler as scheduler_module
 from takler.server.scheduler import Scheduler
 
@@ -134,3 +134,25 @@ def test_reset_logs_each_item_and_never_snapshots_builtin_leaves(
         text = stream.getvalue()
         assert text.count("Requeue: /f/t") == (2 if level == "INFO" else 0)
         assert text.count("Requeue: /f/other") == (1 if level == "INFO" else 0)
+
+
+@pytest.mark.parametrize("level", ["INFO", "WARNING"])
+def test_force_event_logs_each_occurrence_under_managed_logging(
+    backend, level, monkeypatch
+):
+    with log_tree(backend, monkeypatch) as (scheduler, task, _, adapter, stream):
+        adapter._backend.apply_config(resolve_config({"level": level}, {}))
+        spy = Mock(wraps=batch._snapshot)
+        monkeypatch.setattr(batch, "_snapshot", spy)
+        target = task.node_path + ":ready"
+        for state in ("set", "clear"):
+            response = scheduler.run_command_force(
+                ForceCommand(paths=[target, target], state=state)
+            )
+            assert response.flag == 0
+            assert [r.effect for r in response.results] == ["applied", "none"]
+            assert task.events[0].value is (state == "set")
+            assert stream.getvalue().count(f"Force: {target} {state}") == (
+                2 if level == "INFO" else 0
+            )
+        spy.assert_not_called()

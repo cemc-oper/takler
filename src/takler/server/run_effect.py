@@ -392,13 +392,12 @@ def _bound_field(value, cls, owner, pos):
     )
 
 
-def _control_target(scheduler, target, *, managed=True):
+def _control_target(scheduler, target):
     """Resolve an ordinary registered path without calling custom lookups."""
     from takler.server import scheduler as scheduler_module
 
     bunch = _controlled_bunch(scheduler, target)
-    logger_check = _control_logger if managed else _quiet_logger
-    if bunch is None or not logger_check(scheduler_module.logger):
+    if bunch is None or not _control_logger(scheduler_module.logger):
         return None
     tree = vars(bunch).get("_native_tree")
     if (
@@ -501,7 +500,7 @@ def controlled_requeue(scheduler, target):
 
 def controlled_event(scheduler, target):
     """Prove a single native event write without calling a custom lookup."""
-    resolved = _control_target(scheduler, target, managed=False)
+    resolved = _control_target(scheduler, target)
     if resolved is None:
         return None
     tree, node, owner = resolved
