@@ -11,6 +11,7 @@ async handlers are driven with :func:`asyncio.run`, mirroring the convention of
 """
 
 import asyncio
+from datetime import datetime, timedelta
 from unittest import mock
 
 import pytest
@@ -66,17 +67,24 @@ def test_begin_empty_flow_name_begins_all_flows(service):
     assert all(flow.begun for flow in flows)
 
 
-def test_begin_force_flag_is_forwarded(service):
+@pytest.mark.parametrize("seconds", [2, -2])
+def test_begin_force_flag_is_forwarded(service, seconds):
     """``force`` lets an already begun flow be begun again."""
     flow = service.scheduler.bunch.add_flow(build_flow("flow1"))
-    run_begin(service, "flow1")
-    initial_time = flow.calendar.initial_time
-
-    response = run_begin(service, "flow1", force=True)
+    # The calendar uses civil time, which can move backwards between RPCs.
+    # Verify that the second Begin actually restarts it at the supplied time.
+    first = datetime(2026, 1, 1, 12)
+    second = first + timedelta(seconds=seconds)
+    with mock.patch("takler.core.flow.datetime") as clock:
+        clock.datetime.now.return_value = first
+        assert run_begin(service, "flow1").flag == SUCCESS
+        assert flow.calendar.initial_time == first
+        clock.datetime.now.return_value = second
+        response = run_begin(service, "flow1", force=True)
 
     assert response.flag == SUCCESS
     assert flow.begun is True
-    assert flow.calendar.initial_time >= initial_time
+    assert flow.calendar.initial_time == second
 
 
 def test_begin_unknown_flow_maps_node_not_found_code(service):

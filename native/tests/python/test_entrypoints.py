@@ -2,12 +2,14 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 
 from takler.client.service_client import TaklerServiceClient
 from takler.core import Flow, NodeStatus, Task
+from takler.exceptions import FlowStateError
 from takler.serialization import export_definition
 from takler.serialization.checkpoint import restore_checkpoint
 from takler.server import TaklerServer, start_server
@@ -307,5 +309,56 @@ def test_live_leaf_controls_keep_handles_until_replace_and_restore(tmp_path, pre
         assert restored_task is not current
         current.set_event("ready", False)
         assert restored_task.find_event("ready").value
+
+    asyncio.run(asyncio.wait_for(exercise(), 15))
+
+
+@pytest.mark.parametrize("transport", ["grpc", "http"])
+def test_control_receipts_match_audit_and_client_over_real_sockets(
+    tmp_path, monkeypatch, transport
+):
+    async def exercise():
+        flow = Flow("f")
+        target = flow.add_task("target")
+        target.add_event("ready")
+        broken = flow.add_task("broken")
+        async with connected(tmp_path, transport, flow) as (server, client):
+            await command(client.run_command_suspend, ["/f"])
+            await command(client.run_command_begin, "f")
+            audit = Mock(wraps=server.audit_logger.record)
+            monkeypatch.setattr(server.audit_logger, "record", audit)
+            path = target.node_path + ":ready"
+            forced = await command(client.run_command_force, [path, path], "set", False)
+            assert [item.effect for item in forced.results] == ["applied", "none"]
+            calls = []
+
+            def interrupt():
+                calls.append("reset")
+                target.suspend()
+                raise FlowStateError("private extension text")
+
+            monkeypatch.setattr(broken, "requeue", interrupt)
+            targets = [broken.node_path, "/missing", target.node_path, target.node_path]
+            result = await command(client.run_command_requeue, targets, expected=16)
+            assert [r.target for r in result.results] == targets
+            assert [(r.flag, r.effect) for r in result.results] == [
+                (14, "partial"),
+                (10, "none"),
+                (0, "applied"),
+                (0, "none"),
+            ]
+            assert calls == ["reset"] and not target.events[0].value
+            view = await asyncio.to_thread(client.query_client.read_snapshot)
+            assert view.get(target.node_path).suspended
+            records = [call.args[0] for call in audit.call_args_list]
+            assert [r.command for r in records] == ["force", "requeue"]
+            for record, response in zip(records, (forced, result), strict=True):
+                assert record.error_code == response.flag
+                assert record.results == [
+                    item.model_dump() for item in response.results
+                ]
+                assert "private extension text" not in (
+                    record.to_json_line() + response.model_dump_json()
+                )
 
     asyncio.run(asyncio.wait_for(exercise(), 15))

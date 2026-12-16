@@ -343,3 +343,34 @@ def test_node_force_run_and_child_reports_keep_their_own_dispatch(backend, monke
         assert [r.effect for r in response.results] == ["applied", "applied"]
         assert task.state.node_status is other.state.node_status is NodeStatus.complete
         assert spy.call_count == 5
+
+
+def test_redirected_console_revokes_control_after_write_is_replaced(
+    backend, monkeypatch, tmp_path
+):
+    with log_tree(backend, monkeypatch) as (scheduler, task, other, adapter, _):
+        target = task.node_path + ":ready"
+        output = tmp_path / "console.log"
+        with output.open("w") as stream, redirect_stderr(stream):
+            adapter._backend.apply_config(resolve_config({"level": "INFO"}, {}))
+            assert run_effect.controlled_event(scheduler, target) is not None
+            original = stream.write
+            calls = []
+
+            def custom_write(message):
+                calls.append(message)
+                other.suspend()
+                return original(message)
+
+            stream.write = custom_write
+            assert run_effect.controlled_event(scheduler, target) is None
+            assert not calls
+            response = scheduler.run_command_force(
+                ForceCommand(paths=[target], state="clear")
+            )
+            assert response.results[0].effect == "applied"
+            assert (
+                len(calls) == 1 and not task.events[0].value and other.state.suspended
+            )
+        assert output.read_text().count("Force: /f/t:ready clear") == 1
+        assert run_effect.controlled_event(scheduler, target) is None
