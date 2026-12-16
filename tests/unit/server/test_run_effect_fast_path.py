@@ -541,3 +541,64 @@ def test_event_qualification_rejects_unproven_dispatch(event_tree, monkeypatch, 
     assert controlled_event(scheduler, path) is None
     response = scheduler.run_command_force(ForceCommand(paths=[path], state="set"))
     assert response.results[0].effect == "applied" and snapshot.call_count == 2
+
+
+@pytest.mark.parametrize("host", ["/f", "/f/g", "/f/g/t"])
+def test_event_resolution_only_checks_the_selected_host(event_tree, monkeypatch, host):
+    from takler.core import task_node
+
+    scheduler, task, _, snapshot = event_tree
+    # No task hooks or task logger are called for a named event.
+    hook = Mock()
+    monkeypatch.setattr(task_node, "logger", hook)
+    assert controlled_run(scheduler, task.node_path) is None
+    assert controlled_event(scheduler, host + ":open") is not None
+    assert controlled_event(scheduler, host + ":missing") is None
+    assert controlled_event(scheduler, host) is None
+    assert controlled_event(scheduler, task.node_path + ":count") is None
+    result = scheduler.run_command_force(
+        ForceCommand(paths=[host + ":open"], state="set", recursive=True)
+    )
+    assert result.results[0].effect == "applied"
+    for node in (task, task.parent, task.get_flow()):
+        assert node.find_event("open").value is (node.node_path == host)
+        assert not node.find_event("first").value
+    snapshot.assert_not_called()
+    assert not hook.mock_calls
+
+
+@pytest.mark.parametrize("change", ["sibling", "position", "generated"])
+def test_event_resolution_requires_exact_slot(event_tree, monkeypatch, change):
+    scheduler, task, _, _ = event_tree
+    selected = task.find_event("open")
+    path = task.node_path + ":open"
+    assert controlled_event(scheduler, path) is not None
+    if change == "generated":
+        monkeypatch.setattr(selected, "_native_generated", "meter", raising=False)
+    else:
+        other = (
+            task.find_event("first")
+            if change == "position"
+            else task.parent.find_event("open")
+        )
+        monkeypatch.setattr(selected, "_native_ref", other._native_ref)
+    assert controlled_event(scheduler, path) is None
+
+
+def test_event_precedes_other_kinds_with_the_same_name():
+    bunch = Bunch()
+    flow = bunch.add_flow("f")
+    task = flow.add_task("t")
+    event = task.add_event("value")
+    meter = task.add_meter("value", 0, 10)
+    param = task.add_parameter("value", "unchanged")
+    flow.begin()
+    scheduler = Scheduler(bunch)
+    try:
+        path = task.node_path + ":value"
+        assert controlled_event(scheduler, path) is not None
+        response = scheduler.run_command_force(ForceCommand(paths=[path], state="set"))
+        assert response.results[0].effect == "applied"
+        assert event.value and meter.value == 0 and param.value == "unchanged"
+    finally:
+        scheduler.query_service.close()

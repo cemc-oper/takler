@@ -313,8 +313,8 @@ def controlled_native(scheduler, target, operation):
     return NativeEffect(tree)
 
 
-def _controlled_bunch(scheduler, target, *, single=False):
-    """Check shared dispatch, logger, registration and tracking assumptions."""
+def _controlled_bunch(scheduler, target):
+    """Check shared dispatch, registration and tracking assumptions."""
     if (
         _SCHEDULER is None
         or type(scheduler) is not _SCHEDULER
@@ -327,15 +327,6 @@ def _controlled_bunch(scheduler, target, *, single=False):
     if not _plain(scheduler, _SCHEDULER):
         return None
     if any(_stamp(getattr(module, name)) != stamp for module, name, stamp in _HELPERS):
-        return None
-    from takler.server import scheduler as scheduler_module
-
-    if single:
-        if not _control_logger(scheduler_module.logger):
-            return None
-    elif not _quiet_logger(task_node.logger) or not _quiet_logger(
-        scheduler_module.logger
-    ):
         return None
     bunch = scheduler.bunch
     if not _plain(bunch, Bunch) or type(bunch.flows) is not dict:
@@ -403,8 +394,11 @@ def _bound_field(value, cls, owner, pos):
 
 def _control_target(scheduler, target, *, managed=True):
     """Resolve an ordinary registered path without calling custom lookups."""
-    bunch = _controlled_bunch(scheduler, target, single=managed)
-    if bunch is None:
+    from takler.server import scheduler as scheduler_module
+
+    bunch = _controlled_bunch(scheduler, target)
+    logger_check = _control_logger if managed else _quiet_logger
+    if bunch is None or not logger_check(scheduler_module.logger):
         return None
     tree = vars(bunch).get("_native_tree")
     if (
@@ -512,24 +506,17 @@ def controlled_event(scheduler, target):
         return None
     tree, node, owner = resolved
     name = target.partition(":")[2]
-    if type(node.events) is not list:
+    if not name or type(node.events) is not list:
         return None
+    # Node.find_variable tries events before meters and parameters. Stop
+    # at the same first match, including on a container or a flow.
     for pos, event in enumerate(node.events):
-        if not _plain(event, Event) or type(event.name) is not str:
+        if not _bound_field(event, Event, owner, pos) or type(event.name) is not str:
             return None
         if event.name == name:
-            ref = vars(event).get("_native_ref")
-            if (
-                type(ref) is Reference
-                and ref.owner is tree.owner
-                and ref.index == owner.index
-                and ref.pos == pos
-                and "_native_generated" not in vars(event)
-            ):
-                # Field skips identical values. A real write publishes the
-                # native journal before the next item, including duplicates.
-                return NativeEffect(tree)
-            break
+            # Field skips identical values. A real write publishes the
+            # native journal before the next item, including duplicates.
+            return NativeEffect(tree)
     return None
 
 
@@ -540,11 +527,15 @@ def controlled_run(scheduler, target):
     and absent limits/repeats bound the write set to target runtime and ancestor
     statuses. Builtin tracking changes only ephemeral query/version metadata.
     """
+    from takler.server import scheduler as scheduler_module
+
     bunch = _controlled_bunch(scheduler, target)
-    # Only RUN depends on the service state. A control must check the
+    # Only RUN depends on task logging and the service state. Check the
     # registration before accessing any descriptors backed by the core.
     if (
         bunch is None
+        or not _quiet_logger(task_node.logger)
+        or not _quiet_logger(scheduler_module.logger)
         or not _plain(bunch.server_state, ServerState)
         or not _plain(bunch.server_config, ServerConfig)
         or type(bunch._service_stopping) is not bool
