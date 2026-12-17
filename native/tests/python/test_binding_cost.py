@@ -17,7 +17,7 @@ def test_idle_scan_uses_batches_and_only_one_callback_crosses():
     result = trial(data, 256)
     assert result["registration"][0] == 1
     idle, released = result["scans"]
-    assert idle["methods"] == {"walk": 1, "visit": 4, "commit": 4}
+    assert idle["methods"] == {"walk": 1, "visit": 4, "commit_schedule": 4}
     assert released["callbacks"] == 1
     assert released["methods"]["visit"] == 5
     assert released["counts"][0] < 60

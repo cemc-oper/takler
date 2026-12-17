@@ -7,6 +7,9 @@ from datetime import datetime
 from dataclasses import dataclass
 from enum import IntFlag, auto
 
+from takler.core import Flow
+from takler.core.calendar import Calendar
+
 COALESCE_SECONDS = 0.025
 MAX_INTERNAL_PASSES = 8
 INTERNAL_BACKOFF_SECONDS = 0.2
@@ -131,6 +134,25 @@ class Turn:
     steps: Iterator | None = None
     core: object = None
     again: bool = False
+    observed: datetime | None = None
+
+    def queue_tick(self, tick):
+        self.tick = tick
+        if type(self.flow) is Flow and type(self.flow.calendar) is Calendar:
+            self.observed = self.flow.calendar.last_real_time
+
+    def discard_stale_tick(self):
+        # A Begin or explicit calendar update can overtake a queued sample
+        # while waiting for the writer lock. A genuine backwards wall-clock
+        # jump is still observed if nobody advanced this Flow in between.
+        if (
+            self.tick is not None
+            and type(self.flow) is Flow
+            and type(self.flow.calendar) is Calendar
+        ):
+            last = self.flow.calendar.last_real_time
+            if last is not None and last != self.observed and last > self.tick:
+                self.tick = None
 
 
 class Rotation:
@@ -159,12 +181,11 @@ class Rotation:
     def schedule(self, name, flow, tick=None):
         turn = self.pending.get(name)
         if turn is None or turn.flow is not flow:
-            self.pending[name] = Turn(name, flow, tick)
-        else:
-            if turn.steps is not None:
-                turn.again = True
-            if tick is not None:
-                turn.tick = tick
+            turn = self.pending[name] = Turn(name, flow, None)
+        elif turn.steps is not None:
+            turn.again = True
+        if tick is not None:
+            turn.queue_tick(tick)
 
     def take(self):
         return self.pending.popitem(last=False)[1]

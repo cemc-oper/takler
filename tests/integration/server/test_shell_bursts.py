@@ -39,7 +39,6 @@ def test_slow_acceptance_reaches_the_real_ceiling_and_drains(
     small.begin()
     small.suspend()
     scheduler = Scheduler(bunch, interval_main_loop=120)
-    scheduler._event_driven = True
     timing = scheduler.core_backend.tree.timing = ScheduleTiming(200_000)
 
     async def scenario():

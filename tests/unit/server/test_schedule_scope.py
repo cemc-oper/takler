@@ -86,7 +86,6 @@ def test_narrow_writer_hint_reaches_an_unindexed_python_resolver():
         writer.suspend()
         extension.begin()
         scheduler = Scheduler(root, interval_main_loop=60)
-        scheduler._event_driven = True
         runner = asyncio.create_task(scheduler.run())
         try:
             async with asyncio.timeout(2):

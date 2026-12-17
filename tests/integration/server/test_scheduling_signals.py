@@ -1,4 +1,4 @@
-"""Exercise the writer through live transports with a ten-minute fallback."""
+"""Exercise the writer through live transports with the default ten-second fallback."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -22,8 +22,7 @@ async def eventually(predicate):
 
 @asynccontextmanager
 async def running(bunch):
-    scheduler = Scheduler(bunch, interval_main_loop=600)
-    scheduler._event_driven = True
+    scheduler = Scheduler(bunch)
     timing = scheduler.core_backend.tree.timing = ScheduleTiming()
     loop = asyncio.create_task(scheduler.run())
     try:

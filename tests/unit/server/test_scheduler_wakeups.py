@@ -87,6 +87,7 @@ def test_periodic_reference(monkeypatch, phase, extra_pass):
 
     async def scenario():
         scheduler, flow, source, targets = chain()
+        scheduler._event_driven = False  # isolate the periodic or injected signal
         scheduler.slice_nodes = 1
         first = asyncio.Event()
         last = asyncio.Event()
@@ -379,6 +380,7 @@ def test_signal_during_handoff_keeps_progress(monkeypatch, edge):
 
     async def scenario():
         scheduler, flow, source, targets = chain()
+        scheduler._event_driven = False  # isolate the periodic or injected signal
         scheduler.slice_nodes = 1
         scheduler.interval_main_loop = 600
         timing = scheduler.core_backend.tree.timing = ScheduleTiming()
@@ -830,3 +832,25 @@ def test_detailed_timing_separates_core_visit_hooks_and_rendering(monkeypatch):
         scheduler.query_service.close()
 
     asyncio.run(run())
+
+
+def test_newer_calendar_write_wins_a_queued_tick_but_real_clock_jumps_still_apply():
+    from takler.server.schedule_work import Rotation
+
+    root = Bunch()
+    flow = root.add_flow("f")
+    flow.begin()
+    scheduler = Scheduler(root)
+    try:
+        work = Rotation()
+        old = flow.calendar.last_real_time
+        newer = old + timedelta(minutes=2)
+        work.schedule("f", flow, old)
+        flow.update_calendar(newer)
+        scheduler._scan_slice(work.take())
+        assert flow.calendar.last_real_time == newer
+        work.schedule("f", flow, old)
+        scheduler._scan_slice(work.take())
+        assert flow.calendar.last_real_time == old
+    finally:
+        scheduler.query_service.close()

@@ -61,7 +61,7 @@ FLOW_SCAN_SLICE_SECONDS = 0.005
 
 class Scheduler:
     """
-    定时调度器，定时遍历所有 Flow，运行满足依赖条件的任务，同时还负责执行 Flow 操作。
+    按状态变化、时间边界和周期巡检调度已开始的 Flow，同时负责执行 Flow 操作。
 
     Attributes
     ----------
@@ -123,7 +123,7 @@ class Scheduler:
         self._scanning = False
         self._shell_queue = None
         self._boundaries = Boundaries()
-        self._event_driven = False
+        self._event_driven = True
         self._missed_periods = 0
         self._idle = asyncio.Event()
         self._idle.set()
@@ -405,6 +405,7 @@ class Scheduler:
         try:
             started = time.monotonic()
             core = backend.tree.flush()
+            turn.discard_stale_tick()
             if turn.steps is None or turn.core is not core:
                 turn.core = core
                 turn.steps = self._flow_work(turn.name, turn.flow, turn.tick)

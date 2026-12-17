@@ -226,7 +226,6 @@ def queued_flows(monkeypatch):
         flow.begin()
     small.suspend()
     scheduler = Scheduler(bunch, interval_main_loop=60)
-    scheduler._event_driven = True
     scheduler.slice_nodes = 3
     timing = scheduler.core_backend.tree.timing = ScheduleTiming()
     return scheduler, timing, *shells, ordinary
