@@ -33,10 +33,37 @@ impl Engine {
         self.check_node(id)
     }
 
-    fn check_node(&mut self, id: Id) -> Result<crate::Decision, Error> {
-        use crate::Decision;
+    /// Recheck a previously visited shell path without running an ancestor's
+    /// completion effect or a Python dependency resolver a second time.
+    pub fn candidate_ready(
+        &self,
+        key: crate::NodeKey,
+        delegated: impl Fn(crate::NodeKey) -> bool,
+    ) -> Result<bool, Error> {
+        let id = self.slot(key)?;
+        if self.nodes[id].kind() != crate::Kind::Shell
+            || !self.started(id)
+            || !self.service.running()
+        {
+            return Ok(false);
+        }
+        let mut ancestors = Vec::new();
+        let mut parent = self.nodes[id].parent;
+        while let Some(i) = parent {
+            ancestors.push(i);
+            parent = self.nodes[i].parent;
+        }
+        for i in ancestors.into_iter().rev() {
+            if delegated(self.key_at(i)) || self.decision(i)? != crate::Decision::Descend {
+                return Ok(false);
+            }
+        }
+        Ok(!delegated(key) && self.decision(id)? == crate::Decision::Submit)
+    }
+
+    fn decision(&self, id: Id) -> Result<crate::Decision, Error> {
         let node = &self.nodes[id];
-        let action = crate::admission::check(
+        crate::admission::check(
             node.kind().is_task(),
             node.runtime.status,
             node.runtime.suspended,
@@ -44,7 +71,12 @@ impl Engine {
             || self.test_trigger(id, true).map(Some),
             || self.test_trigger(id, false).map(Some),
             || Some(self.capacity_available(id)),
-        )?;
+        )
+    }
+
+    fn check_node(&mut self, id: Id) -> Result<crate::Decision, Error> {
+        use crate::Decision;
+        let action = self.decision(id)?;
         if action == Decision::Complete {
             if !self.nodes[id].runtime.complete_triggered {
                 self.nodes[id].runtime.complete_triggered = true;

@@ -516,6 +516,14 @@ impl LiveCore {
         })
     }
 
+    fn candidate_ready(&self, index: usize) -> PyResult<bool> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        s.engine
+            .candidate_ready(s.key(index)?, |key| s.hooks.contains(&key))
+            .map_err(exception)
+    }
+
     fn prepare_candidate(&self, index: usize) -> PyResult<()> {
         let s = &mut *self.state()?;
         s.calls += 1;

@@ -105,7 +105,7 @@ environments. Each server checks the LiveCore owner, reads a real
 snapshot and saves a checkpoint. Client-only environments must reject
 server construction. The binding tests also reject an incompatible API.
 
-Service API 7 binds one `LiveCore` to the server's Bunch. Starting empty and starting with a Python Flow use the same registration path. The Python objects retain their identities, while runtime fields, resource holders, calendar, service gates and task identities live in Rust. The host retains the extension objects, transports, permissions and job launchers. An explicit Python dependency override can control its own subtree. No synchronized mirror is replayed.
+Service API 8 binds one `LiveCore` to the server's Bunch. Starting empty and starting with a Python Flow use the same registration path. The Python objects retain their identities, while runtime fields, resource holders, calendar, service gates and task identities live in Rust. The host retains the extension objects, transports, permissions and job launchers. An explicit Python dependency override can control its own subtree. No synchronized mirror is replayed.
 
 A malformed local builder is rejected on registration. If a previous checkpoint validation failure has *already* halted the service, duplicate or unresolved active definitions can be inspected in quarantine. The engine remains halted with no scheduled flows until a full registration succeeds. This diagnostic path does not accept a corrupted recovery file.
 

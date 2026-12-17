@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import weakref
 
@@ -13,6 +14,20 @@ from takler.tasks.shell.shell_script_task import uses_builtin_submit
 
 from .builder import Layout
 from .fields import bind, capture, components, detach
+
+
+class _Withdrawn(FlowStateError):
+    """An automatic candidate lost a dependency inside a synchronous hook."""
+
+
+@dataclass(slots=True)
+class _Automatic:
+    ref: Reference
+    caller: asyncio.Task
+    slot: object
+    generation: str | None = None
+    attempt: str | None = None
+    claimed: bool = False
 
 
 class RegistryOwner:
@@ -54,6 +69,21 @@ class Reference:
         finally:
             self.tree.publish()
 
+    def take_reservation(self, generation, attempt):
+        invocation = self.tree._automatic
+        if (
+            invocation is None
+            or invocation.ref is not self
+            or invocation.claimed
+            or not attempt
+            or invocation.attempt != attempt
+            or invocation.generation != generation
+            or invocation.caller is not asyncio.current_task()
+        ):
+            return None
+        invocation.claimed = True
+        return invocation.slot
+
     def run(self):
         task = self.resolve()
         tree = self.tree
@@ -87,8 +117,20 @@ class Reference:
         rollback = False
 
         def authorize():
+            invocation = tree._automatic
+            automatic = invocation is not None and invocation.ref is self
             try:
+                if automatic and (
+                    tree.dirty
+                    or tree.core is not core
+                    or not uses_builtin_submit(task)
+                    or not core.candidate_ready(self.index)
+                ):
+                    raise _Withdrawn("automatic submission no longer eligible")
                 core.authorize(self.index, serial)
+                if automatic:
+                    invocation.generation = generation
+                    invocation.attempt = task.attempt_id
                 if tree.timing is not None:
                     tree.timing.mark(
                         "authorized",
@@ -119,6 +161,13 @@ class Reference:
         finally:
             # An inline completion may already have settled this ticket and
             # started another task. Never cancel a different preparation.
+            invocation = tree._automatic
+            if (
+                invocation is not None
+                and invocation.ref is self
+                and not invocation.attempt
+            ):
+                rollback = True
             core.release(self.index, serial, rollback)
             if rollback:
                 tree.bunch._artifact_path_index = None
@@ -184,6 +233,7 @@ class LiveTree:
             raise ValueError("Bunch already has an owner")
         self.bunch = bunch
         self.timing = None
+        self._automatic = None
         self.on_schedule = None
         self.closed = False
         self.serial = 0
@@ -364,22 +414,35 @@ class LiveTree:
         return self.core
 
     def _submit(self, core, node, prepared, capacity):
-        index = node._native_ref.index
+        ref = node._native_ref
+        outer = self._automatic
+        slot = None
         try:
             if capacity is not None and uses_builtin_submit(node):
-                if not capacity.available:
+                slot = capacity.try_reserve()
+                if slot is None:
                     if self.timing is not None:
                         self.timing.mark("waiting", node.node_path)
                     return
+                self._automatic = _Automatic(ref, asyncio.current_task(), slot)
+                if self.timing is not None:
+                    slot.observe(self.timing, node.node_path)
             if not prepared:
                 # The native hint also covers an unrecognized Python override.
                 # Restore the ordinary non-forced preparation in that case.
-                core.prepare_candidate(index)
+                core.prepare_candidate(ref.index)
             hooks.ensure_synchronous_task(node)
-            hooks._synchronous_result(node.run())
+            try:
+                hooks._synchronous_result(node.run())
+            except _Withdrawn:
+                # The hook changed a guard. A later write can make it ready again.
+                return
         finally:
+            self._automatic = outer
+            if slot is not None:
+                slot.release()
             # A stale hint may have consumed a serial but never an identity.
-            core.release(index, 0, True)
+            core.release(ref.index, 0, True)
             self.publish()
 
     def steps(self, flow, budget, capacity=None):

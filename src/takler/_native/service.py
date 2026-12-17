@@ -10,7 +10,7 @@ from takler.exceptions import CoreBindingError
 
 _INCOMPATIBLE = (
     "Cannot start server with incompatible takler-core-native service API. "
-    "Reinstall takler[server] for this interpreter with service API 7."
+    "Reinstall takler[server] for this interpreter with service API 8."
 )
 
 
@@ -37,7 +37,7 @@ def _service_module():
             f"{sys.version_info.major}.{sys.version_info.minor} "
             f"on {sysconfig.get_platform()}."
         ) from None
-    if getattr(native, "SERVICE_API", None) != 7 or not all(
+    if getattr(native, "SERVICE_API", None) != 8 or not all(
         callable(getattr(native, name, None))
         for name in (
             "LiveCore",
@@ -59,6 +59,7 @@ def _service_module():
         "commit",
         "commit_schedule",
         "command",
+        "candidate_ready",
         "prepare_candidate",
         "prepare",
         "authorize",

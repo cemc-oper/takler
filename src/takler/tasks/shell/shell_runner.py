@@ -43,6 +43,12 @@ class _Reservation:
         self.budget = budget
         self.transferred = False
         self.released = False
+        self.timing = None
+
+    def observe(self, timing, path):
+        self.timing = timing
+        self.path = path
+        timing.mark("reserved", path, value=self.budget.pending)
 
     def handoff(self):
         if self.released or self.transferred or self.budget is not command_budget():
@@ -54,6 +60,8 @@ class _Reservation:
             return
         self.released = True
         self.budget.pending -= 1
+        if self.timing is not None:
+            self.timing.mark("returned", self.path, value=self.budget.pending)
 
 
 class _CommandBudget:

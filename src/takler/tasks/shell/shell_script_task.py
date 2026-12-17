@@ -165,6 +165,8 @@ class ShellScriptTask(Task):
         if bunch is not None:
             bunch._skip_pending_commands = skip_pending_commands
         attempt_id, generation = self.attempt_id, self.definition_generation
+        ref = vars(self).get("_native_ref")
+        slot = ref.take_reservation(generation, attempt_id) if ref is not None else None
         external_submit = self._uses_orvix()
 
         def is_current_submission() -> bool:
@@ -231,7 +233,8 @@ class ShellScriptTask(Task):
         run_command = self.create_job_script()
         self._require_running()
         shell_runner = ShellRunner(job_password=self.job_password)
-        ref = vars(self).get("_native_ref")
+        if slot is not None:
+            shell_runner._reservation = slot
         if ref is not None and ref.tree.timing is not None:
             shell_runner._timing = ref.tree.timing
             shell_runner._identity = (attempt_id, generation)
@@ -494,7 +497,8 @@ def check_job_creation(flow: Flow):
 # Capture the shipped implementations before an extension can replace them.
 # Rendering and before/after hooks still run inside the normal task template.
 _AUTOMATIC = {
-    name: getattr(ShellScriptTask, name) for name in ("run", "do_run", "submit")
+    name: (getattr(ShellScriptTask, name), getattr(ShellScriptTask, name).__code__)
+    for name in ("run", "do_run", "submit")
 }
 
 
@@ -503,5 +507,6 @@ def uses_builtin_submit(node):
     return isinstance(node, ShellScriptTask) and all(
         name not in vars(node)
         and getattr(getattr(node, name, None), "__func__", None) is method
-        for name, method in _AUTOMATIC.items()
+        and method.__code__ is code
+        for name, (method, code) in _AUTOMATIC.items()
     )
