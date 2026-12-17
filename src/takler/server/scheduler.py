@@ -468,7 +468,13 @@ class Scheduler:
         changes structure. The enclosing command/flow transaction also commits
         this hint when execution raises after a partial write.
         """
-        self.query_changes.mark(path, *groups, invalidate=invalidate)
+        try:
+            self.query_changes.mark(path, *groups, invalidate=invalidate)
+        finally:
+            # Prepared Load/Replace may swap a whole registry without a
+            # corresponding change in the newly installed native journal.
+            if invalidate or "definition" in groups:
+                self._note_schedule(path, Reason.DEFINITION)
 
     def _require_begun(self, node: Optional[Node]):
         """Reject control operations on a node whose flow has not begun.
