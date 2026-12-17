@@ -1,6 +1,6 @@
 # Scheduler qualification before the large-tree trials
 
-The candidate uses the event-driven scheduler by default. Its Rust core and Python bindings are built from the same checkout. This check covers the release prerequisites on a local WSL 2 host. The large-tree measurements have their own workloads and acceptance criteria.
+The candidate uses the event-driven scheduler by default. Its Rust core and Python bindings are built from the same checkout. This check covers the release prerequisites on a local WSL 2 host. The [paired service replay](scheduler-service-replay.md) checks the large-tree service response budgets.
 
 ## Build under test
 
