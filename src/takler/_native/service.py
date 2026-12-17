@@ -111,15 +111,18 @@ class ServiceCore:
             or not flow.begun
         )
 
+    def tick(self, name, flow, now):
+        self.calls += 1
+        flow.update_calendar(now)
+        if self.tree.timing is not None:
+            self.tree.timing.mark("tick", "/" + name, value=int(now.timestamp() * 1e6))
+
     def flow_work(self, scheduler, name, flow, now):
         """Visit one flow. Manual visits retain the current calendar."""
         if not self._can_scan(scheduler.bunch, name, flow):
             return
         if now is not None:
-            self.calls += 1
-            flow.update_calendar(now)
-            if self.tree.timing is not None:
-                self.tree.timing.mark("tick", "/" + name, value=int(now.timestamp() * 1e6))
+            self.tick(name, flow, now)
             # A calendar callback can halt the service or replace this flow.
             if not self._can_scan(scheduler.bunch, name, flow):
                 return

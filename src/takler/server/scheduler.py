@@ -1,4 +1,5 @@
 import asyncio
+import math
 import time
 import datetime
 from queue import Queue
@@ -45,7 +46,7 @@ from takler.server.batch import batch_targets
 from takler.server.run_effect import initialize as _initialize_run_effect
 from takler.server.zombie import ChildAction, ZombieDetector
 from takler.server.query_changes import QueryChanges
-from takler.server.schedule_work import Rotation, Turn
+from takler.server.schedule_work import Reason, Requests, Rotation, Turn
 from takler._native.service import ServiceCore
 
 
@@ -113,6 +114,9 @@ class Scheduler:
         self.command_queue: Queue = Queue(maxsize=128)
         self.should_stop: bool = False
         self._stop_event = asyncio.Event()
+        self._requests: Requests | None = None
+        self._event_driven = False
+        self._missed_periods = 0
         self._idle = asyncio.Event()
         self._idle.set()
         # Exception-handling policy and fatal-shutdown trigger are threaded in
@@ -155,37 +159,64 @@ class Scheduler:
         self.should_stop = False
         self._stop_event.clear()
 
+    def _request_check(self, reason=Reason.STATE, path="/"):
+        """The owner loop consumes the hints. Never traverse on a writer's stack."""
+        requests = self._requests
+        if requests is not None and not self.bunch._service_stopping:
+            requests.request(reason, path)
+
     async def main_loop(self):
-        """
-        Main loop of scheduler.
+        """Wait on one signal and independent monotonic deadlines."""
+        if self._requests is not None:
+            raise FlowStateError("scheduler is already running")
+        requests = self._requests = Requests(
+            self._stop_event, self.core_backend.tree.timing
+        )
+        try:
+            await self._drive(requests)
+        finally:
+            self._requests = None
+            self._stop_event.clear()
 
-        Travel bunch until ``should_stop`` flag is set.
-        """
+    async def _drive(self, requests: Requests):
+        loop = requests.loop
+        period = loop.time()
+        work = Rotation()
         while not self.should_stop:
-            # logger.debug("main loop...")
-            start_time = time.time()
-
-            time_now = datetime.datetime.now()
-            work = Rotation()
-            for name, flow in list(self.bunch.flows.items()):
-                work.schedule(name, flow, time_now)
-            while work and not self.should_stop:
+            now = loop.time()
+            tick = now >= period
+            if tick:
+                interval = self.interval_main_loop
+                missed = math.floor((now - period) / interval)
+                self._missed_periods += missed
+                period += (1 + missed) * interval
+            batch = None
+            if requests.deadline is not None and (tick or now >= requests.deadline):
+                batch = requests.take()
+            if tick or batch is not None:
+                sample = datetime.datetime.now() if tick else None
+                for name, flow in list(self.bunch.flows.items()):
+                    work.schedule(name, flow, sample)
+            if work:
                 if not await self._next_slice(work):
                     return
-            if self.should_stop:
-                break
+                continue
 
-            elapsed = time.time() - start_time
-            if elapsed > self.interval_main_loop:
-                logger.warning(
-                    f"elapse time ({elapsed:.2f}) seconds is larger than main loop interval ({self.interval_main_loop} seconds)"
-                )
-                duration = 0
-            else:
-                duration = self.interval_main_loop - elapsed
-
+            deadline = period
+            if requests.deadline is not None:
+                deadline = min(deadline, requests.deadline)
+            sequence = requests.sequence
+            self._stop_event.clear()
+            # Taking a batch never clears notifications for later writes.
+            if (
+                self.should_stop
+                or sequence != requests.sequence
+                or loop.time() >= deadline
+            ):
+                continue
             try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=duration)
+                async with asyncio.timeout_at(deadline):
+                    await self._stop_event.wait()
             except TimeoutError:
                 pass
 
@@ -231,6 +262,13 @@ class Scheduler:
                 turn.core = core
                 turn.steps = self._flow_work(turn.name, turn.flow, turn.tick)
                 turn.tick = None
+            elif turn.tick is not None:
+                # A clock arrived in the middle of a scan. Preserve its cursor
+                # and check the already visited range on the next turn.
+                backend.tick(turn.name, turn.flow, turn.tick)
+                turn.tick = None
+                if not backend._can_scan(self.bunch, turn.name, turn.flow):
+                    return True
             remaining = self.slice_nodes
             while remaining > 0:
                 backend.budget = remaining

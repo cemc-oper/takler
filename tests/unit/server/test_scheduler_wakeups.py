@@ -110,7 +110,7 @@ def test_periodic_reference(monkeypatch, phase, extra_pass):
         monkeypatch.setattr(scheduler._stop_event, "wait", sleep_until_tick)
         loop = asyncio.create_task(scheduler.run())
         try:
-            async with asyncio.timeout(2):
+            async with asyncio.timeout(20):
                 await {"before_targets": first, "last_slice": last, "idle": idle}[
                     phase
                 ].wait()
@@ -130,8 +130,13 @@ def test_periodic_reference(monkeypatch, phase, extra_pass):
                         assert flow.calendar.to_dict() == calendar
                         assert all(t.try_no == 1 for t in targets.values())
                 idle.clear()
-                scheduler._stop_event.set()
-                await idle.wait()
+                owner = asyncio.get_running_loop()
+                current = owner.time
+                # Advance the event loop independently of the Flow's wall sample.
+                with monkeypatch.context() as patch:
+                    patch.setattr(owner, "time", lambda: current() + 10)
+                    scheduler._stop_event.set()
+                    await idle.wait()
                 assert flow.calendar.to_dict() != calendar
                 assert all(
                     t.try_no == 1 and t.state.node_status is NodeStatus.submitted
@@ -361,6 +366,93 @@ def test_rotation_preserves_order_and_drops_replaced_flow(monkeypatch):
             assert await scheduler._next_slice(rotation)
             assert not rotation and not replacement.children[0].try_no
         finally:
+            scheduler.query_service.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("edge", ["clear", "wait", "claimed", "slice"])
+def test_signal_during_handoff_keeps_progress(monkeypatch, edge):
+    from takler.server.schedule_work import Requests
+    from takler._native.timing import ScheduleTiming
+
+    async def scenario():
+        scheduler, flow, source, targets = chain()
+        scheduler.slice_nodes = 1
+        scheduler.interval_main_loop = 600
+        timing = scheduler.core_backend.tree.timing = ScheduleTiming()
+        first_idle, finished = asyncio.Event(), asyncio.Event()
+        signal = scheduler._stop_event
+        clear, wait, take = signal.clear, signal.wait, Requests.take
+        triggered = pending = False
+        original = scheduler._flow_work
+        active = 0
+        passes = []
+
+        def inject():
+            nonlocal triggered
+            if pending and not triggered:
+                triggered = True
+                scheduler._request_check()
+
+        def at_clear():
+            if edge == "clear":
+                inject()
+            clear()
+
+        async def at_wait():
+            if pending and timing.counts["picked"] == (
+                2 if edge in ("claimed", "slice") else 1
+            ):
+                finished.set()
+            if edge == "wait":
+                inject()
+            first_idle.set()
+            await wait()
+
+        def at_take(self):
+            batch = take(self)
+            if edge == "claimed":
+                inject()
+            return batch
+
+        def at_slice(name, flow, now):
+            nonlocal active
+            passes.append(now)
+            active += 1
+            try:
+                for cost in original(name, flow, now):
+                    if edge == "slice" and now is None:
+                        inject()
+                    yield cost
+            finally:
+                active -= 1
+
+        monkeypatch.setattr(signal, "clear", at_clear)
+        monkeypatch.setattr(signal, "wait", at_wait)
+        monkeypatch.setattr(Requests, "take", at_take)
+        monkeypatch.setattr(scheduler, "_flow_work", at_slice)
+        loop = asyncio.create_task(scheduler.run())
+        try:
+            async with asyncio.timeout(2):
+                await first_idle.wait()
+                calendar = flow.calendar.to_dict()
+                await release(scheduler, source, targets)
+                pending = True
+                if edge in ("claimed", "slice"):
+                    scheduler._request_check()
+                else:
+                    signal.set()
+                await finished.wait()
+                assert triggered and not active
+                assert len(passes) == 1 + timing.counts["picked"]
+                assert all(t.try_no == 1 for t in targets.values())
+                assert flow.calendar.to_dict() == calendar
+                assert timing.counts["tick"] == 1
+                assert timing.counts["notified"] == timing.counts["picked"]
+        finally:
+            await scheduler.stop()
+            await loop
             scheduler.query_service.close()
 
     asyncio.run(scenario())
