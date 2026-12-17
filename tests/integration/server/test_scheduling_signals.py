@@ -209,3 +209,90 @@ def test_accepted_child_reports_and_service_resume_wake_eligible_tasks():
             assert timing.counts["tick"] == 2
 
     asyncio.run(scenario())
+
+
+def test_bound_parameter_inline_completion_and_nested_hook_update_original_objects():
+    from takler.core import Task
+    from takler.core.task_node import task
+
+    async def scenario():
+        bunch = Bunch()
+        flow = bunch.add_flow("f")
+        source = flow.add_task("s")
+        ready = source.add_parameter("ready", 0)
+        source.add_event("nested")
+        downstream = flow.add_task("downstream")
+        downstream.add_trigger("./inline == complete and ./s:nested == set")
+        order = []
+
+        @task("inline")
+        def inline(self):
+            order.append("inline")
+
+        class Hook(Task):
+            def before_run(self):
+                super().before_run()
+                order.append("before")
+                source.set_event("nested", True)
+                assert inline_task.run()
+                assert not downstream.try_no
+                order.append("return")
+
+        hook = flow.add_task(Hook("hook"))
+        hook.add_trigger("./s:ready == 1")
+        inline_task = flow.add_task(inline())
+        inline_task.add_trigger("./s == complete")
+        flow.begin()
+        async with running(bunch) as (_, timing):
+            await eventually(lambda: source.try_no)
+            assert not downstream.try_no
+            ready.value = 1
+            await eventually(lambda: downstream.try_no)
+            assert inline_task.state.node_status == NodeStatus.complete
+            assert order == ["before", "inline", "return"]
+            assert bunch.find_node("/f/hook") is hook
+            assert timing.counts["tick"] == 1
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("method", ["node", "scheduler", "root"])
+def test_explicit_extension_notice_and_bunch_parameters(method):
+    from takler.core import Task
+
+    async def scenario():
+        bunch = Bunch()
+        option = bunch.add_parameter("allow", False)
+        flow = bunch.add_flow("f")
+        enabled = False
+
+        class Plugin(Task):
+            def resolve_dependencies(self):
+                if not self.try_no and (enabled or option.value):
+                    self.run()
+
+        job = flow.add_task(Plugin("job"))
+        flow.begin()
+        async with running(bunch) as (scheduler, timing):
+            assert not job.try_no
+            if method == "root":
+                option.value = True
+            else:
+                enabled = True
+                if method == "node":
+                    job.notify_query_change("runtime")
+                else:
+                    scheduler.notify_query_change("/", "runtime")
+            await eventually(lambda: job.try_no)
+            assert job.try_no == 1 and timing.counts["tick"] == 1
+            other = Flow("other")
+            other.add_task("task")
+            other.begin()
+            bunch.add_flow(other)
+            await eventually(lambda: other.children[0].try_no)
+        standalone = Flow("offline")
+        offline = standalone.add_task("solo")
+        standalone.begin()
+        assert offline.run()
+
+    asyncio.run(scenario())

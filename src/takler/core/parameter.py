@@ -47,7 +47,20 @@ class Parameter(object):
 
     @value.setter
     def value(self, v: Optional[Union[str, int, float, bool]]):
+        owner = vars(self).get("_root_owner")
+        if owner is None:
+            self._value = v
+            return
+        previous = self._value
         self._value = v
+        tree = owner()
+        if (
+            tree is not None
+            and not tree.closed
+            and tree.bunch.user_parameters.get(self.name) is self
+            and (type(previous) is not type(v) or previous != v)
+        ):
+            tree.bunch.notify_query_change("parameters", invalidate=True)
 
     # Serialization ---------------------------------------
 

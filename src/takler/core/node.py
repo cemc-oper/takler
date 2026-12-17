@@ -539,13 +539,19 @@ class Node(ABC):
         if bunch is not None and bunch.find_flow(root.name) is not root:
             return  # A replaced Flow may still be referenced by an old callback.
         owner = bunch if bunch is not None else root
-        if invalidate or "definition" in groups:
-            tree = getattr(owner, "_native_tree", None)
-            if tree is not None:
-                tree.dirty = True
+        tree = getattr(owner, "_native_tree", None)
+        structural = invalidate or "definition" in groups
+        if structural and tree is not None:
+            tree.dirty = True
         tracker = getattr(owner, "_query_tracker", None)
-        if tracker is not None:
-            tracker.mark(self.node_path, *groups, invalidate=invalidate)
+        try:
+            if tracker is not None:
+                tracker.mark(self.node_path, *groups, invalidate=invalidate)
+        finally:
+            if tree is not None and tree.on_schedule is not None:
+                tree.on_schedule(
+                    self.node_path, ("definition" if structural else "state",)
+                )
 
     def get_flow(self) -> "Optional[Flow]":
         """

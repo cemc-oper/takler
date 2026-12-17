@@ -213,7 +213,16 @@ class Scheduler:
         """The owner loop consumes the hints. Never traverse on a writer's stack."""
         requests = self._requests
         if requests is not None and not self.bunch._service_stopping:
-            requests.request(reason, path)
+            try:
+                owner = asyncio.get_running_loop() is requests.loop
+            except RuntimeError:
+                owner = False
+            if owner:
+                requests.request(reason, path)
+            else:
+                # Marshal only the wakeup. Callers must still serialize writes
+                # to service-owned objects on the writer.
+                requests.loop.call_soon_threadsafe(requests.request, reason, path)
 
     async def main_loop(self):
         """Wait on one signal and independent monotonic deadlines."""
@@ -475,6 +484,10 @@ class Scheduler:
             # corresponding change in the newly installed native journal.
             if invalidate or "definition" in groups:
                 self._note_schedule(path, Reason.DEFINITION)
+            elif set(groups) - {"service", "artifacts"}:
+                self._note_schedule(
+                    "/", Reason.INTERNAL if self._scanning else Reason.STATE
+                )
 
     def _require_begun(self, node: Optional[Node]):
         """Reject control operations on a node whose flow has not begun.

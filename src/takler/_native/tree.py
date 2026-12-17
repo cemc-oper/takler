@@ -281,6 +281,8 @@ class LiveTree:
         self.calendar_hooks = layout.calendar_hooks
         self.builtin_nodes = layout.builtin_nodes
         self.core = plan.core
+        for parameter in self.bunch.user_parameters.values():
+            vars(parameter)["_root_owner"] = self.owner
         self.serial += 1
         self.quarantined = self.dirty = False
 
@@ -469,6 +471,8 @@ class LiveTree:
             self.bunch.flows[flow.name] = flow
             flow.bunch = self.bunch
         self.bunch._artifact_path_index = None
+        if self.on_schedule is not None:
+            self.on_schedule("/", ("definition",))
         tracker = getattr(self.bunch, "_query_tracker", None)
         if tracker is not None:
             tracker.begin()
