@@ -348,8 +348,11 @@ class CommandHandlers:
                     Command.SERVER_STATUS,
                 )
                 if mutates:
-                    scheduler.query_revision += 1
-                    scheduler.query_changes.begin()
+                    if isinstance(scheduler, Scheduler):
+                        scheduler._begin_write()
+                    else:
+                        scheduler.query_revision += 1
+                        scheduler.query_changes.begin()
                 try:
                     appended = None
                     if staged is not None:
@@ -371,13 +374,12 @@ class CommandHandlers:
                     return result
                 finally:
                     if mutates:
-                        scheduler.query_changes.end()
-                        scheduler.version_store.flush()
-                        scheduler.query_revision += 1
                         if isinstance(scheduler, Scheduler):
-                            timing = scheduler.core_backend.tree.timing
-                            if timing is not None:
-                                timing.mark("committed", value=scheduler.query_changes.revision)
+                            scheduler._end_write()
+                        else:
+                            scheduler.query_changes.end()
+                            scheduler.version_store.flush()
+                            scheduler.query_revision += 1
 
         def request_info() -> str:
             request = holder.get("request")

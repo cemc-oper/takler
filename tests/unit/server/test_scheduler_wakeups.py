@@ -692,3 +692,106 @@ def test_native_effects_survive_private_and_expired_query_history(monkeypatch):
         assert effects == [(source.node_path, ["state"])] * 2
     finally:
         scheduler.query_service.close()
+
+
+@pytest.mark.parametrize("failure", ["none", "prepare", "flush"])
+def test_command_delivery_waits_for_bulk_publication_even_on_error(
+    monkeypatch, failure
+):
+    from takler._native.timing import ScheduleTiming
+
+    async def scenario():
+        scheduler, flow, source, targets = chain()
+        source.run()
+        scheduler.interval_main_loop = 600
+        scheduler._event_driven = True
+        timing = scheduler.core_backend.tree.timing = ScheduleTiming()
+        entered, released = asyncio.Event(), asyncio.Event()
+        flush = scheduler.version_store.flush
+        calls = []
+
+        async def prepare(*args, **kwargs):
+            entered.set()
+            await released.wait()
+            if failure == "prepare":
+                raise RuntimeError("prepare failed")
+
+        def publish():
+            if failure == "flush" and not calls and released.is_set():
+                calls.append(True)
+                raise RuntimeError("flush failed")
+            flush()
+
+        monkeypatch.setattr(scheduler.version_store, "prepare_bulk", prepare)
+        monkeypatch.setattr(scheduler.version_store, "flush", publish)
+        loop = asyncio.create_task(scheduler.run())
+        try:
+            async with asyncio.timeout(2):
+                while not timing.counts["tick"]:
+                    await asyncio.sleep(0)
+                command = asyncio.create_task(
+                    CommandHandlers(scheduler).handle(
+                        Command.COMPLETE,
+                        CompleteCommand(
+                            node_path=source.node_path, attempt_id=source.attempt_id
+                        ),
+                    )
+                )
+                await entered.wait()
+                await asyncio.sleep(0.04)
+                assert source.state.node_status is NodeStatus.complete
+                assert not targets["complete"].try_no and not timing.counts["notified"]
+                released.set()
+                reply = await command
+                assert bool(reply.flag) == (failure != "none")
+                assert timing.counts["notified"] == 1
+                assert not scheduler._writing and not scheduler.query_changes._depth
+                while not targets["complete"].try_no:
+                    await asyncio.sleep(0)
+                assert scheduler.query_revision % 2 == 0
+                assert (
+                    scheduler.version_store.pin().state_version
+                    == scheduler.query_changes.revision
+                )
+        finally:
+            released.set()
+            await scheduler.stop()
+            await loop
+            scheduler.query_service.close()
+
+    asyncio.run(scenario())
+
+
+def test_nested_writer_blocks_periodic_scan_and_combines_effects():
+    from takler._native.timing import ScheduleTiming
+
+    async def scenario():
+        scheduler, flow, source, targets = chain()
+        source.run()
+        scheduler.interval_main_loop = 0.01
+        scheduler._event_driven = True
+        timing = scheduler.core_backend.tree.timing = ScheduleTiming()
+        loop = asyncio.create_task(scheduler.run())
+        try:
+            async with asyncio.timeout(1):
+                while not timing.counts["tick"]:
+                    await asyncio.sleep(0)
+                scheduler.query_changes.begin()
+                try:
+                    source.set_meter("progress", 1)
+                    source.set_event("go", True)
+                    await asyncio.sleep(0.03)
+                    assert timing.counts["tick"] == 1 and timing.counts["notified"] == 0
+                    assert not targets["meter"].try_no
+                finally:
+                    scheduler.query_changes.end()
+                assert timing.counts["notified"] == 1
+                while not targets["meter"].try_no:
+                    await asyncio.sleep(0)
+                assert targets["event"].try_no == 1
+        finally:
+            await scheduler.stop()
+            await loop
+            scheduler.query_service.close()
+
+    asyncio.run(scenario())

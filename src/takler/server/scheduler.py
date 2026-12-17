@@ -115,6 +115,11 @@ class Scheduler:
         self.should_stop: bool = False
         self._stop_event = asyncio.Event()
         self._requests: Requests | None = None
+        self._writing = 0
+        self._waiting_on_writer = False
+        self._pending_reasons = Reason(0)
+        self._pending_path = None
+        self._scanning = False
         self._boundaries = Boundaries()
         self._event_driven = False
         self._missed_periods = 0
@@ -160,6 +165,50 @@ class Scheduler:
         self.should_stop = False
         self._stop_event.clear()
 
+    def _native_changes(self, path, changes):
+        reason = Reason.INTERNAL if self._scanning else Reason.STATE
+        if "definition" in changes:
+            reason |= Reason.DEFINITION
+        if "service" in changes:
+            reason |= Reason.SERVICE
+        self._note_schedule(path, reason)
+
+    def _note_schedule(self, path, reason):
+        if self._requests is None or not self._event_driven:
+            return
+        self._pending_reasons |= reason
+        self._pending_path = path if self._pending_path in (None, path) else "/"
+        self._deliver_schedule()
+
+    def _deliver_schedule(self):
+        if self._waiting_on_writer and not self.query_changes._depth:
+            self._stop_event.set()
+        if self._writing or self.query_changes._depth or not self._pending_reasons:
+            return
+        reasons, path = self._pending_reasons, self._pending_path
+        self._pending_reasons = Reason(0)
+        self._pending_path = None
+        self._request_check(reasons, path)
+
+    def _begin_write(self):
+        self._writing += 1
+        self.query_revision += 1
+        self.query_changes.begin()
+
+    def _end_write(self):
+        try:
+            self.query_changes.end()
+            if not self.query_changes._depth:
+                self.version_store.flush()
+        finally:
+            self.query_revision += 1
+            self._writing -= 1
+            if not self._writing:
+                timing = self.core_backend.tree.timing
+                if timing is not None and not self._scanning:
+                    timing.mark("committed", value=self.query_changes.revision)
+                self._deliver_schedule()
+
     def _request_check(self, reason=Reason.STATE, path="/"):
         """The owner loop consumes the hints. Never traverse on a writer's stack."""
         requests = self._requests
@@ -173,6 +222,10 @@ class Scheduler:
         requests = self._requests = Requests(
             self._stop_event, self.core_backend.tree.timing
         )
+        tree = self.core_backend.tree
+        if self._event_driven:
+            tree.on_schedule = self._native_changes
+            self.query_changes.on_finish = self._deliver_schedule
         try:
             await self._drive(requests)
         except asyncio.CancelledError:
@@ -180,6 +233,11 @@ class Scheduler:
             raise
         finally:
             requests.closed = True
+            if tree.on_schedule == self._native_changes:
+                tree.on_schedule = None
+                self.query_changes.on_finish = None
+            self._pending_reasons = Reason(0)
+            self._pending_path = None
             self._boundaries = Boundaries()
             self._requests = None
             self._stop_event.clear()
@@ -208,6 +266,16 @@ class Scheduler:
                             await self._stop_event.wait()
                     except TimeoutError:
                         pass
+                continue
+            if self._event_driven and self.query_changes._depth:
+                # A local extension can hold an outer transaction across await
+                # without acquiring the transport's writer lock.
+                self._waiting_on_writer = True
+                self._stop_event.clear()
+                try:
+                    await self._stop_event.wait()
+                finally:
+                    self._waiting_on_writer = False
                 continue
             now = loop.time()
             if paused or requests.reasons & Reason.SERVICE:
@@ -300,8 +368,8 @@ class Scheduler:
 
     def _scan_slice(self, turn: Turn) -> bool:
         """Advance a bounded slice under the writer lock and publish its effects."""
-        self.query_revision += 1
-        self.query_changes.begin()
+        self._scanning = True
+        self._begin_write()
         backend = self.core_backend
         timing = backend.tree.timing
         if timing is not None:
@@ -333,10 +401,9 @@ class Scheduler:
             return False
         finally:
             try:
-                self.query_changes.end()
-                self.version_store.flush()
+                self._end_write()
             finally:
-                self.query_revision += 1
+                self._scanning = False
                 if timing is not None:
                     elapsed_ns = timing.now() - started_ns
                     timing.counts["locked_ns"] += elapsed_ns

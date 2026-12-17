@@ -50,6 +50,7 @@ class QueryChanges:
         self._retained_bytes = 0
         self._depth = 0
         self._pending: dict[str, QueryChange] = {}
+        self.on_finish: Callable[[], None] | None = None
         self.on_commit: Callable[[ChangeBatch], None] | None = None
         self.on_mark: Callable[[str, bool], None] | None = None
 
@@ -61,7 +62,11 @@ class QueryChanges:
             raise RuntimeError("query change transaction is not open")
         self._depth -= 1
         if self._depth == 0:
-            self._commit()
+            try:
+                self._commit()
+            finally:
+                if self.on_finish is not None:
+                    self.on_finish()
 
     def mark(
         self,

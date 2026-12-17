@@ -329,27 +329,29 @@ class LiveTree:
 
     def publish(self):
         changes, scheduling = self.core.commit_schedule()
-        if scheduling:
-            path = changes[0][0] if len(changes) == 1 else "/"
-            if self.timing is not None and "limit_free" in scheduling:
-                self.timing.mark("limit_free", path)
-            if self.on_schedule is not None:
-                self.on_schedule(path, scheduling)
-        if changes:
+        if not changes:
+            return
+        try:
             self.serial += 1
             if self.timing is not None:
                 for path, _, _ in changes:
                     self.timing.mark("applied", path)
             self._check_artifacts(changes)
-        tracker = getattr(self.bunch, "_query_tracker", None)
-        if tracker is None or not changes:
-            return
-        tracker.begin()
-        try:
-            for path, groups, invalidate in changes:
-                tracker.mark(path, *groups, invalidate=invalidate)
+            tracker = getattr(self.bunch, "_query_tracker", None)
+            if tracker is not None:
+                tracker.begin()
+                try:
+                    for path, groups, invalidate in changes:
+                        tracker.mark(path, *groups, invalidate=invalidate)
+                finally:
+                    tracker.end()
         finally:
-            tracker.end()
+            if scheduling:
+                path = changes[0][0] if len(changes) == 1 else "/"
+                if self.timing is not None and "limit_free" in scheduling:
+                    self.timing.mark("limit_free", path)
+                if self.on_schedule is not None:
+                    self.on_schedule(path, scheduling)
 
     def flush(self):
         if self.closed:
