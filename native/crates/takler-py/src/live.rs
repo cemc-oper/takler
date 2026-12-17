@@ -441,6 +441,14 @@ impl LiveCore {
             .map_err(exception)
     }
 
+    fn next_boundary(&self, index: usize) -> PyResult<Option<String>> {
+        let state = self.state()?;
+        state
+            .engine
+            .next_boundary(state.key(index)?)
+            .map_err(exception)
+    }
+
     fn walk(&self, index: usize) -> PyResult<Walk> {
         let s = &mut *self.state()?;
         s.calls += 1;

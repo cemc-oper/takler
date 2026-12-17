@@ -456,3 +456,141 @@ def test_signal_during_handoff_keeps_progress(monkeypatch, edge):
             scheduler.query_service.close()
 
     asyncio.run(scenario())
+
+
+def timed_chain(clock, *, interval=600):
+    from takler._native.timing import ScheduleTiming
+
+    scheduler, flow, source, targets = chain()
+    scheduler.interval_main_loop = interval
+    scheduler._event_driven = True
+    flow.calendar.begin(clock.now)
+    flow.calendar.initial_real_time = flow.calendar.last_real_time = clock.now
+    for task in (targets["complete"], targets["event"]):
+        task.add_time("08:00")
+    scheduler.core_backend.tree.timing = ScheduleTiming()
+    return scheduler, flow, source, targets
+
+
+@pytest.mark.parametrize("order", ["time", "state", "coincident", "jump"])
+def test_minute_and_dependency_arrival(monkeypatch, order):
+    clock = Clock()
+    clock.install(monkeypatch)
+
+    async def scenario():
+        # Change the loop clock only at a barrier with no outstanding deadline
+        # other than the scheduler timer and the test's long safety timeout.
+        scheduler, flow, source, targets = timed_chain(
+            clock, interval=20 if order == "coincident" else 600
+        )
+        timing = scheduler.core_backend.tree.timing
+        targets["event"].suspend()
+        idle = asyncio.Event()
+        wait = scheduler._stop_event.wait
+
+        async def at_wait():
+            idle.set()
+            await wait()
+
+        monkeypatch.setattr(scheduler._stop_event, "wait", at_wait)
+        owner = asyncio.get_running_loop()
+        real = owner.time
+        delta = 0
+        with monkeypatch.context() as patch:
+            patch.setattr(owner, "time", lambda: real() + delta)
+            loop = asyncio.create_task(scheduler.run())
+            try:
+                async with asyncio.timeout(300):
+                    await idle.wait()
+                    assert (
+                        scheduler._boundaries.deadline - owner.time()
+                        == pytest.approx(20, abs=0.2)
+                    )
+                    if order != "time":
+                        await release(scheduler, source, targets)
+                        scheduler._request_check()
+                    idle.clear()
+                    clock.now += timedelta(seconds=80 if order == "jump" else 20)
+                    delta = 81 if order == "jump" else 20
+                    scheduler._stop_event.set()
+                    await idle.wait()
+                    assert timing.counts["tick"] == 2
+                    assert flow.calendar.flow_time == clock.now
+                    assert targets["event"].try_no == 0
+                    if order == "time":
+                        assert targets["complete"].try_no == 0
+                        await release(scheduler, source, targets)
+                    targets["event"].resume()
+                    scheduler._request_check()
+                    await asyncio.sleep(0.08)
+                    assert (
+                        targets["complete"].try_no
+                        == targets["event"].try_no
+                        == int(order != "jump")
+                    )
+                    assert timing.counts["tick"] == 2
+                    assert scheduler._boundaries.deadline > owner.time() + 86000
+            finally:
+                await scheduler.stop()
+                await loop
+                scheduler.query_service.close()
+
+    asyncio.run(scenario())
+
+
+def test_early_monotonic_timer_rearms_and_custom_calendars_fall_back():
+    from takler.server.schedule_work import Boundaries
+    from takler.core import Task
+
+    class Custom(Task):
+        def calendar_changed(self, calendar):
+            super().calendar_changed(calendar)
+
+    bunch = Bunch()
+    flow = bunch.add_flow("flow")
+    node = flow.add_task(Custom("task"))
+    node.add_time("08:00")
+    flow.begin()
+    scheduler = Scheduler(bunch)
+    try:
+        assert scheduler.core_backend.boundary(flow) is None
+        clock = Boundaries()
+        due = Clock.now + timedelta(seconds=20)
+        clock.arm(flow, due, Clock.now, 0)
+        assert clock.due(bunch.flows, Clock.now + timedelta(seconds=18), 20) == []
+        assert clock.deadline == 22
+        assert clock.due(bunch.flows, due, 22) == [flow]
+        assert clock.deadline == float("inf")
+    finally:
+        scheduler.query_service.close()
+
+
+def test_built_in_minute_wakes_an_idle_service_without_an_external_signal():
+    from takler._native.timing import ScheduleTiming
+
+    async def scenario():
+        bunch = Bunch()
+        flow = bunch.add_flow("f")
+        node = flow.add_task("job")
+        node.add_time("08:00")
+        flow.begin()
+        scheduler = Scheduler(bunch, interval_main_loop=600)
+        scheduler._event_driven = True
+        timing = scheduler.core_backend.tree.timing = ScheduleTiming()
+        flow.calendar.begin(datetime(2026, 12, 17, 7, 59, 59, 800000))
+        start = datetime.now()
+        flow.calendar.initial_real_time = flow.calendar.last_real_time = start
+        loop = asyncio.create_task(scheduler.run())
+        try:
+            async with asyncio.timeout(2):
+                while not node.try_no:
+                    await asyncio.sleep(0.005)
+            assert flow.calendar.flow_time >= datetime(2026, 12, 17, 8)
+            assert timing.counts["tick"] == 2
+            assert node.try_no == 1
+        finally:
+            await scheduler.stop()
+            await loop
+            scheduler.query_service.close()
+
+    asyncio.run(scenario())

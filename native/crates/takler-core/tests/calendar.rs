@@ -113,3 +113,29 @@ fn nested_repeat_preserves_inner_position_and_clears_each_attempt() {
         Some(&Value::Integer(20280228))
     );
 }
+
+#[test]
+fn boundary_is_strictly_future_and_uses_the_flow_clock_offset() {
+    let mut e = timed();
+    let f = e.key("/f").unwrap();
+    assert_eq!(
+        e.next_boundary(f).unwrap().unwrap(),
+        "2026-12-12T13:00:29.876544"
+    );
+    e.tick("/f", "2026-12-12T13:00:30").unwrap();
+    assert_eq!(
+        e.next_boundary(f).unwrap().unwrap(),
+        "2026-12-12T22:14:29.876544"
+    );
+    e.tick("/f", "2026-12-12T22:14:29.876544").unwrap();
+    assert_eq!(
+        e.next_boundary(f).unwrap().unwrap(),
+        "2026-12-13T13:00:29.876544"
+    );
+    e.requeue(T).unwrap();
+    assert_eq!(
+        e.next_boundary(f).unwrap().unwrap(),
+        "2026-12-13T13:00:29.876544"
+    );
+    assert!(e.next_boundary(e.key(T).unwrap()).is_err());
+}

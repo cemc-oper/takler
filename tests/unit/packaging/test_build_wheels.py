@@ -36,7 +36,7 @@ def test_probe_requires_matched_interface(builder, tmp_path, monkeypatch, name):
     monkeypatch.setattr(sys, "prefix", str(tmp_path))
     with pytest.raises(RuntimeError, match="incompatible"):
         probe([name])
-    module.SERVICE_API = 4
+    module.SERVICE_API = 5
     module.API_VERSION = 1
     assert probe([name])[name]["origin"] == f"lib/{name}/__init__.py"
 

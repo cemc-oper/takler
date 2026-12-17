@@ -242,6 +242,45 @@ impl Engine {
         self.update_calendar(flow, time.hour() as u16, time.minute() as u16)
     }
 
+    /// Strictly future wall-clock boundary for any built-in rule on this Flow.
+    /// Include latched times because a reset can clear them between two ticks.
+    pub fn next_boundary(&self, key: crate::NodeKey) -> Result<Option<String>, Error> {
+        let id = self.slot(key)?;
+        if self.nodes[id].kind() != Kind::Flow {
+            return Err(Error::State("expected flow"));
+        }
+        let Some(minutes) = self.flow_minutes.get(&id) else {
+            return Ok(None);
+        };
+        let calendar = &self.flow_state(id).calendar;
+        let (Some(flow), Some(real)) = (&calendar.flow_time, &calendar.last_real_time) else {
+            return Ok(None);
+        };
+        let flow = datetime(flow)?;
+        let real = datetime(real)?;
+        let current = minute(flow);
+        let next = minutes
+            .range(current + 1..)
+            .next()
+            .or_else(|| minutes.first())
+            .unwrap();
+        let date = if *next > current {
+            flow.date()
+        } else {
+            let Some(tomorrow) = flow.date().succ_opt().filter(|d| d.year() <= 9999) else {
+                return Ok(None);
+            };
+            tomorrow
+        };
+        let due = date
+            .and_hms_opt(u32::from(next / 60), u32::from(next % 60), 0)
+            .unwrap();
+        Ok(real
+            .checked_add_signed(due - flow)
+            .filter(|t| t.year() <= 9999)
+            .map(iso))
+    }
+
     /// Earliest eligible wall-clock minute if observed, with latched nodes
     /// eligible immediately. This does not advance the calendar or set a latch.
     pub fn next_time(&self, key: crate::NodeKey) -> Result<Option<String>, Error> {

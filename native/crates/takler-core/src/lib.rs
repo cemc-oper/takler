@@ -42,7 +42,7 @@ pub use model::{Bunch, Definition, Extension, Kind, Parameter, Spec, Status, Val
 mod identity;
 mod tree;
 pub use identity::NodeKey;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 pub use version::{PublicRecord, ReadVersion};
 
@@ -162,6 +162,7 @@ pub struct Engine {
     nodes: Vec<Node>,
     index: HashMap<String, Id>,
     timed: Vec<Id>,
+    flow_minutes: HashMap<Id, BTreeSet<u16>>,
     service: ServiceState,
     journal: changes::Journal,
     bunch: Bunch,
@@ -254,6 +255,7 @@ impl Engine {
             nodes: Vec::new(),
             index: HashMap::new(),
             timed: Vec::new(),
+            flow_minutes: HashMap::new(),
             service: ServiceState::default(),
             journal: Default::default(),
             last_attempt: 0,
@@ -446,8 +448,15 @@ impl Engine {
         }
         observe(BuildStep::Expressions);
         self.bind_resources(first, building)?;
-        self.timed
-            .extend((first..self.nodes.len()).filter(|&id| !self.nodes[id].minutes.is_empty()));
+        for (id, node) in self.nodes.iter().enumerate().skip(first) {
+            if !node.minutes.is_empty() {
+                self.timed.push(id);
+                self.flow_minutes
+                    .entry(node.flow)
+                    .or_default()
+                    .extend(&node.minutes);
+            }
+        }
         observe(BuildStep::Resources);
         Ok(())
     }

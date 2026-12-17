@@ -46,7 +46,7 @@ from takler.server.batch import batch_targets
 from takler.server.run_effect import initialize as _initialize_run_effect
 from takler.server.zombie import ChildAction, ZombieDetector
 from takler.server.query_changes import QueryChanges
-from takler.server.schedule_work import Reason, Requests, Rotation, Turn
+from takler.server.schedule_work import Boundaries, Reason, Requests, Rotation, Turn
 from takler._native.service import ServiceCore
 
 
@@ -115,6 +115,7 @@ class Scheduler:
         self.should_stop: bool = False
         self._stop_event = asyncio.Event()
         self._requests: Requests | None = None
+        self._boundaries = Boundaries()
         self._event_driven = False
         self._missed_periods = 0
         self._idle = asyncio.Event()
@@ -175,6 +176,7 @@ class Scheduler:
         try:
             await self._drive(requests)
         finally:
+            self._boundaries = Boundaries()
             self._requests = None
             self._stop_event.clear()
 
@@ -193,6 +195,12 @@ class Scheduler:
             batch = None
             if requests.deadline is not None and (tick or now >= requests.deadline):
                 batch = requests.take()
+            if tick:
+                self._boundaries = Boundaries()
+            elif now >= self._boundaries.deadline:
+                wall = datetime.datetime.now()
+                for flow in self._boundaries.due(self.bunch.flows, wall, now):
+                    work.schedule(flow.name, flow, wall)
             if tick or batch is not None:
                 sample = datetime.datetime.now() if tick else None
                 for name, flow in list(self.bunch.flows.items()):
@@ -202,7 +210,7 @@ class Scheduler:
                     return
                 continue
 
-            deadline = period
+            deadline = min(period, self._boundaries.deadline)
             if requests.deadline is not None:
                 deadline = min(deadline, requests.deadline)
             sequence = requests.sequence
@@ -228,7 +236,23 @@ class Scheduler:
                 if not self.should_stop and self.core_backend._can_scan(
                     self.bunch, turn.name, turn.flow
                 ):
-                    work.rotate(turn, self._scan_slice(turn))
+                    refresh = turn.tick is not None or turn.steps is None
+                    complete = self._scan_slice(turn)
+                    work.rotate(turn, complete)
+                    if (
+                        self._event_driven
+                        and refresh
+                        and self.bunch.flows.get(turn.name) is turn.flow
+                    ):
+                        due = self.core_backend.boundary(turn.flow)
+                        self._boundaries.entries.pop(turn.name, None)
+                        if due is not None:
+                            self._boundaries.arm(
+                                turn.flow,
+                                due,
+                                datetime.datetime.now(),
+                                asyncio.get_running_loop().time(),
+                            )
         except Exception as exc:  # noqa: BLE001 - isolate each Flow
             label = redact_credentials(repr(turn.name))
             logger.error(

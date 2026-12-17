@@ -93,7 +93,7 @@ class Layout:
             for name in ("resolve_dependencies", "check_dependencies")
         ):
             self.hooks.append(index)
-        if type(n).calendar_changed not in (
+        if "calendar_changed" in vars(n) or type(n).calendar_changed not in (
             Node.calendar_changed,
             NodeContainer.calendar_changed,
         ):

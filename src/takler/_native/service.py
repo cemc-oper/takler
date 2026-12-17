@@ -1,5 +1,6 @@
 """Validate the service binding and host the Rust scheduling cursor."""
 
+from datetime import datetime
 from importlib import import_module
 import os
 
@@ -9,7 +10,7 @@ from takler.exceptions import CoreBindingError
 
 _INCOMPATIBLE = (
     "Cannot start server with incompatible takler-core-native service API. "
-    "Reinstall takler[server] for this interpreter with service API 4."
+    "Reinstall takler[server] for this interpreter with service API 5."
 )
 
 
@@ -36,7 +37,7 @@ def _service_module():
             f"{sys.version_info.major}.{sys.version_info.minor} "
             f"on {sysconfig.get_platform()}."
         ) from None
-    if getattr(native, "SERVICE_API", None) != 4 or not all(
+    if getattr(native, "SERVICE_API", None) != 5 or not all(
         callable(getattr(native, name, None))
         for name in (
             "LiveCore",
@@ -67,6 +68,7 @@ def _service_module():
         "pending",
         "ready",
         "evaluate",
+        "next_boundary",
         "walk",
         "visit",
     ):
@@ -110,6 +112,18 @@ class ServiceCore:
             or bunch.server_state.status is ServerStatus.halted
             or not flow.begun
         )
+
+    def boundary(self, flow):
+        if (
+            type(flow) is not Flow
+            or flow.name in self.tree.calendar_hooks
+            or "update_calendar" in vars(flow)
+            or "calendar_changed" in vars(flow)
+            or not flow.begun
+        ):
+            return None
+        value = self.tree.flush().next_boundary(flow._native_ref.index)
+        return datetime.fromisoformat(value) if value is not None else None
 
     def tick(self, name, flow, now):
         self.calls += 1

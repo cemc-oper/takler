@@ -128,3 +128,30 @@ class Rotation:
             self.pending[turn.name] = turn
         elif turn.again:
             self.schedule(turn.name, turn.flow)
+
+
+class Boundaries:
+    """Wall-clock targets with a cached nearest event-loop deadline."""
+
+    def __init__(self):
+        self.entries = {}
+        self.deadline = float("inf")
+
+    def arm(self, flow, due, wall, now):
+        when = now + max(0.0, (due - wall).total_seconds())
+        self.entries[flow.name] = (flow, due, when)
+        self.deadline = min(self.deadline, when)
+
+    def due(self, flows, wall, now):
+        result = []
+        self.deadline = float("inf")
+        for name, (flow, due, when) in list(self.entries.items()):
+            if flows.get(name) is not flow:
+                del self.entries[name]
+            elif wall >= due:
+                del self.entries[name]
+                result.append(flow)
+            else:
+                # The event-loop clock may run ahead of local time.
+                self.arm(flow, due, wall, now)
+        return result
