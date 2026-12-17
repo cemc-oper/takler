@@ -118,6 +118,8 @@ class ServiceCore:
         if now is not None:
             self.calls += 1
             flow.update_calendar(now)
+            if self.tree.timing is not None:
+                self.tree.timing.mark("tick", "/" + name, value=int(now.timestamp() * 1e6))
             # A calendar callback can halt the service or replace this flow.
             if not self._can_scan(scheduler.bunch, name, flow):
                 return

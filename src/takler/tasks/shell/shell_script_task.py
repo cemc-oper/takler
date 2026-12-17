@@ -231,6 +231,10 @@ class ShellScriptTask(Task):
         run_command = self.create_job_script()
         self._require_running()
         shell_runner = ShellRunner(job_password=self.job_password)
+        ref = vars(self).get("_native_ref")
+        if ref is not None and ref.tree.timing is not None:
+            shell_runner._timing = ref.tree.timing
+            shell_runner._identity = (attempt_id, generation)
         shell_runner.spawn(
             command=run_command,
             node_path=node_path,

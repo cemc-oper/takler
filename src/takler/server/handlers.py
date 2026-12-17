@@ -374,6 +374,10 @@ class CommandHandlers:
                         scheduler.query_changes.end()
                         scheduler.version_store.flush()
                         scheduler.query_revision += 1
+                        if isinstance(scheduler, Scheduler):
+                            timing = scheduler.core_backend.tree.timing
+                            if timing is not None:
+                                timing.mark("committed", value=scheduler.query_changes.revision)
 
         def request_info() -> str:
             request = holder.get("request")

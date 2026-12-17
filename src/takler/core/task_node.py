@@ -343,6 +343,13 @@ class Task(Node):
             ref.index, None
         ):
             ref.tree.publish()
+            if ref.tree.timing is not None:
+                ref.tree.timing.mark(
+                    "submitted",
+                    self.node_path,
+                    self.attempt_id,
+                    self.definition_generation,
+                )
             logger.info(f"run: {self.node_path} with try no {self.try_no}")
             return
         self.set_node_status(node_status=NodeStatus.submitted)

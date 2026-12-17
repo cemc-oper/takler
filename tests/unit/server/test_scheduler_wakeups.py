@@ -143,3 +143,113 @@ def test_periodic_reference(monkeypatch, phase, extra_pass):
             scheduler.query_service.close()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_optional_timing_preserves_hooks_and_failed_authorizations(fail):
+    from takler._native.timing import ScheduleTiming, token
+    from takler.core import Task
+
+    def execute(timing):
+        order = []
+
+        class Probe(Task):
+            def before_run(self):
+                order.append("before")
+                super().before_run()
+
+            def do_run(self):
+                order.append("body")
+                if timing is not None:
+                    assert timing.samples[-1].kind == "authorized"
+                if fail:
+                    raise ValueError("private-error")
+                return True
+
+            def after_run(self):
+                order.append("after")
+                super().after_run()
+
+        bunch = Bunch()
+        flow = bunch.add_flow("private-flow")
+        task = flow.add_task(Probe("private-task"))
+        flow.begin()
+        scheduler = Scheduler(bunch)
+        scheduler.core_backend.tree.timing = timing
+        try:
+            if fail:
+                with pytest.raises(ValueError, match="private-error"):
+                    scheduler.travel_bunch()
+            else:
+                scheduler.travel_bunch()
+            if timing is not None:
+                (auth,) = [x for x in timing.samples if x.kind == "authorized"]
+                assert auth.node == token(task.node_path)
+                assert auth.value == 1
+                assert timing.counts["submitted"] == int(not fail)
+                assert "private" not in repr(timing.samples)
+                if task.attempt_id:
+                    assert task.attempt_id not in repr(timing.samples)
+            return order, task.try_no, task.state.node_status
+        finally:
+            scheduler.query_service.close()
+
+    assert execute(None) == execute(ScheduleTiming())
+
+
+def test_bounded_measurements():
+    from takler._native.timing import ScheduleTiming
+
+    timing = ScheduleTiming(1)
+    for _ in range(100):
+        timing.mark("notified", "private-path", "raw-attempt", "raw-generation")
+    assert timing.dropped == 99 and timing.counts["notified"] == 100
+    assert len(timing.samples) == 1
+    assert "private" not in repr(timing.samples) and "raw-" not in repr(timing.samples)
+    assert len(timing.drain()) == 1
+    assert not timing.samples
+
+
+def test_measured_shell_and_command_order(tmp_path, monkeypatch):
+    from takler._native.timing import ScheduleTiming
+    from takler.tasks.shell import ShellScriptTask, shell_runner
+
+    async def scenario(enabled):
+        received = []
+
+        async def accept(command, **kwargs):
+            received.append(command[-1])
+
+        monkeypatch.setattr(shell_runner, "run_process", accept)
+        bunch = Bunch()
+        flow = bunch.add_flow("f")
+        flow.add_parameter("TAKLER_HOME", str(tmp_path))
+        node = flow.add_task(ShellScriptTask("task"))
+        monkeypatch.setattr(node, "create_job_script", lambda: "private-command")
+        flow.begin()
+        scheduler = Scheduler(bunch)
+        timing = ScheduleTiming() if enabled else None
+        scheduler.core_backend.tree.timing = timing
+        try:
+            reply = await CommandHandlers(scheduler).handle(
+                Command.RUN, RunCommand(node_paths=[node.node_path])
+            )
+            assert reply.flag == 0
+            async with asyncio.timeout(1):
+                while asyncio.get_running_loop()._takler_command_budget.pending:
+                    await asyncio.sleep(0)
+            if enabled:
+                assert "private-command" not in repr(timing.samples)
+                assert timing.counts["applied"]
+                assert [s.kind for s in timing.samples if s.kind != "applied"] == [
+                    "authorized",
+                    "enqueued",
+                    "submitted",
+                    "committed",
+                    "spawned",
+                ]
+            return reply.model_dump(), received
+        finally:
+            scheduler.query_service.close()
+
+    assert asyncio.run(scenario(False)) == asyncio.run(scenario(True))

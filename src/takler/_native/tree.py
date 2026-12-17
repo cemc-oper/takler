@@ -88,6 +88,14 @@ class Reference:
         def authorize():
             try:
                 core.authorize(self.index, serial)
+                if tree.timing is not None:
+                    tree.timing.mark(
+                        "authorized",
+                        task.node_path,
+                        task.attempt_id,
+                        generation,
+                        task.try_no,
+                    )
             except RuntimeError as exc:
                 blocked(exc)
 
@@ -133,6 +141,10 @@ class Reference:
         tree.core.report(
             self.index, task.definition_generation, task.attempt_id, kind, detail, now
         )
+        if tree.timing is not None:
+            tree.timing.mark(
+                kind, task.node_path, task.attempt_id, task.definition_generation
+            )
         if "_submission_token" in vars(task) and kind != "init":
             task._submission_token = None
         tree.publish()
@@ -170,6 +182,7 @@ class LiveTree:
         if getattr(bunch, "_native_tree", None) is not None:
             raise ValueError("Bunch already has an owner")
         self.bunch = bunch
+        self.timing = None
         self.closed = False
         self.serial = 0
         self.owner = RegistryOwner(self)
@@ -317,6 +330,9 @@ class LiveTree:
         changes = self.core.commit()
         if changes:
             self.serial += 1
+            if self.timing is not None:
+                for path, _, _ in changes:
+                    self.timing.mark("applied", path)
             self._check_artifacts(changes)
         tracker = getattr(self.bunch, "_query_tracker", None)
         if tracker is None or not changes:
@@ -346,6 +362,11 @@ class LiveTree:
                 )
             finally:
                 self.publish()
+            if self.timing is not None:
+                self.timing.counts["visits"] += visited
+                self.timing.counts["bindings"] += 1
+                if action in {"submit", "host"}:
+                    self.timing.mark("checked", path, value=visited)
             if action in {"submit", "host"}:
                 node = self.bunch.find_node(path)
                 if node is None:

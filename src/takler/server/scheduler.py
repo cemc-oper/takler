@@ -191,6 +191,10 @@ class Scheduler:
                         self.query_revision += 1
                         self.query_changes.begin()
                         try:
+                            timing = self.core_backend.tree.timing
+                            if timing is not None:
+                                timing.counts["slices"] += 1
+                                started_ns = timing.now()
                             slice_started = time.monotonic()
                             complete = False
                             remaining = self.slice_nodes
@@ -212,6 +216,14 @@ class Scheduler:
                             self.query_changes.end()
                             self.version_store.flush()
                             self.query_revision += 1
+                            if timing is not None:
+                                elapsed_ns = timing.now() - started_ns
+                                timing.counts["locked_ns"] += elapsed_ns
+                                timing.counts["max_locked_ns"] = max(
+                                    timing.counts["max_locked_ns"], elapsed_ns
+                                )
+                                if timing.detail:
+                                    timing.mark("slice", "/" + name, value=elapsed_ns)
                 except Exception as exc:  # noqa: BLE001 - boundary is intentional
                     # User hooks can put credentials in arbitrary exception text.
                     # Keep the operation and stack locations under both policies.

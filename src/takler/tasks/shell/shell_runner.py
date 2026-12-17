@@ -94,6 +94,8 @@ class ShellRunner:
     """Run job commands in subprocesses derived from the running event loop."""
 
     def __init__(self, job_password: Optional[str] = None):
+        self._timing = None
+        self._identity = (None, None)
         self._job_password = job_password
         # Strong references to the in-flight job tasks. Without this set the
         # event loop only keeps a weak reference, and a task may be collected
@@ -194,6 +196,8 @@ class ShellRunner:
                     # Submit commands are control operations. Their stdout and
                     # stderr are not an artifact; never buffer an arbitrary
                     # amount of child output in the server process.
+                    if self._timing is not None:
+                        self._timing.mark("spawned", node_path, *self._identity)
                     await asyncio.wait_for(
                         run_process(
                             ["/bin/sh", "-c", command],
@@ -220,6 +224,8 @@ class ShellRunner:
                 budget.pending -= 1
             raise
 
+        if self._timing is not None:
+            self._timing.mark("enqueued", node_path, *self._identity, value=budget.pending)
         self._job_tasks.add(task)
         self._job_budgets[task] = budget
         self._job_context[task] = (command, node_path, on_failure)
