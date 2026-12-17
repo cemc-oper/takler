@@ -668,3 +668,27 @@ def test_continuous_signals_do_not_starve_period_or_cancellation():
         assert not scheduler.query_state_lock.locked()
 
     asyncio.run(scenario())
+
+
+def test_native_effects_survive_private_and_expired_query_history(monkeypatch):
+    from takler.server import query_changes
+
+    scheduler, flow, source, _ = chain()
+    effects = []
+    scheduler.core_backend.tree.on_schedule = lambda path, flags: effects.append(
+        (path, flags)
+    )
+    try:
+        monkeypatch.setattr(query_changes, "MAX_CHANGE_BATCHES", 0)
+        revision = scheduler.query_changes.revision
+        source.set_event("go", True)
+        assert effects == [(source.node_path, ["state"])]
+        assert scheduler.query_changes.since(revision) is None
+        source.set_event("go", True)
+        flow.update_calendar(datetime.now())
+        assert len(effects) == 1
+        scheduler.bunch._query_tracker = None
+        source.set_meter("progress", 2)
+        assert effects == [(source.node_path, ["state"])] * 2
+    finally:
+        scheduler.query_service.close()

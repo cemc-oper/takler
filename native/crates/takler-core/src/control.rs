@@ -49,7 +49,7 @@ impl Engine {
                 .ok_or_else(|| Error::NotFound(path.into()))?;
             if node.runtime.events[index] != value {
                 node.runtime.events[index] = value;
-                self.mark(id, crate::Fields::RUNTIME);
+                self.changed(id, crate::Fields::RUNTIME);
             }
             return Ok(());
         }
@@ -60,7 +60,7 @@ impl Engine {
                 let suspended = matches!(action, Control::Suspend);
                 if self.nodes[id].runtime.suspended != suspended {
                     self.nodes[id].runtime.suspended = suspended;
-                    self.mark(id, crate::Fields::SUMMARY);
+                    self.changed(id, crate::Fields::SUMMARY);
                 }
             }
             _ if !self.started(id) => return Err(Error::State("not begun")),
@@ -76,7 +76,7 @@ impl Engine {
                     node.runtime.time_free.fill(true);
                 }
                 if time_change || node.runtime.free_trigger != before {
-                    self.mark(id, crate::Fields::RUNTIME);
+                    self.changed(id, crate::Fields::RUNTIME);
                 }
             }
             Control::Run { force } => {
@@ -138,7 +138,7 @@ impl Engine {
                             "TAKLER_RID" | "TAKLER_ATTEMPT_ID" | "TAKLER_JOB" | "TAKLER_JOBOUT"
                         )
                     });
-                    self.mark(id, crate::Fields::ATTEMPT);
+                    self.changed(id, crate::Fields::ATTEMPT);
                 }
             }
             if id == start && !recursive {

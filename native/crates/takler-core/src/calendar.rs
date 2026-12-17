@@ -152,7 +152,7 @@ impl Engine {
             .ok_or(Error::State("missing repeat"))?;
         if repeat.number() != number {
             repeat.change(number)?;
-            self.mark(id, crate::Fields::RUNTIME | crate::Fields::PARAMETERS);
+            self.changed(id, crate::Fields::RUNTIME | crate::Fields::PARAMETERS);
         }
         Ok(())
     }
@@ -335,6 +335,7 @@ impl Engine {
                 for (free, expected) in node.runtime.time_free.iter_mut().zip(&node.minutes) {
                     if !*free && *expected == current {
                         *free = true;
+                        self.journal.scheduling.state = true;
                         self.journal.mark(&node.path, crate::Fields::RUNTIME);
                     }
                 }

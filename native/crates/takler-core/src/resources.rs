@@ -22,6 +22,7 @@ impl Engine {
         }
     }
     fn mark_pool(&mut self, owner: Option<Id>, fields: Fields) {
+        self.journal.scheduling.state = true;
         if let Some(id) = owner {
             self.mark(id, fields);
         } else {
@@ -67,6 +68,7 @@ impl Engine {
             .pools_mut(id)
             .get_mut(name)
             .ok_or_else(|| Error::NotFound(name.to_string()))?;
+        let before = limit.used;
         match operation {
             "acquire" => {
                 if task.is_some_and(|t| limit.holders.contains_key(&t))
@@ -94,14 +96,19 @@ impl Engine {
                 }
                 limit.used = limit.used.saturating_sub(tokens);
             }
+            "reset" if before == 0 && limit.holders.is_empty() && limit.external.is_empty() => {
+                return Ok(());
+            }
             "reset" => {
                 limit.used = 0;
                 limit.external.clear();
                 limit.holders.clear();
             }
+            "value" if before == tokens => return Ok(()),
             "value" => limit.used = tokens,
             _ => return Err(Error::State("unknown limit edit")),
         }
+        self.journal.scheduling.limit_free |= limit.used < before;
         self.mark_pool(id, Fields::RUNTIME);
         Ok(())
     }
@@ -212,7 +219,9 @@ impl Engine {
         if limit.capacity == value {
             return Ok(());
         }
+        let grew = value > limit.capacity;
         limit.capacity = value;
+        self.journal.scheduling.limit_free |= grew;
         if let Some(id) = id {
             self.nodes[id]
                 .spec
@@ -280,6 +289,7 @@ impl Engine {
             } else {
                 continue;
             }
+            self.journal.scheduling.limit_free |= !acquire;
             self.mark_pool(*owner, Fields::RUNTIME);
         }
         self.nodes[id].resources = resources;

@@ -48,14 +48,25 @@ pub struct Change {
     pub path: String,
     pub fields: Fields,
 }
+/// Coalesced independently from retained paths and public field groups.
+#[derive(Default, Debug)]
+pub struct Scheduling {
+    pub state: bool,
+    pub definition: bool,
+    pub service: bool,
+    pub limit_free: bool,
+}
+
 #[derive(Debug)]
 pub struct ChangeBatch {
+    pub scheduling: Scheduling,
     pub revision: u64,
     pub changes: Vec<Change>,
 }
 
 #[derive(Debug)]
 pub(super) struct Journal {
+    pub(super) scheduling: Scheduling,
     pub(super) writes: u64,
     revision: u64,
     pending: Vec<Change>,
@@ -69,6 +80,7 @@ impl Default for Journal {
     fn default() -> Self {
         Self {
             revision: 1,
+            scheduling: Scheduling::default(),
             writes: 0,
             pending: vec![],
             positions: HashMap::new(),
@@ -87,6 +99,8 @@ impl Journal {
     pub(super) fn mark(&mut self, path: &str, fields: Fields) {
         self.append_from = None;
         self.writes = self.writes.wrapping_add(1);
+        self.scheduling.definition |= fields.contains(Fields::STRUCTURE);
+        self.scheduling.service |= fields.contains(Fields::SERVICE);
         if self.invalidate_all {
             return;
         }
@@ -177,6 +191,10 @@ impl Engine {
     pub(super) fn mark(&mut self, id: Id, fields: Fields) {
         self.journal.mark(self.nodes[id].path(), fields);
     }
+    pub(super) fn changed(&mut self, id: Id, fields: Fields) {
+        self.journal.scheduling.state = true;
+        self.mark(id, fields);
+    }
     pub fn revision(&self) -> u64 {
         self.journal.revision
     }
@@ -228,7 +246,11 @@ impl Engine {
                 });
             }
         }
-        Some(ChangeBatch { revision, changes })
+        Some(ChangeBatch {
+            revision,
+            changes,
+            scheduling: std::mem::take(&mut self.journal.scheduling),
+        })
     }
 
     fn freeze_tail(&self, view: &mut RuntimeVersion, mut first: Id) {

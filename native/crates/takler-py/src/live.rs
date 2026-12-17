@@ -341,12 +341,28 @@ impl LiveCore {
     }
 
     fn commit(&self) -> PyResult<Changes> {
+        Ok(self.commit_schedule()?.0)
+    }
+
+    fn commit_schedule(&self) -> PyResult<(Changes, Vec<&'static str>)> {
         let s = &mut *self.state()?;
         s.calls += 1;
-        Ok(s.engine
-            .commit()
+        let Some(batch) = s.engine.commit() else {
+            return Ok((vec![], vec![]));
+        };
+        let effects = batch.scheduling;
+        let scheduling = [
+            (effects.state, "state"),
+            (effects.definition, "definition"),
+            (effects.service, "service"),
+            (effects.limit_free, "limit_free"),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect();
+        let changes = batch
+            .changes
             .into_iter()
-            .flat_map(|b| b.changes)
             .map(|c| {
                 s.output_bytes += c.path.len() as u64;
                 (
@@ -355,7 +371,8 @@ impl LiveCore {
                     c.fields.contains(takler_core::Fields::STRUCTURE),
                 )
             })
-            .collect())
+            .collect();
+        Ok((changes, scheduling))
     }
 
     /// One synchronous operation. The Python call returns before hooks or

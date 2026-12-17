@@ -92,10 +92,18 @@ impl Engine {
         let r = &mut n.runtime;
         let e = &mut r.execution;
         let mut fields = Fields::RUNTIME;
+        // A public refresh may be useful even when the value is unchanged.
+        // Only actual dependency inputs should drive another scheduling pass.
+        let mut schedule = false;
+        fn assign<T: PartialEq>(dst: &mut T, next: T) -> bool {
+            let changed = *dst != next;
+            *dst = next;
+            changed
+        }
         match name {
             "node_status" => return self.set_status(key, status(value)?, false),
             "suspended" => {
-                r.suspended = boolean(value)?;
+                schedule = assign(&mut r.suspended, boolean(value)?);
                 fields = Fields::SUMMARY;
             }
             "default_node_status" => {
@@ -103,12 +111,14 @@ impl Engine {
                 if !matches!(status, Status::Queued | Status::Complete) {
                     return Err(invalid());
                 }
-                n.spec.default_node_status = status;
+                schedule = assign(&mut n.spec.default_node_status, status);
                 fields = Fields::DEFINITION | Fields::RUNTIME;
             }
-            "is_complete_triggered" => r.complete_triggered = boolean(value)?,
+            "is_complete_triggered" => {
+                schedule = assign(&mut r.complete_triggered, boolean(value)?)
+            }
             "definition_generation" if n.spec.type_id != Kind::Flow => {
-                r.task_generation = text(value)?
+                schedule = assign(&mut r.task_generation, text(value)?)
             }
             "begun"
             | "definition_generation"
@@ -120,12 +130,16 @@ impl Engine {
             | "increment" => {
                 let f = r.flow_state.as_deref_mut().ok_or_else(invalid)?;
                 match name {
-                    "begun" => f.begun = boolean(value)?,
-                    "definition_generation" => f.definition_generation = text(value)?,
+                    "begun" => schedule = assign(&mut f.begun, boolean(value)?),
+                    "definition_generation" => {
+                        schedule = assign(&mut f.definition_generation, text(value)?)
+                    }
                     "initial_time" => f.calendar.initial_time = text(value)?,
-                    "flow_time" => f.calendar.flow_time = text(value)?,
+                    "flow_time" => schedule = assign(&mut f.calendar.flow_time, text(value)?),
                     "initial_real_time" => f.calendar.initial_real_time = text(value)?,
-                    "last_real_time" => f.calendar.last_real_time = text(value)?,
+                    "last_real_time" => {
+                        schedule = assign(&mut f.calendar.last_real_time, text(value)?)
+                    }
                     "duration" => f.calendar.duration = elapsed(value)?,
                     _ => f.calendar.increment = elapsed(value)?,
                 }
@@ -138,7 +152,7 @@ impl Engine {
                 e.task_id = text(value)?;
                 fields = Fields::ATTEMPT;
             }
-            "submission_unknown_reason" => e.unknown = text(value)?,
+            "submission_unknown_reason" => schedule = assign(&mut e.unknown, text(value)?),
             "aborted_reason" => e.reason = text(value)?,
             "job_password" | "attempt_id" | "submitted_at" | "started_at" | "ended_at"
             | "job_path" | "jobout_path" | "orvix_info_path" => {
@@ -175,18 +189,25 @@ impl Engine {
                 }
                 fields = Fields::ATTEMPT;
             }
-            "event" => *r.events.get_mut(pos).ok_or_else(invalid)? = boolean(value)?,
+            "event" => {
+                schedule = assign(r.events.get_mut(pos).ok_or_else(invalid)?, boolean(value)?)
+            }
             "meter" => {
                 let meter = n.spec.meters.get(pos).ok_or_else(invalid)?;
                 let v = integer(value)?;
                 if !(meter.min_value..=meter.max_value).contains(&v) {
                     return Err(invalid());
                 }
-                r.meters[pos] = v;
+                schedule = assign(&mut r.meters[pos], v);
             }
-            "time" => *r.time_free.get_mut(pos).ok_or_else(invalid)? = boolean(value)?,
-            "trigger" if pos == 0 => r.free_trigger = boolean(value)?,
-            "trigger" => r.free_complete_trigger = boolean(value)?,
+            "time" => {
+                schedule = assign(
+                    r.time_free.get_mut(pos).ok_or_else(invalid)?,
+                    boolean(value)?,
+                )
+            }
+            "trigger" if pos == 0 => schedule = assign(&mut r.free_trigger, boolean(value)?),
+            "trigger" => schedule = assign(&mut r.free_complete_trigger, boolean(value)?),
             "repeat" => return self.set_repeat(key, integer(value)?),
             "TASK" | "TAKLER_NAME" | "TAKLER_RID" | "TAKLER_ATTEMPT_ID" | "TAKLER_TRY_NO"
             | "DATE" | "TIME" | "TAKLER_SCRIPT" | "TAKLER_JOB" | "TAKLER_JOBOUT" => {
@@ -213,11 +234,8 @@ impl Engine {
                 // Explicit user parameter edits below still invalidate scope.
             }
             "parameter" => {
-                n.spec
-                    .user_parameters
-                    .get_mut(pos)
-                    .ok_or_else(invalid)?
-                    .value = value;
+                let param = n.spec.user_parameters.get_mut(pos).ok_or_else(invalid)?;
+                schedule = assign(&mut param.value, value);
                 fields = Fields::PARAMETERS | Fields::DEFINITION;
             }
             "limit" => {
@@ -238,6 +256,7 @@ impl Engine {
             }
             _ => return Err(invalid()),
         }
+        self.journal.scheduling.state |= schedule;
         self.mark(id, fields);
         Ok(())
     }

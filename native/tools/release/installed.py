@@ -85,9 +85,9 @@ async def exercise(root, mode, receiver_mode):
 
         assert Path(takler_core_native.__file__).is_relative_to(sys.prefix)
         if mode == "stale":
-            assert takler_core_native.SERVICE_API in (1, 2, 3, 4)
+            assert takler_core_native.SERVICE_API in (1, 2, 3, 4, 5)
         else:
-            assert takler_core_native.SERVICE_API == 5
+            assert takler_core_native.SERVICE_API == 6
         if mode == "incompatible":
             takler_core_native.SERVICE_API = -1
     if mode == "missing":

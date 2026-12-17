@@ -243,7 +243,7 @@ impl Engine {
             n.trigger = compiled;
             n.runtime.free_trigger = false;
         }
-        self.mark(id, crate::Fields::DEFINITION | crate::Fields::RUNTIME);
+        self.changed(id, crate::Fields::DEFINITION | crate::Fields::RUNTIME);
         Ok(())
     }
 
@@ -295,7 +295,7 @@ impl Engine {
         };
         if *free != value {
             *free = value;
-            self.mark(id, crate::Fields::RUNTIME);
+            self.changed(id, crate::Fields::RUNTIME);
         }
         Ok(())
     }
@@ -354,7 +354,7 @@ impl Engine {
                 node.runtime.meters[i] = v;
             }
         }
-        self.mark(target_id, crate::Fields::RUNTIME);
+        self.changed(target_id, crate::Fields::RUNTIME);
         Ok(())
     }
 }

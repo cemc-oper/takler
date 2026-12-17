@@ -228,3 +228,44 @@ fn replacement_rebinds_external_references_atomically() {
     assert_eq!(e.scan().unwrap(), ["/a/first"]);
     assert_eq!(e.node("/a/first").unwrap().execution().attempt, Some(3));
 }
+
+#[test]
+fn commit_tracks_admission_independently_of_public_revisions() {
+    use takler_core::{Update, Value as Scalar};
+    let mut e = build(
+        json!([{"name":"f","type_id":"takler.flow","limits":[{"name":"slots","limit":1}],
+        "children":[{"type_id":"takler.task","name":"job","events":[{"name":"ok"}],"meters":[{"name":"step","min_value":0,"max_value":2}],
+        "in_limits":[{"limit_name":"slots"}],"repeat":{"name":"DAY","type_id":"takler.repeat.date","start_date":"20261001","end_date":"20261002"}}]}]),
+    );
+    let now = "2026-10-01T09:00:00";
+    e.begin_at(None, false, now, now).unwrap();
+    assert!(e.commit().unwrap().scheduling.definition);
+    e.tick("/f", "2026-10-01T09:00:20").unwrap();
+    assert!(!e.commit().unwrap().scheduling.state);
+    let key = e.key("/f/job").unwrap();
+    e.set_local_field(key, "meter", 0, Scalar::Integer(0))
+        .unwrap();
+    assert!(!e.commit().unwrap().scheduling.state);
+    assert_eq!(e.scan().unwrap(), ["/f/job"]);
+    let batch = e.commit().unwrap();
+    assert!(batch.scheduling.state && !batch.scheduling.limit_free);
+    assert!(batch.changes.iter().any(|c| c.path == "/f"));
+    for item in [Update::Event("ok", true), Update::Meter("step", 2)] {
+        e.update("/f/job", 1, "/f/job", item).unwrap();
+        assert!(e.commit().unwrap().scheduling.state);
+    }
+    e.update("/f/job", 1, "/f/job", Update::Event("ok", true))
+        .unwrap();
+    assert!(e.commit().is_none());
+    e.report("/f/job", 1, Report::Complete).unwrap();
+    let batch = e.commit().unwrap();
+    assert!(batch.scheduling.limit_free && batch.scheduling.state);
+    assert_eq!(e.node("/f/job").unwrap().status(), Status::Queued);
+    e.halt(true);
+    assert!(e.commit().unwrap().scheduling.service);
+    e.halt(true);
+    assert!(e.commit().is_none());
+    e.load(serde_json::from_value(json!({"type_id":"takler.flow","name":"next"})).unwrap())
+        .unwrap();
+    assert!(e.commit().unwrap().scheduling.definition);
+}

@@ -48,7 +48,7 @@ impl Engine {
         if action == Decision::Complete {
             if !self.nodes[id].runtime.complete_triggered {
                 self.nodes[id].runtime.complete_triggered = true;
-                self.mark(id, crate::Fields::RUNTIME);
+                self.changed(id, crate::Fields::RUNTIME);
             }
             self.transition(id, Status::Complete);
         }
@@ -93,7 +93,7 @@ impl Engine {
         if old == next {
             return;
         }
-        self.mark(id, crate::Fields::SUMMARY);
+        self.changed(id, crate::Fields::SUMMARY);
         if account
             && self.nodes[id].kind().is_task()
             && old.holds_resources() != next.holds_resources()
@@ -101,7 +101,7 @@ impl Engine {
             self.account(id, next.holds_resources());
         }
         if !next.holds_resources() && self.nodes[id].runtime.execution.unknown.take().is_some() {
-            self.mark(id, crate::Fields::RUNTIME);
+            self.changed(id, crate::Fields::RUNTIME);
         }
         self.nodes[id].runtime.status = next;
         if let Some(parent) = self.nodes[id].parent {
@@ -181,9 +181,9 @@ impl Engine {
                 *dst = spec.min_value
             }
             if attempt_changed {
-                self.mark(id, crate::Fields::ATTEMPT);
+                self.changed(id, crate::Fields::ATTEMPT);
             } else if changed {
-                self.mark(id, crate::Fields::RUNTIME);
+                self.changed(id, crate::Fields::RUNTIME);
             }
         }
     }
@@ -231,7 +231,7 @@ impl Engine {
                     .as_mut()
                     .is_some_and(|r| r.advance())
             {
-                self.mark(id, crate::Fields::RUNTIME);
+                self.changed(id, crate::Fields::RUNTIME);
                 self.reset_subtree(id, false);
                 // A task repeat invokes swim_status_change_only on its parent.
                 // A container recomputes itself and then continues normally.

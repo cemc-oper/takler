@@ -9,7 +9,7 @@ mod admission;
 mod calendar;
 mod changes;
 pub use admission::{Decision, decide};
-pub use changes::{Change, ChangeBatch, Fields, FrozenNode, RuntimeVersion};
+pub use changes::{Change, ChangeBatch, Fields, FrozenNode, RuntimeVersion, Scheduling};
 mod dispatch;
 pub use dispatch::{Cursor, HostSettlement, Outcome, Progress, Slice, Ticket};
 mod child;
@@ -624,7 +624,8 @@ impl Engine {
             state.begun = true;
             state.calendar = CalendarState::default();
             state.observed_minute = None;
-            self.mark(id, Fields::RUNTIME);
+            self.journal.scheduling.definition = true;
+            self.changed(id, Fields::RUNTIME);
             self.reset_subtree(id, true);
             id = self.nodes[id].end;
         }

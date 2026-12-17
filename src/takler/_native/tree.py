@@ -183,6 +183,7 @@ class LiveTree:
             raise ValueError("Bunch already has an owner")
         self.bunch = bunch
         self.timing = None
+        self.on_schedule = None
         self.closed = False
         self.serial = 0
         self.owner = RegistryOwner(self)
@@ -327,7 +328,13 @@ class LiveTree:
                     return
 
     def publish(self):
-        changes = self.core.commit()
+        changes, scheduling = self.core.commit_schedule()
+        if scheduling:
+            path = changes[0][0] if len(changes) == 1 else "/"
+            if self.timing is not None and "limit_free" in scheduling:
+                self.timing.mark("limit_free", path)
+            if self.on_schedule is not None:
+                self.on_schedule(path, scheduling)
         if changes:
             self.serial += 1
             if self.timing is not None:
