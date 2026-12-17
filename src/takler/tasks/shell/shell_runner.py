@@ -44,6 +44,15 @@ class _Reservation:
         self.transferred = False
         self.released = False
         self.timing = None
+        self.owner = None
+        self.registered = False
+        self.started = False
+        self.on_skipped = None
+
+    def skip(self):
+        notify, self.on_skipped = self.on_skipped, None
+        if notify is not None:
+            notify()
 
     def observe(self, timing, path):
         self.timing = timing
@@ -69,9 +78,10 @@ class _Reservation:
 class _CommandBudget:
     def __init__(self):
         self.pending = 0
+        self.running = 0
         self.listeners = set()
         self.processes = asyncio.Semaphore(MAX_RUNNING_COMMANDS)
-        self.waiting: Dict[asyncio.Task, Optional[OnSkipped]] = {}
+        self.waiting: Dict[asyncio.Task, _Reservation] = {}
 
     @property
     def available(self):
@@ -93,7 +103,7 @@ def command_budget() -> _CommandBudget:
     return budget
 
 
-def skip_pending_commands() -> None:
+def skip_pending_commands(owner=None) -> None:
     """Discard definite non-start work when the service halts or stops."""
     try:
         budget = getattr(asyncio.get_running_loop(), "_takler_command_budget", None)
@@ -101,11 +111,12 @@ def skip_pending_commands() -> None:
         return
     if budget is None:
         return
-    for task, on_skipped in list(budget.waiting.items()):
+    for task, slot in list(budget.waiting.items()):
+        if owner is not None and slot.owner is not owner:
+            continue
         budget.waiting.pop(task, None)
         try:
-            if on_skipped is not None:
-                on_skipped()
+            slot.skip()
         except Exception as exc:  # noqa: BLE001 - still cancel every pending start
             logger.error(
                 f"pending submit skip callback failed ({type(exc).__name__})\n"
@@ -145,6 +156,7 @@ class ShellRunner:
 
     def __init__(self, job_password: Optional[str] = None):
         self._timing = None
+        self._owner = None
         self._identity = (None, None)
         self._job_password = job_password
         # Strong references to the in-flight job tasks. Without this set the
@@ -216,18 +228,19 @@ class ShellRunner:
                     f"submit command capacity exhausted ({MAX_PENDING_COMMANDS} pending)"
                 )
             slot.handoff()
+            slot.owner = self._owner
+            slot.on_skipped = on_skipped
 
             async def run_shell_command():
-                if before_start is not None and before_start() is False:
-                    if on_skipped is not None:
-                        on_skipped()
-                    return
+                # An eager task factory can start before after_run settles the
+                # native attempt. Give the synchronous template time to finish.
+                if not slot.registered:
+                    await asyncio.sleep(0)
                 current_task = asyncio.current_task()
-                budget.waiting[current_task] = on_skipped
                 try:
-                    # asyncio.timeout does not create an inner acquire task;
-                    # cancellation cannot strand a semaphore token between
-                    # that task finishing and this task resuming.
+                    if before_start is not None and before_start() is False:
+                        slot.skip()
+                        return
                     async with asyncio.timeout(QUEUE_WAIT_TIMEOUT_SECONDS):
                         await budget.processes.acquire()
                 except TimeoutError as exc:
@@ -238,22 +251,35 @@ class ShellRunner:
                     budget.waiting.pop(current_task, None)
                 try:
                     if before_start is not None and before_start() is False:
-                        if on_skipped is not None:
-                            on_skipped()
+                        slot.skip()
                         return
-                    # Submit commands are control operations. Their stdout and
-                    # stderr are not an artifact; never buffer an arbitrary
-                    # amount of child output in the server process.
-                    if self._timing is not None:
-                        self._timing.mark("spawned", node_path, *self._identity)
-                    await asyncio.wait_for(
-                        run_process(
-                            ["/bin/sh", "-c", command],
-                            stdout=DEVNULL,
-                            stderr=DEVNULL,
-                        ),
-                        timeout=COMMAND_TIMEOUT_SECONDS,
-                    )
+                    # Keep the check and process entry in the same coroutine.
+                    # No separate wait_for task may slip a requeue between them.
+                    slot.started = True
+                    budget.running += 1
+                    try:
+                        if self._timing is not None:
+                            self._timing.mark(
+                                "spawned",
+                                node_path,
+                                *self._identity,
+                                value=budget.running,
+                            )
+                        async with asyncio.timeout(COMMAND_TIMEOUT_SECONDS):
+                            await run_process(
+                                ["/bin/sh", "-c", command],
+                                stdout=DEVNULL,
+                                stderr=DEVNULL,
+                            )
+                    finally:
+                        budget.running -= 1
+                        if self._timing is not None:
+                            self._timing.mark(
+                                "exited",
+                                node_path,
+                                *self._identity,
+                                value=budget.running,
+                            )
                 finally:
                     budget.processes.release()
 
@@ -277,6 +303,8 @@ class ShellRunner:
             self._timing.mark(
                 "enqueued", node_path, *self._identity, value=budget.pending
             )
+        slot.registered = True
+        budget.waiting[task] = slot
         self._job_tasks.add(task)
         self._slots[task] = slot
         self._job_context[task] = (command, node_path, on_failure)
@@ -330,6 +358,14 @@ class ShellRunner:
         self._job_tasks.discard(task)
         slot = self._slots.pop(task, None)
         try:
+            if slot is not None:
+                slot.budget.waiting.pop(task, None)
+                if task.cancelled():
+                    if not slot.started:
+                        slot.skip()
+                    elif slot.owner is not None and on_failure is not None:
+                        on_failure(asyncio.CancelledError("submit wrapper cancelled"))
+                    return
             self._report_result(task, command, node_path, on_failure)
         finally:
             if slot is not None:

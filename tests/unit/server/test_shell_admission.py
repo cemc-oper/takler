@@ -363,3 +363,146 @@ def test_requeue_behind_an_overflow_cursor_never_rewinds_the_tail(monkeypatch):
             await loop
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["immediate", "cancel", "suspend", "requeue", "limit", "timeout", "replace"],
+)
+def test_delayed_shell_cannot_launch_after_a_definite_nonstart(monkeypatch, change):
+    from takler.core import Flow
+
+    monkeypatch.setattr(shell_runner, "MAX_RUNNING_COMMANDS", 1)
+
+    async def scenario():
+        scheduler, flow, pool, task = definition()
+        tree = scheduler.core_backend.tree
+        budget = shell_runner.command_budget()
+        launched = []
+
+        async def process(command, **kwargs):
+            launched.append(command[-1])
+
+        monkeypatch.setattr(shell_runner, "run_process", process)
+        monkeypatch.setattr(task, "create_job_script", lambda: "old")
+        monkeypatch.setattr(task, "_uses_orvix", lambda: True)
+        if change == "timeout":
+            monkeypatch.setattr(shell_runner, "QUEUE_WAIT_TIMEOUT_SECONDS", 0.01)
+        await budget.processes.acquire()
+        list(tree.steps(flow, 1, budget))
+        assert budget.pending == pool.value == 1
+        pending = next(iter(budget.waiting))
+        previous = task.attempt_id
+        if change != "immediate":
+            await asyncio.sleep(0)
+        if change in ("immediate", "cancel"):
+            pending.cancel()
+        elif change == "suspend":
+            flow.suspend()
+        elif change == "limit":
+            pool.decrement(1, task.node_path)
+        elif change == "requeue":
+            task.requeue()
+            monkeypatch.setattr(task, "create_job_script", lambda: "new")
+            list(tree.steps(flow, 1, budget))
+            assert task.attempt_id != previous
+        elif change == "replace":
+            replacement = Flow("large")
+            fresh = replacement.add_task(ShellScriptTask("job"))
+            replacement.begin()
+            tree.attach([replacement])
+        elif change == "timeout":
+            await until(lambda: not budget.pending)
+        budget.processes.release()
+        await until(lambda: not budget.pending)
+        assert not budget.waiting and budget.running == 0
+        assert budget.processes._value == 1
+        assert launched == (["new"] if change == "requeue" else [])
+        if change == "requeue":
+            assert task.state.node_status is NodeStatus.submitted and pool.value == 1
+        elif change == "replace":
+            assert not fresh.try_no and fresh.state.node_status is NodeStatus.queued
+        else:
+            assert task.state.node_status is NodeStatus.aborted
+            assert task.attempt_id == previous and not task.submission_unknown_reason
+            assert not pool.value and not pool.node_paths
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("result", ["cancel", "unknown", "reject", "active"])
+def test_only_definite_failures_release_business_capacity(monkeypatch, result):
+    from takler.exceptions import FlowStateError, JobSubmissionError
+
+    async def scenario():
+        scheduler, flow, pool, task = definition()
+        tree = scheduler.core_backend.tree
+        budget = shell_runner.command_budget()
+        started = []
+
+        async def process(command, **kwargs):
+            started.append(asyncio.current_task())
+            if result == "reject":
+                raise JobSubmissionError("definitely rejected")
+            if result == "unknown":
+                raise TimeoutError("receipt lost")
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(shell_runner, "run_process", process)
+        monkeypatch.setattr(task, "create_job_script", lambda: "submit")
+        monkeypatch.setattr(task, "_uses_orvix", lambda: True)
+        list(tree.steps(flow, 16, budget))
+        attempt = task.attempt_id
+        await until(lambda: started)
+        if result == "active":
+            task.init("confirmed")
+        if result in ("cancel", "active"):
+            started[0].cancel()
+        await until(lambda: not budget.pending)
+        assert not budget.waiting and not budget.running
+        assert budget.processes._value == shell_runner.MAX_RUNNING_COMMANDS
+        list(tree.steps(flow, 16, budget))
+        assert task.try_no == 1 and task.attempt_id == attempt and len(started) == 1
+        if result == "reject":
+            assert task.state.node_status is NodeStatus.aborted
+            assert not task.submission_unknown_reason and pool.value == 0
+        elif result == "active":
+            assert task.state.node_status is NodeStatus.active
+            assert not task.submission_unknown_reason and pool.value == 1
+        else:
+            assert task.state.node_status is NodeStatus.submitted
+            assert task.submission_unknown_reason and pool.value == 1
+            with pytest.raises(FlowStateError, match="unknown"):
+                task.requeue()
+            task.init("confirmed")
+            task.complete()
+            assert not task.submission_unknown_reason and pool.value == 0
+
+    asyncio.run(scenario())
+
+
+def test_stopping_one_service_does_not_cancel_another_services_waiters(monkeypatch):
+    monkeypatch.setattr(shell_runner, "MAX_RUNNING_COMMANDS", 1)
+
+    async def scenario():
+        budget = shell_runner.command_budget()
+        await budget.processes.acquire()
+        first, second = definition(), definition()
+        launched = []
+
+        async def process(cmd, **kwargs):
+            launched.append(cmd[-1])
+
+        monkeypatch.setattr(shell_runner, "run_process", process)
+        for name, (scheduler, flow, pool, task) in zip(("a", "b"), (first, second)):
+            monkeypatch.setattr(task, "create_job_script", lambda n=name: n)
+            list(scheduler.core_backend.tree.steps(flow, 1, budget))
+        assert len(budget.waiting) == 2
+        first[0].begin_shutdown()
+        assert first[3].state.node_status is NodeStatus.aborted
+        assert second[3].state.node_status is NodeStatus.submitted
+        budget.processes.release()
+        await until(lambda: not budget.pending)
+        assert launched == ["b"]
+
+    asyncio.run(scenario())

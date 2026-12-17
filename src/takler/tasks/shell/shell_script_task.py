@@ -1,4 +1,5 @@
 import stat
+from functools import partial
 import shlex
 from typing import Union, Optional, Dict
 from pathlib import Path
@@ -163,7 +164,7 @@ class ShellScriptTask(Task):
         token = self._submission_token = object()
         flow, bunch, node_path = self.get_flow(), self.get_bunch(), self.node_path
         if bunch is not None:
-            bunch._skip_pending_commands = skip_pending_commands
+            bunch._skip_pending_commands = partial(skip_pending_commands, bunch)
         attempt_id, generation = self.attempt_id, self.definition_generation
         ref = vars(self).get("_native_ref")
         slot = ref.take_reservation(generation, attempt_id) if ref is not None else None
@@ -184,6 +185,15 @@ class ShellScriptTask(Task):
 
         def before_start() -> bool:
             current = is_current_submission()
+            if current and slot is not None:
+                # A manual Run can explicitly override suspension. An automatic
+                # command that has not started must respect a later suspension.
+                ancestor = self
+                while ancestor is not None:
+                    if ancestor.state.suspended:
+                        current = False
+                        break
+                    ancestor = ancestor.parent
             ref = vars(self).get("_native_ref")
             if ref is not None:
                 current = current and ref.tree.core.can_launch(
@@ -233,6 +243,7 @@ class ShellScriptTask(Task):
         run_command = self.create_job_script()
         self._require_running()
         shell_runner = ShellRunner(job_password=self.job_password)
+        shell_runner._owner = bunch
         if slot is not None:
             shell_runner._reservation = slot
         if ref is not None and ref.tree.timing is not None:
