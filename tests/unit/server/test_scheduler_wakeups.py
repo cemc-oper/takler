@@ -253,3 +253,60 @@ def test_measured_shell_and_command_order(tmp_path, monkeypatch):
             scheduler.query_service.close()
 
     assert asyncio.run(scenario(False)) == asyncio.run(scenario(True))
+
+
+def test_requests_keep_first_deadline_and_do_not_lose_next_batch(monkeypatch):
+    from takler.server.schedule_work import COALESCE_SECONDS, Reason, Requests
+
+    async def scenario():
+        signal = asyncio.Event()
+        queue = Requests(signal)
+        now = 1.0
+        with monkeypatch.context() as patch:
+            patch.setattr(queue.loop, "time", lambda: now)
+            for _ in range(1000):
+                queue.request(path="/f/a")
+                now += 0.001
+            queue.request(Reason.DEFINITION, "/g")
+            assert signal.is_set()
+            assert queue.deadline == 1.0 + COALESCE_SECONDS < now
+            batch = queue.take()
+            assert batch.first == 1.0 and batch.sequence == 1001
+            assert batch.paths == {"/f/a", "/g"}
+            assert batch.reasons == Reason.DEFINITION | Reason.STATE
+            assert queue.take() is None
+            signal.clear()
+            queue.request(Reason.CAPACITY)
+            assert signal.is_set() and queue.deadline == now + COALESCE_SECONDS
+            again = queue.take()
+            assert again.paths is None and again.sequence == 1002
+            assert again.reasons == Reason.CAPACITY
+
+    asyncio.run(scenario())
+
+
+def test_requests_widen_to_flows_then_all():
+    from takler.server.schedule_work import MAX_PATHS, Requests
+
+    async def scenario():
+        queue = Requests(asyncio.Event())
+        for index in range(MAX_PATHS * 2):
+            queue.request(path=f"/f/t{index}")
+        queue.request(path="/g/s")
+        assert queue.take().paths == {"/f", "/g"}
+        for index in range(MAX_PATHS * 2):
+            queue.request(path=f"/f{index}/a")
+        assert queue.take().paths is None
+        queue.request(path="/f/" + "x" * 4096)
+        assert queue.take().paths is None
+        queue.request(path="/f/b")
+        assert queue.take().paths == {"/f/b"}
+        return queue
+
+    queue = asyncio.run(scenario())
+
+    async def other_loop():
+        with pytest.raises(RuntimeError, match="service event loop"):
+            queue.request()
+
+    asyncio.run(other_loop())
