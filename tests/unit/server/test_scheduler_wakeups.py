@@ -310,3 +310,57 @@ def test_requests_widen_to_flows_then_all():
             queue.request()
 
     asyncio.run(other_loop())
+
+
+def test_rotation_preserves_order_and_drops_replaced_flow(monkeypatch):
+    from takler.server.schedule_work import Rotation
+    from takler.core import Flow, Task
+
+    visited = []
+
+    class Recorder(Task):
+        def do_run(self):
+            visited.append(self.node_path)
+            return True
+
+    async def scenario():
+        bunch = Bunch()
+        scheduler = Scheduler(bunch)
+        scheduler.slice_nodes = 1
+        rotation = Rotation()
+        ticks = []
+        for name in ("a", "b", "c"):
+            flow = bunch.add_flow(name)
+            for index in range(2):
+                flow.add_task(Recorder(f"t{index}"))
+            flow.begin()
+            update = flow.update_calendar
+
+            def record(now, original=update):
+                ticks.append(now)
+                original(now)
+
+            monkeypatch.setattr(flow, "update_calendar", record)
+            rotation.schedule(name, flow, Clock.now)
+        try:
+            assert await scheduler._next_slice(rotation)
+            assert visited == ["/a/t0"]
+            replacement = Flow("b")
+            replacement.add_task(Recorder("new"))
+            replacement.begin()
+            bunch._native_tree.attach([replacement])
+            while rotation:
+                assert await scheduler._next_slice(rotation)
+                assert not scheduler.query_state_lock.locked()
+                assert scheduler.query_changes._depth == 0
+                assert scheduler.query_revision % 2 == 0
+            assert visited == ["/a/t0", "/c/t0", "/a/t1", "/c/t1"]
+            assert ticks == [Clock.now, Clock.now]
+            rotation.schedule("b", replacement, None)
+            scheduler.begin_shutdown()
+            assert await scheduler._next_slice(rotation)
+            assert not rotation and not replacement.children[0].try_no
+        finally:
+            scheduler.query_service.close()
+
+    asyncio.run(scenario())

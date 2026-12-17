@@ -1,7 +1,6 @@
 import asyncio
 import time
 import datetime
-from collections import deque
 from queue import Queue
 from typing import Callable, Optional
 from uuid import UUID
@@ -46,6 +45,7 @@ from takler.server.batch import batch_targets
 from takler.server.run_effect import initialize as _initialize_run_effect
 from takler.server.zombie import ChildAction, ZombieDetector
 from takler.server.query_changes import QueryChanges
+from takler.server.schedule_work import Rotation, Turn
 from takler._native.service import ServiceCore
 
 
@@ -165,96 +165,14 @@ class Scheduler:
             # logger.debug("main loop...")
             start_time = time.time()
 
-            # Process every flow behind its own exception boundary so that one
-            # flow's failure cannot abort the whole iteration (or, in
-            # ``FAIL_FAST`` mode, terminate the process without a clean
-            # shutdown). ``dict`` is snapshotted with ``list(...)`` so a flow
-            # mutation mid-iteration cannot raise ``RuntimeError``.
             time_now = datetime.datetime.now()
-            fatal = False
-            work = deque(
-                (name, flow, self._flow_work(name, flow, time_now))
-                for name, flow in list(self.bunch.flows.items())
-            )
+            work = Rotation()
+            for name, flow in list(self.bunch.flows.items()):
+                work.schedule(name, flow, time_now)
             while work and not self.should_stop:
-                name, flow, steps = work.popleft()
-                if self.bunch.flows.get(name) is not flow:
-                    continue
-                try:
-                    async with self.query_state_lock:
-                        # Inactive flows cannot write; avoid invalidating query captures.
-                        if (
-                            self.bunch.server_state.status is ServerStatus.halted
-                            or not flow.begun
-                        ):
-                            continue
-                        self.query_revision += 1
-                        self.query_changes.begin()
-                        try:
-                            timing = self.core_backend.tree.timing
-                            if timing is not None:
-                                timing.counts["slices"] += 1
-                                started_ns = timing.now()
-                            slice_started = time.monotonic()
-                            complete = False
-                            remaining = self.slice_nodes
-                            while remaining > 0:
-                                self.core_backend.budget = remaining
-                                try:
-                                    remaining -= next(steps) or 1
-                                except StopIteration:
-                                    complete = True
-                                    break
-                                if (
-                                    time.monotonic() - slice_started
-                                    >= FLOW_SCAN_SLICE_SECONDS
-                                ):
-                                    break
-                            if not complete:
-                                work.append((name, flow, steps))
-                        finally:
-                            self.query_changes.end()
-                            self.version_store.flush()
-                            self.query_revision += 1
-                            if timing is not None:
-                                elapsed_ns = timing.now() - started_ns
-                                timing.counts["locked_ns"] += elapsed_ns
-                                timing.counts["max_locked_ns"] = max(
-                                    timing.counts["max_locked_ns"], elapsed_ns
-                                )
-                                if timing.detail:
-                                    timing.mark("slice", "/" + name, value=elapsed_ns)
-                except Exception as exc:  # noqa: BLE001 - boundary is intentional
-                    # User hooks can put credentials in arbitrary exception text.
-                    # Keep the operation and stack locations under both policies.
-                    label = redact_credentials(repr(name))
-                    logger.error(
-                        f"unexpected exception while processing flow {label}: "
-                        f"{type(exc).__name__}. Check the task hook or flow definition.\n"
-                        f"{trace_locations(exc)}"
-                    )
-                    if self.exception_policy is ExceptionPolicy.FAIL_FAST:
-                        # FAIL_FAST: after logging the detail, note the
-                        # policy-driven shutdown and trigger the unified clean
-                        # exit path.
-                        logger.critical(
-                            f"fail-fast policy active after flow {label} "
-                            f"failure; shutting server down"
-                        )
-                        self._trigger_fatal_shutdown()
-                        fatal = True
-                        break
-                    else:
-                        # RESILIENT (default): skip only this flow, keeping the
-                        # loop running for the rest.
-                        continue
-                # Child reports and queued process starts get a turn between
-                # bounded scan slices, including with only one large flow.
-                await asyncio.sleep(0)
-
-            if fatal or self.should_stop:
-                # Fail-fast triggered: leave the main loop so the server can go
-                # through its unified clean-shutdown path.
+                if not await self._next_slice(work):
+                    return
+            if self.should_stop:
                 break
 
             elapsed = time.time() - start_time
@@ -270,6 +188,73 @@ class Scheduler:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=duration)
             except TimeoutError:
                 pass
+
+    async def _next_slice(self, work: Rotation) -> bool:
+        turn = work.take()
+        try:
+            async with self.query_state_lock:
+                # The definition or service can change while acquiring the lock.
+                if not self.should_stop and self.core_backend._can_scan(
+                    self.bunch, turn.name, turn.flow
+                ):
+                    work.rotate(turn, self._scan_slice(turn))
+        except Exception as exc:  # noqa: BLE001 - isolate each Flow
+            label = redact_credentials(repr(turn.name))
+            logger.error(
+                f"unexpected exception while processing flow {label}: "
+                f"{type(exc).__name__}. Check the task hook or flow definition.\n"
+                f"{trace_locations(exc)}"
+            )
+            if self.exception_policy is ExceptionPolicy.FAIL_FAST:
+                logger.critical(
+                    f"fail-fast policy active after flow {label} failure; shutting server down"
+                )
+                self._trigger_fatal_shutdown()
+                return False
+        # Also yield after a failure or an invalidated cursor.
+        await asyncio.sleep(0)
+        return True
+
+    def _scan_slice(self, turn: Turn) -> bool:
+        """Advance a bounded slice under the writer lock and publish its effects."""
+        self.query_revision += 1
+        self.query_changes.begin()
+        backend = self.core_backend
+        timing = backend.tree.timing
+        if timing is not None:
+            timing.counts["slices"] += 1
+            started_ns = timing.now()
+        try:
+            started = time.monotonic()
+            core = backend.tree.flush()
+            if turn.steps is None or turn.core is not core:
+                turn.core = core
+                turn.steps = self._flow_work(turn.name, turn.flow, turn.tick)
+                turn.tick = None
+            remaining = self.slice_nodes
+            while remaining > 0:
+                backend.budget = remaining
+                try:
+                    remaining -= next(turn.steps) or 1
+                except StopIteration:
+                    return True
+                if time.monotonic() - started >= FLOW_SCAN_SLICE_SECONDS:
+                    break
+            return False
+        finally:
+            try:
+                self.query_changes.end()
+                self.version_store.flush()
+            finally:
+                self.query_revision += 1
+                if timing is not None:
+                    elapsed_ns = timing.now() - started_ns
+                    timing.counts["locked_ns"] += elapsed_ns
+                    timing.counts["max_locked_ns"] = max(
+                        timing.counts["max_locked_ns"], elapsed_ns
+                    )
+                    if timing.detail:
+                        timing.mark("slice", "/" + turn.name, value=elapsed_ns)
 
     def begin_shutdown(self) -> None:
         """Close deferred process starts before shutdown first yields."""

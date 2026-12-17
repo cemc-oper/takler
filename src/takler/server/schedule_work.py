@@ -1,6 +1,9 @@
 """Single-writer coordination for the scheduler. No workflow state lives here."""
 
 import asyncio
+from collections import OrderedDict
+from collections.abc import Iterator
+from datetime import datetime
 from dataclasses import dataclass
 from enum import IntFlag, auto
 
@@ -86,3 +89,42 @@ class Requests:
         if self.timing is not None:
             self.timing.mark("picked", value=self.sequence)
         return batch
+
+
+@dataclass(slots=True)
+class Turn:
+    name: str
+    flow: object
+    tick: datetime | None
+    steps: Iterator | None = None
+    core: object = None
+    again: bool = False
+
+
+class Rotation:
+    """One cursor and one follow-up bit per Flow in scheduling order."""
+
+    def __init__(self):
+        self.pending: OrderedDict[str, Turn] = OrderedDict()
+
+    def __bool__(self):
+        return bool(self.pending)
+
+    def schedule(self, name, flow, tick=None):
+        turn = self.pending.get(name)
+        if turn is None or turn.flow is not flow:
+            self.pending[name] = Turn(name, flow, tick)
+        else:
+            if turn.steps is not None:
+                turn.again = True
+            if tick is not None:
+                turn.tick = tick
+
+    def take(self):
+        return self.pending.popitem(last=False)[1]
+
+    def rotate(self, turn, complete):
+        if not complete:
+            self.pending[turn.name] = turn
+        elif turn.again:
+            self.schedule(turn.name, turn.flow)
