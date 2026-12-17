@@ -47,6 +47,7 @@ from takler.server.run_effect import initialize as _initialize_run_effect
 from takler.server.zombie import ChildAction, ZombieDetector
 from takler.server.query_changes import QueryChanges
 from takler.server.schedule_work import Boundaries, Reason, Requests, Rotation, Turn
+from takler.server.shell_queue import ShellQueue
 from takler._native.service import ServiceCore
 
 
@@ -120,6 +121,7 @@ class Scheduler:
         self._pending_reasons = Reason(0)
         self._pending_path = None
         self._scanning = False
+        self._shell_queue = None
         self._boundaries = Boundaries()
         self._event_driven = False
         self._missed_periods = 0
@@ -233,6 +235,7 @@ class Scheduler:
         )
         tree = self.core_backend.tree
         if self._event_driven:
+            self._shell_queue = ShellQueue(tree, requests)
             tree.on_schedule = self._native_changes
             self.query_changes.on_finish = self._deliver_schedule
         try:
@@ -242,6 +245,9 @@ class Scheduler:
             raise
         finally:
             requests.closed = True
+            if self._shell_queue is not None:
+                self._shell_queue.close()
+                self._shell_queue = None
             if tree.on_schedule == self._native_changes:
                 tree.on_schedule = None
                 self.query_changes.on_finish = None
@@ -256,6 +262,7 @@ class Scheduler:
         period = loop.time()
         work = Rotation()
         paused = False
+        last_retry = False
         while not self.should_stop:
             stopping = self.bunch._service_stopping
             if stopping or self.bunch.server_state.status is ServerStatus.halted:
@@ -305,12 +312,18 @@ class Scheduler:
                 wall = datetime.datetime.now()
                 for flow in self._boundaries.due(self.bunch.flows, wall, now):
                     work.schedule(flow.name, flow, wall)
-            if tick or batch is not None:
+            if tick or (batch is not None and batch.reasons & ~Reason.CAPACITY):
                 sample = datetime.datetime.now() if tick else None
                 for name, flow in list(self.bunch.flows.items()):
                     work.schedule(name, flow, sample)
-            if work:
-                if not await self._next_slice(work):
+            retry = (
+                self._shell_queue is not None
+                and self._shell_queue.ready
+                and (not work or not last_retry)
+            )
+            if work or retry:
+                last_retry = retry
+                if not await self._next_slice(work, retry=retry):
                     return
                 continue
 
@@ -332,17 +345,23 @@ class Scheduler:
             except TimeoutError:
                 pass
 
-    async def _next_slice(self, work: Rotation) -> bool:
-        turn = work.take()
+    async def _next_slice(self, work: Rotation, *, retry=False) -> bool:
+        turn = None if retry else work.take()
         try:
             async with self.query_state_lock:
                 # The definition or service can change while acquiring the lock.
-                if not self.should_stop and self.core_backend._can_scan(
-                    self.bunch, turn.name, turn.flow
+                if retry:
+                    self.core_backend.tree.flush()
+                    turn = self._shell_queue.turn()
+                if (
+                    turn is not None
+                    and not self.should_stop
+                    and self.core_backend._can_scan(self.bunch, turn.name, turn.flow)
                 ):
                     refresh = turn.tick is not None or turn.steps is None
                     complete = self._scan_slice(turn)
-                    work.rotate(turn, complete)
+                    if not retry:
+                        work.rotate(turn, complete)
                     if (
                         self._event_driven
                         and refresh
@@ -358,7 +377,7 @@ class Scheduler:
                                 asyncio.get_running_loop().time(),
                             )
         except Exception as exc:  # noqa: BLE001 - isolate each Flow
-            label = redact_credentials(repr(turn.name))
+            label = redact_credentials(repr(turn.name)) if turn else "shell queue"
             logger.error(
                 f"unexpected exception while processing flow {label}: "
                 f"{type(exc).__name__}. Check the task hook or flow definition.\n"

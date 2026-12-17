@@ -159,6 +159,7 @@ class ServiceCore:
                 return NATIVE_VISITS_PER_SLICE
             return self.budget
 
-        for visited in self.tree.steps(flow, scan_budget):
+        capacity = scheduler._shell_queue if scheduler._scanning else None
+        for visited in self.tree.steps(flow, scan_budget, capacity):
             self.calls += 1
             yield visited

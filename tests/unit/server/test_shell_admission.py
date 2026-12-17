@@ -136,7 +136,7 @@ def test_only_the_outer_automatic_command_can_consume_its_reservation(monkeypatc
             while budget.pending:
                 await asyncio.sleep(0)
         assert started == ["outer"]
-        assert timing.counts["reserved"] == timing.counts["returned"] == 1
+        assert timing.counts["reserved"] == timing.counts["slot_free"] == 1
         assert timing.counts["enqueued"] == 1
 
     asyncio.run(scenario())
@@ -193,9 +193,173 @@ def test_withdrawal_and_failures_leave_no_command_or_preparation(monkeypatch, gu
             assert shell.state.node_status is NodeStatus.queued
             assert not shell.try_no and not shell.attempt_id
         assert not tree.core.pending() and not budget.pending
-        assert timing.counts["reserved"] == timing.counts["returned"] == 1
+        assert timing.counts["reserved"] == timing.counts["slot_free"] == 1
         assert timing.counts["authorized"] == int(guard == "render")
         assert not timing.counts["enqueued"]
         assert shell.node_path not in pool.node_paths
+
+    asyncio.run(scenario())
+
+
+async def until(predicate):
+    async with asyncio.timeout(5):
+        while not predicate():
+            await asyncio.sleep(0.001)
+
+
+def queued_flows(monkeypatch):
+    from takler._native.timing import ScheduleTiming
+
+    bunch = Bunch()
+    large = bunch.add_flow("big")
+    small = bunch.add_flow("small")
+    shells = []
+    for flow, count in ((large, 9), (small, 2)):
+        jobs = []
+        for index in range(count):
+            job = flow.add_task(ShellScriptTask("j" + str(index)))
+            monkeypatch.setattr(job, "create_job_script", lambda n=job: n.node_path)
+            jobs.append(job)
+        shells.append(jobs)
+    ordinary = large.add_task("ordinary")
+    for flow in (large, small):
+        flow.begin()
+    small.suspend()
+    scheduler = Scheduler(bunch, interval_main_loop=60)
+    scheduler._event_driven = True
+    scheduler.slice_nodes = 3
+    timing = scheduler.core_backend.tree.timing = ScheduleTiming()
+    return scheduler, timing, *shells, ordinary
+
+
+@pytest.mark.parametrize("cache", [0, 2, 256])
+def test_small_flow_joins_a_saturated_fifo_and_every_tail_makes_progress(
+    monkeypatch, cache
+):
+    from takler.server import shell_queue
+
+    monkeypatch.setattr(shell_runner, "MAX_PENDING_COMMANDS", 1)
+    monkeypatch.setattr(shell_runner, "MAX_RUNNING_COMMANDS", 1)
+    monkeypatch.setattr(shell_queue, "MAX_WAITING_KEYS", cache)
+
+    async def scenario():
+        scheduler, timing, big, small, ordinary = queued_flows(monkeypatch)
+        budget = shell_runner.command_budget()
+        gates = asyncio.Semaphore(0)
+        accepted = []
+
+        async def process(cmd, **kwargs):
+            accepted.append(cmd[-1])
+            await gates.acquire()
+
+        monkeypatch.setattr(shell_runner, "run_process", process)
+        loop = asyncio.create_task(scheduler.run())
+        try:
+            await until(lambda: ordinary.try_no and len(accepted) == 1)
+            queue = scheduler._shell_queue
+            assert budget.pending == 1
+            assert all(not node.try_no for node in big[1:] + small)
+            assert queue.cached == min(cache, 8)
+            assert timing.counts["overflows"] == int(cache < 8)
+            assert timing.counts["waiting"] == 8
+            # Let internal changes finish. Full queues add no self-notifications.
+            await asyncio.sleep(0.12)
+            before = timing.counts.copy()
+            await asyncio.sleep(0.08)
+            assert timing.counts == before
+            assert len(budget.listeners) == 1
+            small[0].get_flow().resume()
+            await until(lambda: timing.counts["waiting"] == 10)
+            assert len(queue.flows) == 2
+            assert timing.counts["max_cached"] <= cache
+            # The old head is now blocked. It cannot stall any other candidate.
+            big[1].suspend()
+            expected = [big[0], small[0], big[2], small[1], *big[3:]]
+            for index in range(1, len(expected)):
+                gates.release()
+                await until(lambda: len(accepted) == index + 1)
+                assert accepted[-1] == expected[index].node_path
+            gates.release()
+            await until(lambda: budget.pending == 0)
+            assert accepted == [job.node_path for job in expected]
+            assert not big[1].try_no and not big[1].attempt_id
+            assert all(job.try_no == 1 for job in expected)
+            assert queue.cached == 0 and not queue.flows and not budget.listeners
+            assert timing.counts["reserved"] == timing.counts["slot_free"] == 10
+            assert timing.counts["retry"] == 9
+            assert ordinary.try_no == 1
+        finally:
+            for _ in range(12):
+                gates.release()
+            await scheduler.stop()
+            await loop
+
+    asyncio.run(scenario())
+
+
+def test_rebind_discards_cached_indexes_and_stop_unsubscribes(monkeypatch):
+    from takler.core import Flow
+
+    monkeypatch.setattr(shell_runner, "MAX_PENDING_COMMANDS", 1)
+
+    async def scenario():
+        scheduler, timing, big, small, ordinary = queued_flows(monkeypatch)
+        budget = shell_runner.command_budget()
+        held = budget.try_reserve()
+        loop = asyncio.create_task(scheduler.run())
+        try:
+            await until(lambda: ordinary.try_no and timing.counts["waiting"] == 9)
+            replacement = Flow("big")
+            current = replacement.add_task(ShellScriptTask("j0"))
+            replacement.begin()
+            scheduler.core_backend.tree.attach([replacement])
+            await until(lambda: timing.counts["waiting"] == 10)
+            queue = scheduler._shell_queue
+            assert queue.cached == 1
+            assert budget.listeners
+        finally:
+            await scheduler.stop()
+            await loop
+        assert not queue.flows and not budget.listeners
+        held.release()
+        assert not budget.pending and not current.try_no
+        assert all(not old.try_no for old in big)
+        assert scheduler._requests is None
+
+    asyncio.run(scenario())
+
+
+def test_requeue_behind_an_overflow_cursor_never_rewinds_the_tail(monkeypatch):
+    from takler.server import shell_queue
+
+    monkeypatch.setattr(shell_runner, "MAX_PENDING_COMMANDS", 1)
+    monkeypatch.setattr(shell_queue, "MAX_WAITING_KEYS", 1)
+
+    async def scenario():
+        scheduler, timing, big, small, ordinary = queued_flows(monkeypatch)
+        budget = shell_runner.command_budget()
+        gates = asyncio.Semaphore(0)
+        accepted = []
+
+        async def process(cmd, **kwargs):
+            accepted.append(cmd[-1])
+            await gates.acquire()
+
+        monkeypatch.setattr(shell_runner, "run_process", process)
+        loop = asyncio.create_task(scheduler.run())
+        try:
+            await until(lambda: ordinary.try_no and timing.counts["waiting"] == 8)
+            gates.release()
+            await until(lambda: len(accepted) == 2)
+            big[0].requeue()
+            await until(lambda: timing.counts["waiting"] == 9)
+            assert scheduler._shell_queue.flows["big"].follow_up is not None
+            for _ in range(9):
+                gates.release()
+            await until(lambda: not budget.pending and len(accepted) == 10)
+            assert accepted == [job.node_path for job in [*big, big[0]]]
+        finally:
+            await scheduler.stop()
+            await loop
 
     asyncio.run(scenario())

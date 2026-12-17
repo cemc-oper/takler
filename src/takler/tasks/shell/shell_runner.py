@@ -61,12 +61,15 @@ class _Reservation:
         self.released = True
         self.budget.pending -= 1
         if self.timing is not None:
-            self.timing.mark("returned", self.path, value=self.budget.pending)
+            self.timing.mark("slot_free", self.path, value=self.budget.pending)
+        for notify in tuple(self.budget.listeners):
+            notify()
 
 
 class _CommandBudget:
     def __init__(self):
         self.pending = 0
+        self.listeners = set()
         self.processes = asyncio.Semaphore(MAX_RUNNING_COMMANDS)
         self.waiting: Dict[asyncio.Task, Optional[OnSkipped]] = {}
 

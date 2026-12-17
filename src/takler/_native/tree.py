@@ -332,6 +332,7 @@ class LiveTree:
         self.calendar_hooks = layout.calendar_hooks
         self.builtin_nodes = layout.builtin_nodes
         self.core = plan.core
+        self.registration = object()
         for parameter in self.bunch.user_parameters.values():
             vars(parameter)["_root_owner"] = self.owner
         self.serial += 1
@@ -342,6 +343,7 @@ class LiveTree:
         if self.closed or self.components or self.bunch.flows or self.dirty:
             raise FlowStateError("initial registration is stale")
         self.core, self.owner = candidate.core, candidate.owner
+        self.registration = object()
         self.owner.target = weakref.ref(self)
         self.nodes, self.components = candidate.nodes, candidate.components
         self.calendar_hooks = candidate.calendar_hooks
@@ -421,7 +423,9 @@ class LiveTree:
             if capacity is not None and uses_builtin_submit(node):
                 slot = capacity.try_reserve()
                 if slot is None:
-                    if self.timing is not None:
+                    if (defer := getattr(capacity, "defer", None)) is not None:
+                        defer(node)
+                    elif self.timing is not None:
                         self.timing.mark("waiting", node.node_path)
                     return
                 self._automatic = _Automatic(ref, asyncio.current_task(), slot)
