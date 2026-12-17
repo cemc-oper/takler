@@ -126,6 +126,19 @@ impl Engine {
         budget: usize,
         delegated: impl Fn(crate::NodeKey) -> bool,
     ) -> Result<(Progress, Option<crate::NodeKey>), Error> {
+        self.visit_available(cursor, budget, delegated, true)
+    }
+
+    /// Return the key of a ready shell task to the host without allocating a
+    /// ticket if the shared command queue is full. A delegated node always
+    /// wins, even when that node also happens to be a shell task.
+    pub fn visit_available(
+        &mut self,
+        cursor: &mut Cursor,
+        budget: usize,
+        delegated: impl Fn(crate::NodeKey) -> bool,
+        shell_available: bool,
+    ) -> Result<(Progress, Option<crate::NodeKey>), Error> {
         self.require_slice(budget)?;
         if cursor.instance != self.instance {
             return Err(Error::State("foreign cursor"));
@@ -179,7 +192,12 @@ impl Engine {
                 id + 1
             };
             if decision == crate::Decision::Submit {
-                action = Slice::Submit(self.prepare_run(self.key_at(current), false)?);
+                if !shell_available && self.nodes[current].kind() == Kind::Shell {
+                    host = Some(self.key_at(current));
+                    action = Slice::Yield;
+                } else {
+                    action = Slice::Submit(self.prepare_run(self.key_at(current), false)?);
+                }
                 break;
             }
         }

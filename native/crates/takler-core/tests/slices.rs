@@ -110,3 +110,45 @@ fn cursors_cannot_cross_replacement_instance_or_stop() {
     ));
     assert!(e.nodes().all(|n| n.execution().attempt.is_none()));
 }
+
+#[test]
+fn a_full_host_queue_skips_preparation_but_advances_the_cursor() {
+    let mut e = Engine::new(
+        serde_json::from_value(json!({
+            "kind":"takler.definition", "schema_version":1,
+            "root":{"type_id":"takler.bunch","name":"","flows":[
+                {"type_id":"takler.flow","name":"f","children":[
+                    {"type_id":"takler.shell","name":"first"},
+                    {"type_id":"takler.task","name":"next"}
+                ]}
+            ]}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    e.begin().unwrap();
+    let mut cursor = e.flow_cursor("/f").unwrap();
+    let (step, ready) = e
+        .visit_available(&mut cursor, 10, |_| false, false)
+        .unwrap();
+    let key = ready.unwrap();
+    assert!(matches!(step.action, Slice::Yield));
+    assert_eq!(step.visited, 1);
+    assert_eq!(e.lookup(key).unwrap().path(), "/f/first");
+    assert!(e.host_ticket(key).is_none());
+    let Slice::Submit(ticket) = e.visit(&mut cursor, 10).unwrap().action else {
+        panic!()
+    };
+    assert_eq!(ticket.path, "/f/next");
+    assert_eq!(ticket.attempt, 1);
+    e.cancel_preparation(&ticket).unwrap();
+    let mut cursor = e.flow_cursor("/f").unwrap();
+    let Slice::Submit(optimistic) = e.visit(&mut cursor, 10).unwrap().action else {
+        panic!()
+    };
+    e.release_host_action(&optimistic, true).unwrap();
+    assert_eq!(e.lookup(key).unwrap().execution().try_no, 0);
+    let actual = e.prepare_run(key, false).unwrap();
+    assert!(actual.attempt > optimistic.attempt);
+    assert_eq!(actual.try_no, 1);
+}

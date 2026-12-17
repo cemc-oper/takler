@@ -489,3 +489,19 @@ def check_job_creation(flow: Flow):
     logger.info(
         f"check job creation results: {visitor.total} total, {visitor.success} success, {visitor.failed} failed."
     )
+
+
+# Capture the shipped implementations before an extension can replace them.
+# Rendering and before/after hooks still run inside the normal task template.
+_AUTOMATIC = {
+    name: getattr(ShellScriptTask, name) for name in ("run", "do_run", "submit")
+}
+
+
+def uses_builtin_submit(node):
+    """Only the built-in template promises exactly one ShellRunner command."""
+    return isinstance(node, ShellScriptTask) and all(
+        name not in vars(node)
+        and getattr(getattr(node, name, None), "__func__", None) is method
+        for name, method in _AUTOMATIC.items()
+    )

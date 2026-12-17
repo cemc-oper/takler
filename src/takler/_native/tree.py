@@ -9,6 +9,7 @@ from takler.core import HaltCause, NodeStatus
 from takler.core import task_node as hooks
 from takler.core._fields import LIMIT
 from takler.exceptions import FlowStateError, UnsupportedValueError
+from takler.tasks.shell.shell_script_task import uses_builtin_submit
 
 from .builder import Layout
 from .fields import bind, capture, components, detach
@@ -362,36 +363,51 @@ class LiveTree:
             self.install(self.bunch.flows)
         return self.core
 
-    def steps(self, flow, budget):
+    def _submit(self, core, node, prepared, capacity):
+        index = node._native_ref.index
+        try:
+            if capacity is not None and uses_builtin_submit(node):
+                if not capacity.available:
+                    if self.timing is not None:
+                        self.timing.mark("waiting", node.node_path)
+                    return
+            if not prepared:
+                # The native hint also covers an unrecognized Python override.
+                # Restore the ordinary non-forced preparation in that case.
+                core.prepare_candidate(index)
+            hooks.ensure_synchronous_task(node)
+            hooks._synchronous_result(node.run())
+        finally:
+            # A stale hint may have consumed a serial but never an identity.
+            core.release(index, 0, True)
+            self.publish()
+
+    def steps(self, flow, budget, capacity=None):
         """Yield consumed child slots, stopping at each synchronous host effect."""
         core = self.flush()
         walk = core.walk(flow._native_ref.index)
         while self.core is core and not self.closed:
             try:
                 visited, action, path = core.visit(
-                    walk, budget() if callable(budget) else budget
+                    walk,
+                    budget() if callable(budget) else budget,
+                    capacity is None or capacity.available,
                 )
             finally:
                 self.publish()
             if self.timing is not None:
                 self.timing.counts["visits"] += visited
                 self.timing.counts["bindings"] += 1
-                if action in {"submit", "host"}:
+                if action in {"submit", "wait", "host"}:
                     self.timing.mark("checked", path, value=visited)
-            if action in {"submit", "host"}:
+            if action in {"submit", "wait", "host"}:
                 node = self.bunch.find_node(path)
                 if node is None:
                     raise RuntimeError("detached scheduling target")
-                if action == "submit":
-                    index = node._native_ref.index
-                    try:
-                        hooks.ensure_synchronous_task(node)
-                        hooks._synchronous_result(node.run())
-                    finally:
-                        core.release(index, 0, True)
-                        self.publish()
-                else:
+                if action == "host":
                     hooks._synchronous_result(node.resolve_dependencies())
+                else:
+                    self._submit(core, node, action == "submit", capacity)
             if visited:
                 yield visited
             if action == "done" or self.dirty:

@@ -49,7 +49,7 @@ dependencies = [
 # providing the API used); every one of them is satisfied by the versions
 # pinned in `uv.lock`.
 [project.optional-dependencies]
-server = ["takler-core-native==0.1.2"]
+server = ["takler-core-native==0.1.3"]
 tui = [
     "textual>=0.60",
     "rich>=13.0",

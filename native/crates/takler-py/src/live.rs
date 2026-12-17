@@ -475,22 +475,33 @@ impl LiveCore {
         })
     }
 
+    #[pyo3(signature = (walk, budget, shell_available=true))]
     fn visit(
         &self,
         py: Python<'_>,
         walk: &mut Walk,
         budget: usize,
+        shell_available: bool,
     ) -> PyResult<(usize, &'static str, String)> {
         py.detach(|| {
             let s = &mut *self.state()?;
             s.calls += 1;
             let (progress, host) = s
                 .engine
-                .visit_hosted(&mut walk.cursor, budget, |key| s.hooks.contains(&key))
+                .visit_available(
+                    &mut walk.cursor,
+                    budget,
+                    |key| s.hooks.contains(&key),
+                    shell_available,
+                )
                 .map_err(exception)?;
             let (op, path) = if let Some(key) = host {
                 (
-                    "host",
+                    if s.hooks.contains(&key) {
+                        "host"
+                    } else {
+                        "wait"
+                    },
                     s.engine.lookup(key).map_err(exception)?.path().to_owned(),
                 )
             } else {
@@ -503,6 +514,15 @@ impl LiveCore {
             s.output_bytes += (8 + op.len() + path.len()) as u64;
             Ok((progress.visited, op, path))
         })
+    }
+
+    fn prepare_candidate(&self, index: usize) -> PyResult<()> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        s.engine
+            .prepare_run(s.key(index)?, false)
+            .map(drop)
+            .map_err(exception)
     }
 
     fn prepare(
