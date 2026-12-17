@@ -240,7 +240,15 @@ class ShellScriptTask(Task):
             ):
                 self.abort("submission skipped before process start")
 
-        run_command = self.create_job_script()
+        timing = slot.timing if slot is not None else None
+        if timing is not None and timing.detail:
+            start = timing.now()
+            try:
+                run_command = self.create_job_script()
+            finally:
+                timing.mark("render", node_path, value=timing.now() - start)
+        else:
+            run_command = self.create_job_script()
         self._require_running()
         shell_runner = ShellRunner(job_password=self.job_password)
         shell_runner._owner = bunch

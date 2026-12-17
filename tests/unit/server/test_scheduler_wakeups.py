@@ -252,6 +252,7 @@ def test_measured_shell_and_command_order(tmp_path, monkeypatch):
                     "submitted",
                     "committed",
                     "spawned",
+                    "exited",
                 ]
             return reply.model_dump(), received
         finally:
@@ -795,3 +796,37 @@ def test_nested_writer_blocks_periodic_scan_and_combines_effects():
             scheduler.query_service.close()
 
     asyncio.run(scenario())
+
+
+def test_detailed_timing_separates_core_visit_hooks_and_rendering(monkeypatch):
+    from takler._native.timing import ScheduleTiming
+    from takler.tasks.shell import ShellScriptTask, shell_runner
+
+    async def run():
+        async def process(cmd, **kwargs):
+            assert cmd[-1] == "opaque"
+
+        bunch = Bunch()
+        flow = bunch.add_flow("f")
+        node = flow.add_task(ShellScriptTask("s"))
+        monkeypatch.setattr(node, "create_job_script", lambda: "opaque")
+        monkeypatch.setattr(shell_runner, "run_process", process)
+        flow.begin()
+        scheduler = Scheduler(bunch)
+        tree = scheduler.core_backend.tree
+        timing = tree.timing = ScheduleTiming(detail=True)
+        budget = shell_runner.command_budget()
+        list(tree.steps(flow, 16, budget))
+        async with asyncio.timeout(3):
+            while budget.pending:
+                await asyncio.sleep(0)
+        assert timing.counts["visit_ns"] > 0
+        events = {s.kind: s for s in timing.samples}
+        assert events["hooks"].value >= events["render"].value >= 0
+        assert events["checked"].ns < events["authorized"].ns < events["render"].ns
+        assert events["render"].ns <= events["enqueued"].ns <= events["hooks"].ns
+        assert events["spawned"].ns <= events["exited"].ns <= events["slot_free"].ns
+        assert "opaque" not in repr(timing.samples)
+        scheduler.query_service.close()
+
+    asyncio.run(run())

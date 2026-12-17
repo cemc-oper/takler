@@ -157,7 +157,14 @@ class Reference:
             except UnsupportedValueError:
                 reject()
                 raise
-            return hooks.Task._run_hooks(task, authorize, reject)
+            timing = tree.timing
+            if timing is None or not timing.detail:
+                return hooks.Task._run_hooks(task, authorize, reject)
+            start = timing.now()
+            try:
+                return hooks.Task._run_hooks(task, authorize, reject)
+            finally:
+                timing.mark("hooks", task.node_path, value=timing.now() - start)
         finally:
             # An inline completion may already have settled this ticket and
             # started another task. Never cancel a different preparation.
@@ -454,6 +461,10 @@ class LiveTree:
         core = self.flush()
         walk = core.walk(flow._native_ref.index)
         while self.core is core and not self.closed:
+            timing = self.timing
+            detail = timing is not None and timing.detail
+            if detail:
+                start = timing.now()
             try:
                 visited, action, path = core.visit(
                     walk,
@@ -461,6 +472,8 @@ class LiveTree:
                     capacity is None or capacity.available,
                 )
             finally:
+                if detail:
+                    timing.counts["visit_ns"] += timing.now() - start
                 self.publish()
             if self.timing is not None:
                 self.timing.counts["visits"] += visited
