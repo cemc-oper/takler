@@ -3,9 +3,6 @@
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
-from takler.tasks.shell.shell_runner import command_budget
-from takler.tasks.shell.shell_script_task import uses_builtin_submit
-
 from .schedule_work import Reason, Turn
 
 MAX_WAITING_KEYS = 256
@@ -34,7 +31,7 @@ class ShellQueue:
     def __init__(self, tree, requests):
         self.tree = tree
         self.requests = requests
-        self.budget = command_budget()
+        self.budget = tree.shell_budget()
         self.registration = tree.registration
         self.flows = OrderedDict()
         self.cached = 0
@@ -148,13 +145,7 @@ class ShellQueue:
                         self.tree.timing.counts["overflow_checks"] += 1
 
             tree = self.tree
-            node = tree.nodes[index]
-            if tree.timing is not None:
-                tree.timing.counts["retry_visits"] += 1
-            if uses_builtin_submit(node) and tree.core.candidate_ready(index):
-                if tree.timing is not None:
-                    tree.timing.mark("retry", node.node_path)
-                tree._submit(tree.core, node, False, self.budget)
+            tree.retry_shell(index, self.budget)
             yield 1
             if tree.dirty or tree.closed:
                 return

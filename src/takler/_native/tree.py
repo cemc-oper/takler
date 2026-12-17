@@ -10,6 +10,7 @@ from takler.core import HaltCause, NodeStatus
 from takler.core import task_node as hooks
 from takler.core._fields import LIMIT
 from takler.exceptions import FlowStateError, UnsupportedValueError
+from takler.tasks.shell.shell_runner import command_budget
 from takler.tasks.shell.shell_script_task import uses_builtin_submit
 
 from .builder import Layout
@@ -421,6 +422,21 @@ class LiveTree:
         if self.dirty:
             self.install(self.bunch.flows)
         return self.core
+
+    @staticmethod
+    def shell_budget():
+        """Resolve the executor's shared budget in the scheduler's running loop."""
+        return command_budget()
+
+    def retry_shell(self, index, budget):
+        """Revalidate one registered candidate, including compact range entries."""
+        node = self.nodes[index]
+        if self.timing is not None:
+            self.timing.counts["retry_visits"] += 1
+        if uses_builtin_submit(node) and self.core.candidate_ready(index):
+            if self.timing is not None:
+                self.timing.mark("retry", node.node_path)
+            self._submit(self.core, node, False, budget)
 
     def _submit(self, core, node, prepared, capacity):
         ref = node._native_ref
