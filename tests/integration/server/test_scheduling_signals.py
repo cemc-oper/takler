@@ -296,3 +296,93 @@ def test_explicit_extension_notice_and_bunch_parameters(method):
         assert offline.run()
 
     asyncio.run(scenario())
+
+
+def test_reverse_completion_chain_parent_and_cross_flow_limit_reach_quiescence():
+    async def scenario():
+        bunch = Bunch()
+        first = bunch.add_flow("first")
+        first.add_limit("one", 1)
+        waiter = first.add_task("waiter")
+        waiter.add_in_limit("one")
+        waiter.add_trigger("./parent == complete")
+        parent = first.add_container("parent")
+        skip = parent.add_task("skip")
+        skip.add_trigger("../gate == aborted")
+        skip.add_complete_trigger("../gate == complete")
+        gate = first.add_task("gate")
+        gate.add_event("release")
+        gate.add_complete_trigger("./gate:release == set")
+        gate.add_trigger("./gate == aborted")
+        other = bunch.add_flow("other")
+        holder = other.add_task("holder")
+        holder.add_in_limit("one", "/first")
+        for f in (first, other):
+            f.begin()
+        async with running(bunch) as (scheduler, timing):
+            await eventually(lambda: holder.try_no)
+            gate.set_event("release", True)
+            gate.set_event("release", False)
+            await asyncio.sleep(0.08)
+            assert gate.state.node_status is NodeStatus.queued
+            gate.set_event("release", True)
+            await eventually(lambda: parent.state.node_status is NodeStatus.complete)
+            assert not skip.try_no and not waiter.try_no
+            assert first.limits[0].node_paths == {holder.node_path}
+            holder.complete()
+            await eventually(lambda: waiter.try_no)
+            assert first.limits[0].node_paths == {waiter.node_path}
+            await asyncio.sleep(0.08)
+            scans = timing.counts["slices"]
+            for _ in range(100):
+                gate.set_event("release", True)
+            await asyncio.sleep(0.08)
+            assert (
+                timing.counts["slices"] == scans
+                and scheduler._requests.deadline is None
+            )
+            assert timing.counts["limit_free"] == 1
+
+    asyncio.run(scenario())
+
+
+def test_failing_task_does_not_wake_itself_and_noisy_flow_cannot_starve_peers():
+    from takler.core import Task
+
+    class Failed(Task):
+        def do_run(self):
+            return False
+
+    class Noise(Task):
+        def resolve_dependencies(self):
+            self.set_event("flip", not self.events[0].value)
+
+    async def scenario():
+        bunch = Bunch()
+        failed = bunch.add_flow("failed").add_task(Failed("job"))
+        failed.get_flow().begin()
+        async with running(bunch) as (scheduler, timing):
+            await asyncio.sleep(0.1)
+            assert timing.counts["authorized"] == 1
+            assert timing.counts["notified"] == 0
+
+        bunch = Bunch()
+        noisy = bunch.add_flow("noisy")
+        noisy.add_task(Noise("noise")).add_event("flip")
+        second = bunch.add_flow("healthy")
+        job = second.add_task("job")
+        job.suspend()
+        for f in (noisy, second):
+            f.begin()
+        async with running(bunch) as (scheduler, timing):
+            await eventually(lambda: timing.counts["backoffs"])
+            assert not job.try_no
+            job.resume()
+            assert (
+                scheduler._requests.deadline - asyncio.get_running_loop().time()
+                <= 0.025
+            )
+            await eventually(lambda: job.try_no)
+            assert job.try_no == 1
+
+    asyncio.run(scenario())

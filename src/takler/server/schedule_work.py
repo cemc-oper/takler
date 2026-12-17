@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from enum import IntFlag, auto
 
 COALESCE_SECONDS = 0.025
+MAX_INTERNAL_PASSES = 8
+INTERNAL_BACKOFF_SECONDS = 0.2
 MAX_PATHS = 128
 MAX_FLOWS = 64
 MAX_PATH_LENGTH = 4096
@@ -40,6 +42,8 @@ class Requests:
         self.signal = signal
         self.timing = timing
         self.closed = False
+        self.internal_passes = 0
+        self._last_pass = -float("inf")
         self.sequence = 0
         self.deadline = None
         self.first = None
@@ -53,11 +57,22 @@ class Requests:
         if asyncio.get_running_loop() is not self.loop:
             raise RuntimeError("schedule requests require the service event loop")
         self.sequence += 1
-        self.reasons |= reason
+        now = self.loop.time()
+        if now - self._last_pass > 1.0:
+            self.internal_passes = 0
         if self.deadline is None:
-            self.first = self.loop.time()
-            self.deadline = self.first + COALESCE_SECONDS
+            self.first = now
+            self.deadline = now + COALESCE_SECONDS
+            if reason & Reason.INTERNAL and self.internal_passes >= MAX_INTERNAL_PASSES:
+                self.deadline = now + INTERNAL_BACKOFF_SECONDS
+                if self.timing is not None:
+                    self.timing.counts["backoffs"] += 1
             self.signal.set()
+        elif not reason & Reason.INTERNAL and now + COALESCE_SECONDS < self.deadline:
+            # External work must not inherit a noisy hook's backoff.
+            self.deadline = now + COALESCE_SECONDS
+            self.signal.set()
+        self.reasons |= reason
         if reason & Reason.SERVICE:
             self.deadline = min(self.deadline, self.loop.time())
             self.signal.set()
@@ -86,6 +101,17 @@ class Requests:
     def take(self):
         if self.deadline is None:
             return None
+        self._last_pass = self.loop.time()
+        if self.reasons & Reason.INTERNAL and not self.reasons & (
+            Reason.STATE | Reason.CAPACITY | Reason.SERVICE
+        ):
+            self.internal_passes += 1
+        else:
+            self.internal_passes = 0
+        if self.timing is not None:
+            self.timing.counts["max_internal_passes"] = max(
+                self.internal_passes, self.timing.counts["max_internal_passes"]
+            )
         paths = None if self._paths is None else frozenset(self._paths)
         batch = Batch(self.sequence, self.first, self.deadline, self.reasons, paths)
         self.deadline = self.first = None
