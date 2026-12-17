@@ -312,10 +312,9 @@ class Scheduler:
                 wall = datetime.datetime.now()
                 for flow in self._boundaries.due(self.bunch.flows, wall, now):
                     work.schedule(flow.name, flow, wall)
-            if tick or (batch is not None and batch.reasons & ~Reason.CAPACITY):
+            if tick or batch is not None:
                 sample = datetime.datetime.now() if tick else None
-                for name, flow in list(self.bunch.flows.items()):
-                    work.schedule(name, flow, sample)
+                work.include_batch(self.bunch.flows, batch, sample)
             retry = (
                 self._shell_queue is not None
                 and self._shell_queue.ready

@@ -38,11 +38,13 @@ class ShellQueue:
         self.registration = tree.registration
         self.flows = OrderedDict()
         self.cached = 0
+        self.overflow = False
 
     def close(self):
         self.budget.listeners.discard(self._wake)
         self.flows.clear()
         self.cached = 0
+        self.overflow = False
 
     def _refresh(self):
         if self.registration is not self.tree.registration:
@@ -94,6 +96,7 @@ class ShellQueue:
             self.cached += 1
         else:
             waiting.cursor = waiting.end = index
+            self.overflow = True
             if timing is not None:
                 timing.counts["overflows"] += 1
         if timing is not None:
@@ -136,6 +139,13 @@ class ShellQueue:
                 self.flows[name] = waiting
             if not self.flows:
                 self.budget.listeners.discard(self._wake)
+                if self.overflow:
+                    # A compact range is only a hint. Reconcile once from the
+                    # roots even when every candidate in it has been withdrawn.
+                    self.overflow = False
+                    self.requests.request(Reason.INTERNAL)
+                    if self.tree.timing is not None:
+                        self.tree.timing.counts["overflow_checks"] += 1
 
             tree = self.tree
             node = tree.nodes[index]

@@ -287,6 +287,7 @@ def test_small_flow_joins_a_saturated_fifo_and_every_tail_makes_progress(
             assert queue.cached == 0 and not queue.flows and not budget.listeners
             assert timing.counts["reserved"] == timing.counts["slot_free"] == 10
             assert timing.counts["retry"] == 9
+            assert timing.counts["overflow_checks"] == int(cache < 8)
             assert ordinary.try_no == 1
         finally:
             for _ in range(12):

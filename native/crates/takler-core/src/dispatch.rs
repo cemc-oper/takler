@@ -167,6 +167,11 @@ impl Engine {
             };
             last + 1
         };
+        if cursor.root.is_some()
+            && let Some(blocked) = self.blocked_ancestor(id, &delegated)?
+        {
+            id = self.nodes[blocked].end;
+        }
         let mut visited = 0;
         let mut action = Slice::Done;
         let mut host = None;

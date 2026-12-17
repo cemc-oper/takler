@@ -152,3 +152,35 @@ fn a_full_host_queue_skips_preparation_but_advances_the_cursor() {
     assert!(actual.attempt > optimistic.attempt);
     assert_eq!(actual.try_no, 1);
 }
+
+#[test]
+fn resuming_after_ancestor_suspension_skips_only_that_subtree() {
+    let mut e = Engine::new(
+        serde_json::from_value(json!({
+            "kind":"takler.definition", "schema_version":1,
+            "root":{"type_id":"takler.bunch","name":"","flows":[
+                {"type_id":"takler.flow","name":"f","children":[
+                    {"type_id":"takler.container","name":"g","children":[
+                        {"type_id":"takler.task","name":"blocked"}
+                    ]},
+                    {"type_id":"takler.task","name":"next"}
+                ]}
+            ]}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    e.begin().unwrap();
+    let mut cursor = e.flow_cursor("/f").unwrap();
+    assert_eq!(e.visit(&mut cursor, 1).unwrap().visited, 1);
+    e.control("/f/g", Control::Suspend).unwrap();
+    let Slice::Submit(next) = e.visit(&mut cursor, 10).unwrap().action else {
+        panic!()
+    };
+    assert_eq!(next.path, "/f/next");
+    assert_eq!(next.attempt, 1);
+    e.authorize(&next).unwrap();
+    e.settle(&next, Outcome::Submitted).unwrap();
+    e.control("/f/g", Control::Resume).unwrap();
+    assert_eq!(e.scan().unwrap(), ["/f/g/blocked"]);
+}

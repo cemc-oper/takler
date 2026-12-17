@@ -47,6 +47,19 @@ impl Engine {
         {
             return Ok(false);
         }
+        Ok(self.blocked_ancestor(id, &delegated)?.is_none()
+            && !delegated(key)
+            && self.decision(id)? == crate::Decision::Submit)
+    }
+
+    /// The host can change a container after the cursor passed it. A resume
+    /// must not start a descendant through a now closed path. Read guards only,
+    /// leaving completion effects to the ordinary full pass scheduled by edits.
+    pub(super) fn blocked_ancestor(
+        &self,
+        id: Id,
+        delegated: &impl Fn(crate::NodeKey) -> bool,
+    ) -> Result<Option<Id>, Error> {
         let mut ancestors = Vec::new();
         let mut parent = self.nodes[id].parent;
         while let Some(i) = parent {
@@ -55,10 +68,10 @@ impl Engine {
         }
         for i in ancestors.into_iter().rev() {
             if delegated(self.key_at(i)) || self.decision(i)? != crate::Decision::Descend {
-                return Ok(false);
+                return Ok(Some(i));
             }
         }
-        Ok(!delegated(key) && self.decision(id)? == crate::Decision::Submit)
+        Ok(None)
     }
 
     fn decision(&self, id: Id) -> Result<crate::Decision, Error> {

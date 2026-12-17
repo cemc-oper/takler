@@ -142,6 +142,20 @@ class Rotation:
     def __bool__(self):
         return bool(self.pending)
 
+    def include_batch(self, flows, batch, tick=None):
+        """A writer path cannot bound ancestor, resource or extension effects.
+
+        Keep full coverage for every state batch. Only a pure command-slot
+        notification has an independent queue with its own admission checks.
+        """
+        if tick is None and (batch is None or batch.reasons == Reason.CAPACITY):
+            return
+        for name, turn in list(self.pending.items()):
+            if flows.get(name) is not turn.flow:
+                del self.pending[name]
+        for name, flow in list(flows.items()):
+            self.schedule(name, flow, tick)
+
     def schedule(self, name, flow, tick=None):
         turn = self.pending.get(name)
         if turn is None or turn.flow is not flow:
