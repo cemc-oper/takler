@@ -182,13 +182,21 @@ gRPC 服务、周期快照任务。
   见 :doc:`/operation/reference` 的 error_code 表），控制命令另写一
   条审计记录（见 :doc:`/operation/audit` ）。 ``Scheduler`` 的
   ``run_command_*`` 公开接口收发 ``takler.protocol`` 的 DTO。
-* **调度主线** ： ``Scheduler.main_loop`` 每轮对每个已开始
-  （ ``begun`` ）的 flow 调 ``_process_flow`` —— 先
-  ``flow.update_calendar(now)`` 推进日历，再
-  ``flow.resolve_dependencies()`` 自顶向下检查依赖并提交满足条件的
-  任务。每个 flow 有独立的异常边界：一个 flow 的异常在
-  ``resilient`` 策略下只跳过这个 flow （见
-  :doc:`/operation/resilience` ）。
+* **调度主线** 由 ``Scheduler.main_loop`` 在同一事件循环内等待变更、
+  日历截止、提交名额和停机信号。最外层写入结束才交付合并请求。
+  Rust 的调度提示不依赖查询历史。状态批次覆盖所有已开始的 Flow，
+  仅命令名额归还时可以只复核等待队列。巡检和内置分钟到点才主动推进时钟。
+  进入分片前复核定义及服务状态，异常隔离见 :doc:`/operation/resilience`。
+
+服务绑定后，Rust 的 ``LiveCore`` 持有实时状态，Python 保留节点对象和同步钩子。
+内置检查由原生游标驱动。自定义 ``resolve_dependencies`` 接管对应子树，
+``ShellRunner`` 在 Python 事件循环上执行本地提交命令。
+
+每个 Flow 保留一个游标。若在扫描过程中收到新请求，记录一次后续重检。
+每片在写锁内提交变更，释放锁后让出事件循环。默认宿主预算为 16 个位置，
+纯原生调用一次最多检查 256 个位置。每次返回宿主后检查约 5 毫秒的时间预算。
+同步扩展、渲染和发布可能超过这个预算。内部连续重检达到 8 次时，
+后续内部通知的合并时间可延至 200 毫秒，外部请求仍可提前唤醒。
 
 一次作业的完整路径
 ------------------
@@ -207,14 +215,18 @@ gRPC 服务、周期快照任务。
 
         OP ->> SVC : load / begin
         SVC ->> SCH : run_command_load / run_command_begin
-        SCH ->> TASK : Flow.from_dict 建树 / flow.begin 启动日历
-        loop 主循环（默认 10 秒一轮）
-            SCH ->> TASK : update_calendar + resolve_dependencies
-            Note over TASK : 依赖全部满足 → Task.run()
-            TASK ->> TASK : before_run：try_no +1 ，轮换作业口令
-            TASK ->> TASK : create_job_script：渲染脚本写作业文件
-            TASK ->> JOB : ShellRunner.spawn：/bin/sh -c
-            TASK -->> SCH : after_run：状态置为 submitted
+        SCH ->> TASK : 注册定义并调用 flow.begin
+        loop 变更、周期巡检或内置时间到点
+            opt 需要推进日历
+                SCH ->> TASK : update_calendar
+            end
+            SCH ->> TASK : 分片检查依赖及提交容量
+            opt 内置自动 Shell 取得名额
+                TASK ->> TASK : before_run 后授权
+                TASK ->> TASK : 渲染脚本并登记命令
+                TASK -->> SCH : after_run 进入 submitted
+                TASK ->> JOB : 获得进程槽并复核身份后派生
+            end
         end
         JOB ->> SVC : init（child 命令，带 TAKLER_PASS ）
         SVC ->> SCH : run_command_init（先过 zombie 判定）
@@ -226,15 +238,11 @@ gRPC 服务、周期快照任务。
 
 要点：
 
-* **提交发生在主循环里** ，不在任何 RPC 处理器里 —— ``run --force``
-  之类的控制命令只是把任务推进 ``run()`` ，依赖驱动的自动提交永远是
-  主循环那一轮 ``resolve_dependencies`` 的结果。 ``ShellRunner``
-  用 ``/bin/sh -c`` 把作业派生为服务进程的子进程；渲染或进程创建
-  失败在这一步直接把任务打成 ``aborted`` （ ``JobSubmissionError``
-  ），见 :doc:`/guide/job-management` 。
-* **状态推进发生在 child 命令的 RPC 里** ： ``submitted`` →
-  ``active`` → ``complete`` / ``aborted`` 全部由作业进程的上报驱动，
-  服务端不轮询作业。上报先过 ``ZombieDetector`` 的判定（ Z1 / Z2 /
+* **自动提交** 由主循环触发，显式 ``run`` 在控制命令中直接执行。
+  内置自动 Shell 在准备身份前取得命令名额，实际派生还需可用的进程槽。
+  见 :doc:`/guide/job-management`。
+* **作业上报** 通常驱动 ``submitted`` → ``active`` → ``complete`` 或
+  ``aborted``。服务端不轮询外部作业。上报先过 ``ZombieDetector`` 的判定（ Z1 / Z2 /
   Z3 ，见 :doc:`/operation/zombie` ），通过才写节点；写完沿父链
   swim 上溯重算容器状态（传播规则见 :doc:`core-design` ）。
 * **快照与此正交** ： ``CheckpointManager`` 按间隔把 ``Bunch`` 序列化

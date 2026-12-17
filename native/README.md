@@ -109,6 +109,11 @@ Service API 8 binds one `LiveCore` to the server's Bunch. Starting empty and sta
 
 A malformed local builder is rejected on registration. If a previous checkpoint validation failure has *already* halted the service, duplicate or unresolved active definitions can be inspected in quarantine. The engine remains halted with no scheduled flows until a full registration succeeds. This diagnostic path does not accept a corrupted recovery file.
 
+[Scheduling qualification](benches/scheduling-qualification.md) covers the
+version checks, isolated comparisons and submission limits. The
+[upgrade guide](../doc/source/operation/scheduling.rst) describes the matching
+0.1.3 wheel, event-driven scheduling and paused recovery.
+
 The [binding measurements](benches/binding.md) cover batched registration and native traversal. Reports from M1 through M5 describe the earlier implementation.
 
 ## Offline shadow

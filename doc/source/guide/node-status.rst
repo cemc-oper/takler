@@ -12,8 +12,9 @@
 
 * ``unknown`` ：初始状态。flow 尚未 ``begin`` 时，所有节点都是
   ``unknown``
-* ``queued`` ：排队中，等待依赖（触发器、时间、限额）满足
-* ``submitted`` ：作业已提交，尚未开始运行
+* ``queued`` 等待检查、触发条件、时间、限额或内置自动 Shell 的提交名额
+* ``submitted`` 已进入提交阶段，尚未收到有效 Init。可能在等本地进程槽，
+  外部系统也可能已受理，详见 :doc:`job-management`
 * ``active`` ：作业正在运行
 * ``complete`` ：成功完成
 * ``aborted`` ：异常终止（作业报错、脚本调用了 ``abort`` 等）
@@ -35,7 +36,8 @@
 
     flowchart LR
         unknown -->|begin| queued
-        queued -->|依赖满足，提交作业| submitted
+        queued -->|依赖满足并进入提交阶段| submitted
+        submitted -->|确认未启动或作业失败| aborted
         submitted -->|init| active
         active -->|complete| complete
         active -->|abort 或作业失败| aborted

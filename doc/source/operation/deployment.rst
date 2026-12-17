@@ -36,7 +36,8 @@ Core 绑定。在已激活的环境中使用同一批构建的 wheel（目录中
 服务只使用进程内 Rust 调度器。旧脚本中的 ``TAKLER_CORE_BACKEND=rust``
 可以删除。若曾设置 ``TAKLER_CORE_BACKEND=python``，请先执行
 ``unset TAKLER_CORE_BACKEND`` 并安装上面的服务依赖。
-旧调度器的历史对照需要独立的归档环境。
+旧调度器的历史对照需要独立的归档环境。当前版本的事件唤醒、原生包配对和
+暂停切换步骤见 :doc:`scheduling`。
 
 安装后得到三个命令： ``takler-server`` （服务端）、
 ``takler-client-py`` （命令行客户端）与 ``takler-tui`` （终端界面，
@@ -193,7 +194,8 @@ takler-server 选项
 .. warning::
 
     ``SIGKILL`` （ ``kill -9`` ）不给服务写最终快照的机会，重启后
-    只能恢复到最近一次周期快照（默认最多丢失 120 秒的状态变化），
+    只能恢复到最近的有效快照。保存间隔、写入时间和失败都会影响恢复点，
+    默认的 120 秒间隔无法保证丢失窗口的上限。
     周期快照不可用时再退到备份文件 ``takler.check.b`` 。请始终用
     ``SIGTERM`` 停机。
 

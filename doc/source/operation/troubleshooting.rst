@@ -63,12 +63,14 @@ invalid_credential`` / ``not_in_whitelist`` 时，问题在凭据：
 变量条件）、限额令牌可用，且状态不是 ``aborted`` （ aborted 的任务
 **不会** 自动重跑）。
 
-定位： ``takler-client-py show --show-all``，查找 ``/flow/task``
+用 ``takler-client-py show --scope /flow/task --show-all`` 查看目标任务
 （或在 TUI 的属性 / 参数页，见 :doc:`/guide/tui` ）看 trigger
 表达式、时间依赖、事件 / 标尺当前值与限额占用；对照
-:doc:`/guide/trigger-expression` 检查表达式引用的节点路径与状态。确认依赖确实该放行却仍卡住时，运维手段
-是 ``free-dep`` （按类型解除依赖）或 ``run --force`` （跳过检查
-直接提交），见 :doc:`/guide/cli` 。
+:doc:`/guide/trigger-expression` 检查表达式引用的节点路径与状态。
+若使用内置自动 Shell，还要检查是否有大量提交命令正在排队或运行。
+本地名额不足时不创建新尝试，等名额归还后调度器会自动复核。
+``free-dep`` 和 ``run --force`` 会改变正常依赖语义，不能用来增加容量。
+参见 :doc:`scheduling`。
 
 注意 takler 没有 date / day / cron 依赖（见
 :doc:`/guide/ecflow-differences` ），排查时不用考虑日历日期条件。
@@ -76,19 +78,19 @@ invalid_credential`` / ``not_in_whitelist`` 时，问题在凭据：
 任务卡在 submitted
 ------------------
 
-``submitted`` 表示作业命令已启动、但 ``init`` 上报尚未到达。
-**服务对这一转移没有任何超时或看门狗** ，任务可以无限期停在这里。
-渲染失败与进程创建失败不会让任务停在 submitted ——它们直接使任务
-``aborted``。卡在 submitted 时外部提交结果可能未知，须先核对调度系统：
+``submitted`` 表示任务进入提交阶段，尚未收到有效的 ``init``。它可能还在等本地
+进程槽，也可能已经被外部系统接收。本地提交命令有排队与执行时限，
+服务没有从 ``submitted`` 等到 ``active`` 的整体时限。
 
 直接使用 ``orvix submit`` 时，若提交进程报错且无法证明外部没有接收，
 查询摘要会显示 ``submitted; submission unknown``，详情的 ``runtime``
-组提供 ``submission_unknown_reason``。此时当前 ``attempt_id``、作业文件
-引用和 limit 占用保留在 checkpoint 中；恢复服务后仍保留。``requeue``、
-``run --force``、重新 ``begin --force`` 和批量 ``force`` 不能清除它。
+组提供 ``submission_unknown_reason``。保存成功的检查点保留当前
+``attempt_id``、作业文件引用和 Limit 占用。恢复服务后仍保留。
+``requeue``、``run --force``、重新 ``begin --force`` 和批量 ``force`` 不能清除它。
 ``server-halt`` / ``server-resume`` 只改变服务调度门控，不解除隔离。
 
-#. **看本轮文件引用。** ``show --show-all`` 会给出本轮
+#. **看本轮文件引用。** 用 ``takler-client-py snapshot --scope /flow/task --stream``
+   读取目标详情，确认最后一行有 ``complete``，再核对本轮
    ``attempt_id`` 和允许展示的 job/jobout/orvix 路径。默认文件名包含
    UUID： ``{TAKLER_HOME}{节点路径}.job{attempt_id}`` 与
    ``{TAKLER_HOME}{节点路径}.{attempt_id}``。文件缺失不能单独证明

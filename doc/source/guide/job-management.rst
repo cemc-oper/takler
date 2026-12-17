@@ -1,10 +1,9 @@
 作业管理
 ========
 
-任务从「依赖满足」到「作业在后台运行」之间发生的事情，统称为作业
-管理：生成作业文件、拼装提交命令、启动进程、以及失败时把任务置为
-``aborted`` 。本页按一次运行尝试的顺序逐项说明，脚本本身的写法见
-:doc:`/guide/task-script` 。
+本页说明依赖满足后如何取得提交名额、生成文件、启动命令以及处理失败和
+未知结果。脚本写法见 :doc:`/guide/task-script`，调度时机与暂停切换见
+:doc:`/operation/scheduling`。
 
 作业创建全过程
 --------------
@@ -23,33 +22,34 @@
 .. mermaid::
 
     flowchart TD
-        run["Task.run()"] --> before["before_run：try_no 加一，轮换作业口令"]
-        before --> create["create_job_script：渲染脚本，写出作业文件"]
-        create --> cmd["render_job_command：渲染提交命令"]
-        cmd --> spawn["ShellRunner.spawn：/bin/sh -c 启动进程"]
-        spawn --> submitted["after_run：状态置为 submitted"]
-        create -.->|渲染失败| abort1["aborted（JobSubmissionError）"]
-        spawn -.->|进程创建失败| abort1
-        spawn -.->|进程非零退出| fail["on_job_failure：仍 submitted/active 才 aborted"]
+        ready["条件满足的内置自动 Shell"] --> slot{"有未结束命令名额？"}
+        slot -->|没有| wait["保持 queued，等待后复核"]
+        wait --> ready
+        slot -->|有| run["预留名额并调用 Task.run()"]
+        run --> before["准备身份并执行 before_run"]
+        before --> check{"授权前复核"}
+        check -->|仍符合条件| create["授权，渲染脚本和命令"]
+        check -->|资格已变| release["撤销临时准备并归还预留"]
+        create --> enqueue["ShellRunner.spawn 登记异步命令"]
+        enqueue --> submitted["after_run 进入 submitted"]
+        submitted --> process["等待进程槽并核对身份"]
+        process --> start["启动本地提交命令"]
+        start --> active["有效 Init 确认作业已运行"]
 
-1. ``before_run`` ： ``try_no`` 加一、生成新的 ``attempt_id`` 和作业口令
-   （ ``TAKLER_PASS`` ）、清掉上一次的 ``task_id`` 与
-   ``aborted_reason``
-2. ``create_job_script`` ：先刷新全部 generated 参数，再取
-   ``TAKLER_SCRIPT`` 渲染脚本并写出作业文件，最后给作业文件加
-   属主执行位（见下文「权限位与 umask 」）
-3. ``render_job_command`` ：按 ``TAKLER_SHELL_JOB_CMD`` 模板渲染
-   出提交命令
-4. ``ShellRunner.spawn`` ：用 ``/bin/sh -c <提交命令>`` 在服务进程
-   的事件循环里派生一个子进程任务，作业在后台运行
-5. ``after_run`` ：任务状态置为 ``submitted`` 。此后状态推进由
-   脚本中的 child 命令上报驱动（ ``init`` → ``active`` ，
-   ``complete`` / ``abort`` 收尾）
-
-提交失败（第 2 、 3 步渲染失败，或第 4 步进程创建失败）统一抛出
-``JobSubmissionError`` ，记 ERROR 日志后任务直接转为 ``aborted`` ，
-**不会** 经过 ``submitted`` ；进程创建失败常见于没有可用事件循环
-或系统拒绝派生进程。
+#. 内置自动提交先取得本地命令名额，再进入 ``Task.run()``。
+   准备本轮身份时增加 ``try_no``，分配 ``attempt_id`` 和作业口令，
+   清除旧 ``task_id`` 与 ``aborted_reason``。执行 ``before_run``
+   后再核对当前资格。授权成功仍可能在渲染或派生时失败。
+#. ``create_job_script`` 刷新生成参数，根据 ``TAKLER_SCRIPT`` 渲染脚本，
+   写入文件并增加属主执行位。``render_job_command`` 渲染
+   ``TAKLER_SHELL_JOB_CMD``。
+#. ``ShellRunner.spawn`` 登记异步命令。``after_run`` 将任务置为
+   ``submitted``。本地命令等待进程槽，启动前再次检查身份与服务状态，
+   然后才通过 ``/bin/sh -c`` 派生。此时外部作业可能仍在排队。
+#. 有效的 ``init`` 上报使任务进入 ``active``，随后由 ``complete`` 或
+   ``abort`` 收尾。同步渲染失败或无法登记异步命令时，当前尝试可能直接
+   ``aborted``。等待进程槽或实际启动命令时失败，则可能已经进入
+   ``submitted``。
 
 生成变量与文件
 --------------
@@ -174,15 +174,22 @@ try_no 与作业口令
 提交命令的有界执行
 ------------------
 
-同一事件循环的ShellRunner共享最多128个pending名额、16个运行中命令；
-pending包含等待、执行和回调结束前的工作。排队等待和命令运行各有60秒
-上限。它们是提交命令预算，不是外部计算作业的运行时限；默认直接执行
-本地脚本时，脚本本身就在该命令运行时限内。
+同一事件循环中的所有 ``ShellRunner`` 共享 128 个未结束名额，包含预留、
+已登记且等待进程槽的命令、执行中的命令和仍在回调的命令。其中最多
+16 条同时运行。等待进程槽和执行命令各限 60 秒。默认本地脚本也受命令
+运行时限约束。外部调度系统受理后，作业可继续排队或运行。
 
-名额耗尽或启动前失败属于明确未启动；进程启动后超时只说明结果未知。
-超时/取消会回收本地包装进程组，不证明外部调度器中的作业已经结束。
-halt/停止会丢弃尚未启动的排队工作，启动前仍核对attempt、代次、树归属和
-服务状态。已启动外部作业按原身份继续核实和上报。
+* **尚未取得名额。** 内置自动 Shell 保持 ``queued``，不消耗尝试、不占用
+  业务限额、不运行钩子或渲染脚本。这个阶段还没有进入 60 秒排队计时。
+  名额归还时在各 Flow 间轮转，重新检查祖先、触发、时间、身份与限额。
+  显式 Run 和直接调用执行器仍做即时容量检查。
+* **已登记但未派生。** 等待进程槽前和实际启动前均复核当前尝试、代次、
+  对象归属和服务状态。自动提交也检查节点及祖先暂停标记。暂停服务或
+  关机时跳过尚未启动的命令。能确认未启动的当前提交可转为 ``aborted``，
+  失效回调不能覆盖新尝试。
+* **已派生。** 回收本地进程组无法证明外部作业已终止。直接
+  ``orvix submit`` 的结果未知时保留身份和业务占用。包装命令或前置环境
+  赋值可能无法识别，参见 :doc:`/operation/support-boundaries`。
 
 模板输入与渲染脚本各限1MiB，提交命令限64KiB。提交包装命令stdout/stderr
 不在服务内存中缓冲；需在脚本或orvix指令中配置作业输出，不要依赖提交

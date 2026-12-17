@@ -59,6 +59,25 @@ The [paired workflow tests](../../tests/integration/test_r3_13_real_local.py) pa
 
 The earlier Python run `exe-003-z0z9pe0b` failed its concurrency assertion. The observer measured two concurrent jobs but the conservative upper bound was three. The previous exit upper bound and the next start tick overlapped by 0.93 ms. This leaves the exact peak unresolved for that run. The unchanged repeat and Go run both bounded the peak at exactly two, with at least 250 ms of observed branch overlap in both workflows. All five runs released their ports and owned processes without forced shutdown. The CAP-006 small-tree check `cap-006-3prozmao` also passed with four independent receipts.
 
+## Final paired run
+
+After the measurements, the service checkout gained documentation, the
+[two-job example](../../doc/examples/getting_started/event_wakeup.py) and
+its [integration test](../../tests/integration/doc/test_first_workflow.py).
+The runtime remained at `cdcfd8800db5`. The final Python run included
+the paired Go tools, takflow, Orvix local and the CPython 3.14 Summary
+receiver. It passed 4,719 tests with 14 skips and nine deprecation warnings.
+Thirteen skips belonged to the dedicated G0 runner or its parameter set.
+The other skip was the HTTP content-type assertion on the gRPC parameter.
+
+The [upgrade drill](../../doc/source/operation/support-boundaries.rst)
+covered primary and backup restoration in both directions between Service
+API 8 and API 4. Each run used separate service processes and the same
+callback address. A real local job retained its attempt and Limit after
+the service lost the submit response. Its peer started once after resume.
+Follow the [operator procedure](../../doc/source/operation/scheduling.rst)
+to reconcile jobs and keep a recovered instance halted until it is safe to run.
+
 ## Reproduction
 
 Build the [matching packages](../README.md#install-the-scheduler-or-just-the-client) first. Use a fresh private output directory and the exact same interpreter for the optional Summary package. Set `TAKLER_CLIENT_BIN`, `TAKLER_QUERY_GO_CLIENT`, `TAKLER_LOAD_GO_CLIENT`, `TAKLER_REPLACE_GO_CLIENT` and `TAKLER_SHOW_GO_CLIENT` to the paired Go executable for the additional checks.

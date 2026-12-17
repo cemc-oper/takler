@@ -52,6 +52,16 @@ a client without native modules. Install `takler[tui]` for the terminal
 interface. The Go client is available
 separately from [takler-client](https://github.com/cemc-oper/takler-client).
 
+## Event-driven scheduling
+
+The server checks dependencies after state changes, at built-in minute
+boundaries and during periodic checks every ten seconds by default. Try
+[the two-job example](doc/examples/getting_started/event_wakeup.py) with
+`uv run --no-sync python doc/examples/getting_started/event_wakeup.py`.
+The second local job starts after the first reports completion. Both finish
+in one attempt. The [operations guide](doc/source/operation/scheduling.rst)
+covers Shell capacity, Python hooks and checkpoint-based upgrades and rollback.
+
 ## Documentation (中文文档)
 
 - [User guide](https://takler.readthedocs.io/zh-cn/latest/guide/index.html) for workflow definitions, client commands, and queries.

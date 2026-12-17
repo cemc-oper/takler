@@ -7,6 +7,9 @@
 启动前检查、常驻运行与优雅停机； :doc:`connect-config` 是
 ``connect.yaml`` 的全量字段参考与取值优先级链。
 
+服务何时检查依赖、自动提交名额如何分配以及升级和回退步骤见
+:doc:`scheduling`。
+
 **状态持久化** ：:doc:`checkpoint` 说明快照内容、原子写与备份、
 启动恢复流程与排查； :doc:`zombie` 说明三个判定条件、三种处置策略
 与 requeue 后旧作业上报的典型场景。
@@ -27,6 +30,7 @@
    :maxdepth: 2
 
    deployment
+   scheduling
    connect-config
    checkpoint
    zombie

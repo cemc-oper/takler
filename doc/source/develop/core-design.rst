@@ -115,9 +115,9 @@ Node 继承体系
 依赖解析： resolve_dependencies 与 travel_bunch
 -----------------------------------------------
 
-调度主循环每轮对每个 begun 的 flow 调
-``Flow.resolve_dependencies()`` （继承自 ``NodeContainer`` ），三个
-层级的实现各管一段：
+在服务中，内置节点由 Rust 游标从 Flow 根分片访问，Python 维护原对象和同步
+回调。恢复游标时会复核祖先条件。自定义依赖解析可接管子树，独立 Python
+对象仍可直接调用原有方法。以下是 Python 入口对应的依赖语义。
 
 * ``NodeContainer.resolve_dependencies`` ：先 ``check_dependencies``
   检查自己，过了就**递归** 每个子节点的
@@ -134,16 +134,11 @@ Node 继承体系
   绝； ``aborted`` 也拒绝 —— aborted 的任务不会自动重跑）与限额闸
   （ ``check_in_limit_up`` 沿父链检查每个 ``InLimit`` 令牌充足）。
 
-``Task.resolve_dependencies`` 在全部检查通过后调 ``self.run()``
-—— **依赖解析与任务提交是同一个调用** ，主循环之外没有第二个自动
-提交入口。
-
-``Scheduler.travel_bunch`` 是主循环使用的遍历方法的历史形态：对
-``bunch.flows`` 里每个 flow 调 ``resolve_dependencies`` 。当前主循
-环用的是带异常边界的 ``_process_flow`` （先 ``update_calendar``
-再 ``resolve_dependencies`` ，见 :doc:`architecture` ）；
-``travel_bunch`` 仍保留在 ``Scheduler`` 上供直接驱动调度器的场景
-使用。
+``Task.resolve_dependencies`` 在检查通过后调用 ``self.run()``。
+服务的原生游标把需要提交或执行扩展的位置交给 Python。
+``Scheduler.travel_bunch`` 可按当前日历同步遍历已开始的 Flow，
+不会主动推进时钟。正常服务使用 :doc:`architecture` 所述的事件循环，
+不需要应用额外调用此方法。
 
 触发器： Expression 到 AST
 --------------------------

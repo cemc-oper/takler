@@ -55,10 +55,13 @@ time 依赖离不开 flow 的日历。
 
 * :py:meth:`Flow.begin <takler.core.Flow.begin>` 以当前真实时间启动
   逻辑时钟
-* 调度器主循环周期性调用
-  :py:meth:`Flow.update_calendar <takler.core.Flow.update_calendar>` ，
-  按真实时间的流逝推进逻辑时间，随后更新 ``DATE`` / ``TIME`` 变量
-  （见 :doc:`/guide/variables` ）并检查各节点 time 依赖的闩锁
+* 周期巡检和内置时间到点时，调度器调用
+  :py:meth:`Flow.update_calendar <takler.core.Flow.update_calendar>` 推进逻辑时间，
+  更新 ``DATE`` 和 ``TIME``，检查时间闩锁。服务按 Flow 计算严格位于未来的
+  下一个内置分钟。提前醒来时会再次核对本地时间。纯状态检查沿用现有日历。
+* 覆写 Flow 的时钟更新或节点的 ``calendar_changed`` 时，该 Flow 沿用
+  周期检查。节点暂停仍可锁存时间。服务整体暂停时停止推进，恢复后只检查
+  实际观察到的分钟。参见 :doc:`/operation/scheduling`。
 * :py:meth:`Flow.requeue <takler.core.NodeContainer.requeue>` 只重置
   节点树， **不** 触碰日历；重新计时要用 ``begin(force=True)``
 
