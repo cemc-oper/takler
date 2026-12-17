@@ -39,6 +39,7 @@ class Requests:
         self.loop = asyncio.get_running_loop()
         self.signal = signal
         self.timing = timing
+        self.closed = False
         self.sequence = 0
         self.deadline = None
         self.first = None
@@ -47,6 +48,8 @@ class Requests:
         self._flows_only = False
 
     def request(self, reason=Reason.STATE, path="/"):
+        if self.closed:
+            return
         if asyncio.get_running_loop() is not self.loop:
             raise RuntimeError("schedule requests require the service event loop")
         self.sequence += 1
@@ -54,6 +57,9 @@ class Requests:
         if self.deadline is None:
             self.first = self.loop.time()
             self.deadline = self.first + COALESCE_SECONDS
+            self.signal.set()
+        if reason & Reason.SERVICE:
+            self.deadline = min(self.deadline, self.loop.time())
             self.signal.set()
         if self._paths is not None:
             if (

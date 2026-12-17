@@ -175,7 +175,11 @@ class Scheduler:
         )
         try:
             await self._drive(requests)
+        except asyncio.CancelledError:
+            self.begin_shutdown()
+            raise
         finally:
+            requests.closed = True
             self._boundaries = Boundaries()
             self._requests = None
             self._stop_event.clear()
@@ -184,8 +188,31 @@ class Scheduler:
         loop = requests.loop
         period = loop.time()
         work = Rotation()
+        paused = False
         while not self.should_stop:
+            stopping = self.bunch._service_stopping
+            if stopping or self.bunch.server_state.status is ServerStatus.halted:
+                # Retain a bounded reminder while halted. A service transition
+                # explicitly signals even when other writes are already pending.
+                paused = True
+                work = Rotation()
+                self._boundaries = Boundaries()
+                self._stop_event.clear()
+                if self.should_stop:
+                    break
+                if stopping:
+                    await self._stop_event.wait()
+                else:
+                    try:
+                        async with asyncio.timeout(self.interval_main_loop):
+                            await self._stop_event.wait()
+                    except TimeoutError:
+                        pass
+                continue
             now = loop.time()
+            if paused or requests.reasons & Reason.SERVICE:
+                period = now
+                paused = False
             tick = now >= period
             if tick:
                 interval = self.interval_main_loop
@@ -264,6 +291,7 @@ class Scheduler:
                 logger.critical(
                     f"fail-fast policy active after flow {label} failure; shutting server down"
                 )
+                self.begin_shutdown()
                 self._trigger_fatal_shutdown()
                 return False
         # Also yield after a failure or an invalidated cursor.
@@ -321,6 +349,8 @@ class Scheduler:
     def begin_shutdown(self) -> None:
         """Close deferred process starts before shutdown first yields."""
         self.bunch._service_stopping = True
+        if self._requests is not None:
+            self._stop_event.set()
         skip_pending = getattr(self.bunch, "_skip_pending_commands", None)
         if skip_pending is not None:
             skip_pending()
@@ -336,9 +366,7 @@ class Scheduler:
         if self._idle.is_set():
             return
         self.should_stop = True
-        # Wake only once the loop can exit. On Python 3.12+, wait_for on
-        # an already-set Event does not yield; waking earlier would spin
-        # and prevent the transport shutdown task from reaching stop().
+        # begin_shutdown can precede stop while transports drain.
         self._stop_event.set()
 
         await self._idle.wait()

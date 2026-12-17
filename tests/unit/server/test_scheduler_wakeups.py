@@ -594,3 +594,77 @@ def test_built_in_minute_wakes_an_idle_service_without_an_external_signal():
             scheduler.query_service.close()
 
     asyncio.run(scenario())
+
+
+def test_halt_causes_survive_coalesced_changes_and_shutdown():
+    from takler._native.timing import ScheduleTiming
+    from takler.core.bunch import HaltCause, ServerState
+    from takler.server.schedule_work import Reason
+
+    async def scenario():
+        scheduler, flow, source, _ = chain()
+        scheduler.interval_main_loop = 600
+        scheduler.bunch.server_state = ServerState.from_causes(
+            [HaltCause.manual, HaltCause.checkpoint_failure]
+        )
+        timing = scheduler.core_backend.tree.timing = ScheduleTiming()
+        loop = asyncio.create_task(scheduler.run())
+        try:
+            await asyncio.sleep(0)
+            requests = scheduler._requests
+            for _ in range(500):
+                scheduler._request_check()
+            assert scheduler.run_command_server_resume(None).flag == 33
+            scheduler._request_check(Reason.SERVICE)
+            await asyncio.sleep(0.04)
+            assert timing.counts["slices"] == 0
+            assert source.try_no == 0
+            scheduler.bunch.server_state = ServerState()
+            scheduler._request_check(Reason.SERVICE)
+            async with asyncio.timeout(1):
+                while not source.try_no:
+                    await asyncio.sleep(0)
+            assert timing.counts["tick"] == 1
+            scheduler.begin_shutdown()
+            for _ in range(10):
+                scheduler._request_check()
+                await asyncio.sleep(0)
+            assert not loop.done()
+            assert timing.counts["tick"] == 1
+        finally:
+            await asyncio.wait_for(scheduler.stop(), 1)
+            await loop
+            scheduler.query_service.close()
+        assert requests.closed and not scheduler._stop_event.is_set()
+        requests.request(Reason.SERVICE)
+        assert not scheduler._stop_event.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_continuous_signals_do_not_starve_period_or_cancellation():
+    from takler._native.timing import ScheduleTiming
+
+    async def scenario():
+        scheduler, flow, source, _ = chain()
+        scheduler.interval_main_loop = 0.025
+        timing = scheduler.core_backend.tree.timing = ScheduleTiming()
+        loop = asyncio.create_task(scheduler.run())
+        try:
+            async with asyncio.timeout(1):
+                while timing.counts["tick"] < 4:
+                    scheduler._request_check()
+                    await asyncio.sleep(0.001)
+            assert source.try_no == 1
+        finally:
+            loop.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await loop
+            scheduler.query_service.close()
+        assert scheduler._idle.is_set()
+        assert scheduler.bunch._service_stopping
+        assert scheduler._requests is None
+        assert scheduler.query_changes._depth == 0
+        assert not scheduler.query_state_lock.locked()
+
+    asyncio.run(scenario())
