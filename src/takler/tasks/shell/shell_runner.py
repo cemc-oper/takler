@@ -36,11 +36,50 @@ COMMAND_TIMEOUT_SECONDS = 60.0
 QUEUE_WAIT_TIMEOUT_SECONDS = 60.0
 
 
+class _Reservation:
+    """A slot belongs to one synchronous caller, then one completion callback."""
+
+    def __init__(self, budget):
+        self.budget = budget
+        self.transferred = False
+        self.released = False
+
+    def handoff(self):
+        if self.released or self.transferred or self.budget is not command_budget():
+            raise JobSubmissionError("invalid submit reservation")
+        self.transferred = True
+
+    def release(self, *, completed=False):
+        if self.released or completed != self.transferred:
+            return
+        self.released = True
+        self.budget.pending -= 1
+
+
 class _CommandBudget:
     def __init__(self):
         self.pending = 0
         self.processes = asyncio.Semaphore(MAX_RUNNING_COMMANDS)
         self.waiting: Dict[asyncio.Task, Optional[OnSkipped]] = {}
+
+    @property
+    def available(self):
+        return self.pending < MAX_PENDING_COMMANDS
+
+    def try_reserve(self):
+        if not self.available:
+            return None
+        slot = _Reservation(self)
+        self.pending += 1
+        return slot
+
+
+def command_budget() -> _CommandBudget:
+    loop = asyncio.get_running_loop()
+    budget = getattr(loop, "_takler_command_budget", None)
+    if budget is None:
+        budget = loop._takler_command_budget = _CommandBudget()
+    return budget
 
 
 def skip_pending_commands() -> None:
@@ -104,7 +143,8 @@ class ShellRunner:
         # Per task submit context, used by the done callback to build the log
         # message and to trigger the state change.
         self._job_context: Dict[asyncio.Task, Tuple[str, str, Optional[OnFailure]]] = {}
-        self._job_budgets: Dict[asyncio.Task, _CommandBudget] = {}
+        self._reservation: _Reservation | None = None
+        self._slots: Dict[asyncio.Task, _Reservation] = {}
 
     def spawn(
         self,
@@ -154,20 +194,17 @@ class ShellRunner:
             running event loop or the system refuses the call.
         """
 
-        budget = None
-        reserved = False
         try:
             loop = asyncio.get_running_loop()
-            budget = getattr(loop, "_takler_command_budget", None)
-            if budget is None:
-                budget = _CommandBudget()
-                loop._takler_command_budget = budget
-            if budget.pending >= MAX_PENDING_COMMANDS:
+            budget = command_budget()
+            slot, self._reservation = self._reservation, None
+            if slot is None:
+                slot = budget.try_reserve()
+            if slot is None:
                 raise JobSubmissionError(
                     f"submit command capacity exhausted ({MAX_PENDING_COMMANDS} pending)"
                 )
-            budget.pending += 1
-            reserved = True
+            slot.handoff()
 
             async def run_shell_command():
                 if before_start is not None and before_start() is False:
@@ -209,25 +246,28 @@ class ShellRunner:
                 finally:
                     budget.processes.release()
 
-            task = loop.create_task(run_shell_command())
+            coroutine = None
+            try:
+                coroutine = run_shell_command()
+                task = loop.create_task(coroutine)
+            except BaseException:
+                if coroutine is not None:
+                    coroutine.close()
+                slot.release(completed=True)
+                raise
         except (RuntimeError, OSError) as exc:
-            if reserved:
-                budget.pending -= 1
             raise JobSubmissionError(
                 redact_job_password(
                     f"spawn job failed: command={command!r}: {exc}", self._job_password
                 )
             ) from None
-        except BaseException:
-            # create_task may reject after the pending slot was reserved.
-            if reserved:
-                budget.pending -= 1
-            raise
 
         if self._timing is not None:
-            self._timing.mark("enqueued", node_path, *self._identity, value=budget.pending)
+            self._timing.mark(
+                "enqueued", node_path, *self._identity, value=budget.pending
+            )
         self._job_tasks.add(task)
-        self._job_budgets[task] = budget
+        self._slots[task] = slot
         self._job_context[task] = (command, node_path, on_failure)
         task.add_done_callback(self._on_job_done)
         return task
@@ -277,10 +317,14 @@ class ShellRunner:
             on_failure = context_on_failure
 
         self._job_tasks.discard(task)
-        budget = self._job_budgets.pop(task, None)
-        if budget is not None:
-            budget.pending -= 1
+        slot = self._slots.pop(task, None)
+        try:
+            self._report_result(task, command, node_path, on_failure)
+        finally:
+            if slot is not None:
+                slot.release(completed=True)
 
+    def _report_result(self, task, command, node_path, on_failure):
         if task.cancelled():
             return
 
