@@ -27,6 +27,7 @@ from textual.widgets import DataTable, RichLog, Static
 
 from ..show_parser import NodeInfo, ShowSnapshot
 from ._artifacts import artifact_prefix
+from ._fileview import accepts_sample
 
 
 _TAIL_LINES = 1000
@@ -123,7 +124,9 @@ class OutputTab(Vertical):
 
     def __init__(self) -> None:
         super().__init__(id="tab-output")
-        self._title = Static("(no node selected)", classes="title")
+        self._epoch = 0
+        self._sample = Static("", classes="file-sample")
+        self._title = Static("(no node selected)", classes="title", markup=False)
         self._log: RichLog = RichLog(highlight=True, markup=False, wrap=False)
         self._files_title = Static("", classes="subtitle")
         self._table: DataTable = DataTable(zebra_stripes=True, cursor_type="row")
@@ -133,6 +136,7 @@ class OutputTab(Vertical):
         self._sort_reverse: bool = True
 
     def compose(self) -> ComposeResult:
+        yield self._sample
         yield self._title
         yield self._log
         yield self._files_title
@@ -148,8 +152,11 @@ class OutputTab(Vertical):
         node: Optional[NodeInfo],
         snapshot: Optional[ShowSnapshot] = None,
     ) -> None:
+        self._epoch += 1
+        self._sample.update("")
         self._log.clear()
         self._rows = []
+        self._refresh_table()
 
         if node is None:
             self._title.update("(no node selected)")
@@ -189,11 +196,11 @@ class OutputTab(Vertical):
         # apply results back on the main thread.
         self._title.update(f"{node.path}: loading…")
         self._files_title.update(Text("Related files (…)", style="dim"))
-        self._load_output(node.path, prefix or preferred, preferred)
+        self._load_output(self._epoch, node.path, prefix or preferred, preferred)
 
     @work(thread=True, exclusive=True, group="output")
     def _load_output(
-        self, node_path: str, prefix: Path, preferred: Optional[Path] = None
+        self, epoch: int, node_path: str, prefix: Path, preferred: Optional[Path] = None
     ) -> None:
         rows = self._collect_files(prefix)
         target = preferred if preferred is not None else self._pick_output(prefix, rows)
@@ -220,6 +227,7 @@ class OutputTab(Vertical):
                 log_error = f"read error: {exc}"
         self.app.call_from_thread(
             self._apply_output,
+            epoch,
             node_path,
             rows,
             log_path,
@@ -229,6 +237,7 @@ class OutputTab(Vertical):
 
     def _apply_output(
         self,
+        epoch: int,
         node_path: str,
         rows: List["_FileRow"],
         log_path: Optional[Path],
@@ -236,6 +245,11 @@ class OutputTab(Vertical):
         log_error: Optional[str],
     ) -> None:
         """Main-thread sink for :meth:`_load_output` results."""
+        if not accepts_sample(self, epoch):
+            return
+        self._sample.update(
+            Text(f"Local files · sampled {datetime.now():%H:%M:%S}", style="dim")
+        )
         self._rows = rows
         self._log.clear()
         if log_error is not None:
@@ -278,23 +292,36 @@ class OutputTab(Vertical):
         if not key:
             return
         path = Path(key)
+        if hasattr(self.app, "allow_file_read") and (
+            not self.app.allow_file_read()
+            or not any(row.path == path for row in self._rows)
+        ):
+            return
+        self._epoch += 1
+        self._log.clear()
+        self._sample.update("")
         self._title.update(f"{path}: loading…")
-        self._tail_file(path)
+        self._tail_file(self._epoch, path)
         event.stop()
 
     @work(thread=True, exclusive=True, group="output")
-    def _tail_file(self, path: Path) -> None:
+    def _tail_file(self, epoch: int, path: Path) -> None:
         lines: Optional[List[str]] = None
         error: Optional[str] = None
         try:
             lines = _tail_lines(path, _TAIL_LINES)
         except OSError as exc:
             error = f"read error: {exc}"
-        self.app.call_from_thread(self._apply_tail, path, lines, error)
+        self.app.call_from_thread(self._apply_tail, epoch, path, lines, error)
 
     def _apply_tail(
-        self, path: Path, lines: Optional[List[str]], error: Optional[str]
+        self, epoch: int, path: Path, lines: Optional[List[str]], error: Optional[str]
     ) -> None:
+        if not accepts_sample(self, epoch):
+            return
+        self._sample.update(
+            Text(f"Local file · sampled {datetime.now():%H:%M:%S}", style="dim")
+        )
         self._log.clear()
         if error is not None:
             self._title.update(str(path))

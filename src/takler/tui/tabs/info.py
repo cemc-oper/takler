@@ -10,6 +10,7 @@ from textual.containers import VerticalScroll
 from textual.widgets import Static
 
 from ..show_parser import NodeInfo, ShowSnapshot
+from ..monitor import MonitorTuiView
 from ..state_style import state_block, style_for
 from ._preview import preview
 
@@ -86,6 +87,31 @@ class InfoTab(VerticalScroll):
         text.append("\n")
         text.append("Children: ", style="bold")
         text.append(f"{len(node.children)}\n")
+
+        if isinstance(snapshot, MonitorTuiView):
+            record = snapshot.query.nodes[node.path]
+            groups = record.groups
+            if record.definition_generation:
+                text.append(f"Generation  {record.definition_generation}\n")
+            for note in snapshot.scheduling(node.path):
+                text.append(note + "\n", style="yellow" if "Waiting" in note else "dim")
+            if record.extension:
+                text.append("\nPublic extension\n", style="bold")
+                for name, value in record.extension.items():
+                    text.append(f"  {name} = {preview(str(value))}\n")
+            runtime = groups["runtime"]
+            if runtime["calendar"]:
+                text.append(f"Flow time  {runtime['calendar']['flow_time']}\n")
+            if runtime["trigger_free"] or runtime["complete_trigger_free"]:
+                text.append(
+                    f"Dependencies released  run {runtime['trigger_free']} · completion {runtime['complete_trigger_free']}\n"
+                )
+            if runtime["time_free"]:
+                text.append(f"Time releases  {preview(str(runtime['time_free']))}\n")
+            for label, key in (("Job", "job_ref"), ("Output", "jobout_ref")):
+                ref = groups["artifacts"][key]
+                if ref:
+                    text.append(f"{label} reference  {ref['origin']}\n")
 
         if node.node_kind == "task":
             for label, value in (

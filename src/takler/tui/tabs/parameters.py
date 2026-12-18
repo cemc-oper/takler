@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import Optional
 
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.widgets import DataTable, Static
 
 from ..show_parser import NodeInfo, ShowSnapshot
+from ..monitor import MonitorTuiView
 from ._preview import preview
 
 
@@ -23,7 +25,7 @@ class ParametersTab(Vertical):
 
     def __init__(self) -> None:
         super().__init__(id="tab-parameters")
-        self._title = Static("(no node selected)", classes="title")
+        self._title = Static("(no node selected)", classes="title", markup=False)
         self._table: DataTable = DataTable(zebra_stripes=True, cursor_type="row")
 
     def compose(self) -> ComposeResult:
@@ -41,6 +43,21 @@ class ParametersTab(Vertical):
         self._table.clear()
         if node is None:
             self._title.update("(no node selected)")
+            return
+
+        if isinstance(snapshot, MonitorTuiView):
+            values = snapshot.resolved(node.path)
+            self._title.update(f"Parameters of {node.path}  ·  {len(values)} resolved")
+            for name, (source, kind, value) in sorted(values.items()):
+                label = "local" if source == node.path else source
+                body = (
+                    value.text
+                    if value.value is not None or value.redacted
+                    else "<null>"
+                )
+                self._table.add_row(
+                    Text(f"{label} · {kind}"), Text(name), Text(preview(body))
+                )
             return
 
         local = node.user_parameters

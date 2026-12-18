@@ -21,6 +21,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable, Dict, Optional
 
+from rich.markup import escape
 from rich.text import Text
 from textual import events, work
 from textual.app import App, ComposeResult
@@ -30,17 +31,19 @@ from textual.geometry import Offset
 from textual.widgets import (
     Footer,
     Header,
+    Input,
     Static,
     TabbedContent,
     TabPane,
 )
-from takler.exceptions import QueryResponseError
+from takler.exceptions import PermissionDeniedError, QueryResponseError
 
 from .menu import (
     NODE_ACTIONS,
     NodeAction,
     NodeActionMenu,
     ForceStateMenu,
+    ConfirmModal,
     applicable_actions,
     confirm,
     find_action,
@@ -68,6 +71,10 @@ def _build_bindings() -> list[Binding]:
     bindings.append(Binding("space", "toggle_node", "Expand/Collapse"))
     bindings.append(Binding("s", "scope_selected", "Open subtree"))
     bindings.append(Binding("b", "scope_parent", "Parent scope"))
+    bindings.append(Binding("slash", "search", "Find"))
+    bindings.append(Binding("f3", "next_match", "Next match"))
+    bindings.append(Binding("exclamation_mark", "next_alert", "Alerts"))
+    bindings.append(Binding("escape", "hide_search", "Close search", show=False))
     bindings.append(Binding("q", "quit", "Quit"))
     return bindings
 
@@ -95,6 +102,8 @@ class TaklerTuiApp(App):
     default) if those keys appear unresponsive.
     """
 
+    AUTO_FOCUS = "#node-tree"
+
     CSS = """
     Screen { layout: vertical; }
 
@@ -108,10 +117,29 @@ class TaklerTuiApp(App):
         border-right: tall $primary;
     }
 
-    #monitor-line {
+    #monitor-line, #monitor-summary, #monitor-alert {
         height: 1;
         padding: 0 1;
         background: $panel;
+    }
+
+    #monitor-summary {
+        color: $text-muted;
+    }
+
+    #monitor-alert {
+        background: $error 20%;
+        color: $error-lighten-2;
+        text-style: bold;
+    }
+
+    #monitor-search {
+        height: 3;
+        margin: 0 1;
+    }
+
+    .file-sample {
+        height: auto;
     }
 
     #tabs-pane {
@@ -135,6 +163,16 @@ class TaklerTuiApp(App):
             else None
         )
         self._monitor_line = Static("Monitor opening", id="monitor-line", markup=False)
+        self._monitor_summary = Static("", id="monitor-summary", markup=False)
+        self._monitor_alert = Static("", id="monitor-alert", markup=False)
+        self._search = Input(
+            placeholder="Find path in this view · Enter to select · Esc to close",
+            id="monitor-search",
+        )
+        self._matches = ()
+        self._match_index = -1
+        self._search_term = ""
+        self._target_epoch = 0
         self._monitor_status = None
         self._legacy = False
         self._exiting = False
@@ -171,6 +209,9 @@ class TaklerTuiApp(App):
         yield Header(show_clock=True)
         yield self._toolbar
         yield self._monitor_line
+        yield self._monitor_summary
+        yield self._monitor_alert
+        yield self._search
         with Horizontal(id="main"):
             with Vertical(id="tree-pane"):
                 yield self._tree
@@ -192,6 +233,9 @@ class TaklerTuiApp(App):
     def on_mount(self) -> None:
         # Task-only tabs start hidden until a Task is selected.
         self._update_tab_visibility(None)
+        self._search.display = False
+        self._monitor_alert.display = False
+        self._monitor_summary.display = False
         self._monitor_line.display = self._live is not None
         if self._live:
             self._toolbar.set_continuous(True)
@@ -219,6 +263,14 @@ class TaklerTuiApp(App):
         toast and hand the raw style to the status bar for the
         persistent right-side label.
         """
+        if self._exiting:
+            return
+        if (
+            self._live
+            and self._monitor_status
+            and self._monitor_status.state == "denied"
+        ):
+            message, style = "Monitor access denied", "bold red"
         severity = self._STATUS_SEVERITY.get(style, "information")
         self.notify(message, severity=severity, markup=False)
         self._status_bar.set_message(message, style)
@@ -235,6 +287,7 @@ class TaklerTuiApp(App):
         event.stop()
         if self._live and not self._legacy:
             self._live.pause(not event.enabled)
+            self._clear_files()
             self._status_bar.set_stale(True)
             return
         if event.enabled:
@@ -267,10 +320,34 @@ class TaklerTuiApp(App):
         self._refresh_seq += 1
         self._refresh_worker(self._refresh_seq, self._scope_path, force_snapshot)
 
+    def _access_denied(self):
+        """Do not wait for the next poll when a separate channel rejects us."""
+        if self._live is None or self._exiting:
+            return
+        self._legacy = False
+        self._toolbar.set_continuous(True)
+        self._monitor_status = self._live.deny()
+        self._clear_monitor()
+        self._monitor_line.update(describe(self._monitor_status))
+
     def _clear_monitor(self) -> None:
+        self._target_epoch += 1
+        if self._live and hasattr(self.service, "forget_queries"):
+            self.service.forget_queries()
         self._refresh_seq += 1
         self._detail_seq += 1
         self._snapshot = self._selected_path = None
+        self._search.value = self._search_term = ""
+        self._matches = ()
+        self._match_index = -1
+        self._search.display = False
+        self._monitor_alert.display = False
+        self._monitor_summary.display = False
+        self._monitor_alert.update("")
+        self._monitor_summary.update("")
+        if isinstance(self.screen, (NodeActionMenu, ForceStateMenu, ConfirmModal)):
+            self.screen.dismiss(None)
+        self.clear_notifications()
         self._tree.clear_query()
         self._toolbar.set_bunch(None)
         self._toolbar.set_refreshed(None)
@@ -301,16 +378,40 @@ class TaklerTuiApp(App):
             self._toolbar.set_continuous(False)
             self.action_refresh()
             return
-        if view is None and self._snapshot is not None:
+        was_stale = self._status_bar._stale
+        if view is None and (self._snapshot is not None or status.state == "denied"):
             self._clear_monitor()
         elif view is not None and view.scope_path == self._scope_path:
             current = self._snapshot
             if not isinstance(current, MonitorTuiView) or current.query is not view:
                 self._install_monitor(view, status.installations)
+                self._update_overview()
         self._monitor_line.update(
             Text(describe(status), style="yellow" if status.stale else "")
         )
-        self._status_bar.set_stale(status.stale or self._live.paused)
+        stale = status.stale or self._live.paused
+        if self._status_bar._stale != stale:
+            self._status_bar.set_stale(stale)
+        if stale != was_stale:
+            if stale:
+                self._clear_files()
+            else:
+                self._render_active_tab()
+
+    def _update_overview(self):
+        view = self._snapshot
+        self._monitor_summary.update(view.summary() + "  ·  / find  F3 next  ! alerts")
+        self._monitor_summary.display = True
+        self._monitor_alert.display = bool(view.alerts)
+        if view.alerts:
+            path = min(view.alerts)
+            row = view.query.nodes[path]
+            reason = "submission unknown" if row.submission_unknown else "aborted"
+            self._monitor_alert.update(
+                f"Alerts {len(view.alerts)}  ·  {reason}  {path}"
+            )
+        else:
+            self._monitor_alert.update("")
 
     def _install_monitor(self, view, installation: int) -> None:
         current = self._snapshot
@@ -318,17 +419,24 @@ class TaklerTuiApp(App):
             view, installation
         ):
             self._apply_snapshot(MonitorTuiView(view, installation))
+            if self._search_term:
+                self._matches = self._snapshot.search(self._search_term)
+                self._match_index = -1
             return
+        if self._selected_path in view.removed_paths:
+            self._target_epoch += 1
+        selected_changed = self._selected_path and current.affected(
+            self._selected_path, view
+        )
         old_service = current.service
         current.advance(view, installation)
         self._tree.apply_query_delta(current, view.changed_paths, ())
         if old_service != current.service:
             self._status_bar.set_service(current.service)
-        if self._selected_path and (
-            self._selected_path in view.changed_paths or old_service != current.service
-        ):
+        if selected_changed:
             self._render_tabs(current.get(self._selected_path))
             self._request_detail(self._selected_path)
+        self._render_active_tab()
         self._toolbar.set_refreshed(datetime.now())
 
     @work(thread=True, exclusive=True, group="refresh")
@@ -401,6 +509,13 @@ class TaklerTuiApp(App):
         except Exception as exc:  # pragma: no cover - network errors
             if isinstance(exc, QueryResponseError) and exc.code == "cancelled":
                 return
+            if self._legacy and (
+                isinstance(exc, PermissionDeniedError)
+                or isinstance(exc, QueryResponseError)
+                and exc.code == "permission_denied"
+            ):
+                self.call_from_thread(self._access_denied)
+                return
             self.call_from_thread(self._refresh_failed, sequence, str(exc))
             return
         self.call_from_thread(self._apply_snapshot, snapshot, sequence)
@@ -409,6 +524,8 @@ class TaklerTuiApp(App):
         if sequence != self._refresh_seq or view is not self._snapshot:
             return
         self._status_bar.set_stale(False)
+        if self._legacy:
+            self._mark_legacy("summary")
         self._toolbar.set_refreshed(datetime.now())
 
     def _apply_delta(
@@ -436,11 +553,15 @@ class TaklerTuiApp(App):
             self._render_tabs(node)
             self._request_detail(node.path)
         self._status_bar.set_stale(False)
+        if self._legacy:
+            self._mark_legacy("summary")
         self._toolbar.set_refreshed(datetime.now())
 
     def _refresh_failed(self, sequence: int, message: str) -> None:
         if sequence == self._refresh_seq:
             self._status_bar.set_stale(True)
+            if self._legacy:
+                self._clear_files()
             self._set_status(f"refresh failed: {message}", "bold red")
 
     def _apply_snapshot(
@@ -451,6 +572,7 @@ class TaklerTuiApp(App):
             return
         self._detail_seq += 1
         self._snapshot = snapshot
+        self._target_epoch += 1
         self._status_bar.set_stale(False)
         self._status_bar.set_service(snapshot.service)
         if isinstance(snapshot, QueryTuiView):
@@ -465,8 +587,73 @@ class TaklerTuiApp(App):
         self._render_tabs(node)
         if node is not None and isinstance(snapshot, QueryTuiView):
             self._request_detail(node.path)
+        if self._legacy:
+            self._mark_legacy("summary")
         self._toolbar.set_bunch(snapshot.name)
         self._toolbar.set_refreshed(datetime.now())
+
+    def _mark_legacy(self, sample):
+        self._monitor_line.update(
+            Text(
+                f"Legacy service · summary and selected detail only · {sample} sampled {datetime.now():%H:%M:%S}",
+                style="yellow",
+            )
+        )
+
+    def action_search(self) -> None:
+        if isinstance(self._snapshot, MonitorTuiView):
+            self._search.display = True
+            self._search.focus()
+
+    def action_hide_search(self) -> None:
+        if self._search.display:
+            self._search.display = False
+            self._tree.focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input is self._search and isinstance(self._snapshot, MonitorTuiView):
+            event.stop()
+            self._search_term = event.value.strip()
+            self._matches = (
+                self._snapshot.search(self._search_term) if self._search_term else ()
+            )
+            self._match_index = -1
+            self.action_hide_search()
+            self.action_next_match()
+
+    def _reveal(self, path):
+        self._tree.reveal_query_path(path)
+        self._selected_path = path
+        self._render_tabs(self._snapshot.get(path))
+        self._tree.update_query_detail(path)
+        self._tree.focus()
+        self.call_after_refresh(self._focus_visible, path)
+
+    def _focus_visible(self, path):
+        if self._selected_path == path and path in self._tree._path_nodes:
+            self._tree.select_path(path)
+            self._tree.scroll_to_node(self._tree._path_nodes[path], animate=False)
+
+    def action_next_match(self) -> None:
+        if not self._matches:
+            self._status_bar.set_message("No matching paths", "yellow")
+            return
+        self._match_index = (self._match_index + 1) % len(self._matches)
+        self._reveal(self._matches[self._match_index])
+        self._status_bar.set_message(
+            f"Match {self._match_index + 1}/{len(self._matches)}"
+        )
+
+    def action_next_alert(self) -> None:
+        view = self._snapshot
+        if isinstance(view, MonitorTuiView) and view.alerts:
+            paths = sorted(view.alerts)
+            current = self._selected_path
+            pos = (paths.index(current) + 1) % len(paths) if current in paths else 0
+            self._reveal(paths[pos])
+            self._status_bar.set_message(f"Alert {pos + 1}/{len(paths)}", "bold red")
+        else:
+            self._status_bar.set_message("No current alerts")
 
     # -- Selection --------------------------------------------------
 
@@ -474,9 +661,9 @@ class TaklerTuiApp(App):
         path = event.node.data
         if not isinstance(path, str):
             return
-        self._selected_path = path
-        if self._snapshot is None:
+        if self._snapshot is None or not self._valid_row(event.node):
             return
+        self._selected_path = path
         node = self._snapshot.get(path)
         self._render_tabs(node)
         if isinstance(self._snapshot, QueryTuiView):
@@ -508,7 +695,9 @@ class TaklerTuiApp(App):
             if reply is None:
                 return
         except QueryResponseError as exc:
-            if exc.code == "snapshot_expired":
+            if self._legacy and exc.code == "permission_denied":
+                self.call_from_thread(self._access_denied)
+            elif exc.code == "snapshot_expired":
                 self.call_from_thread(self._detail_lease_expired, view, path, sequence)
             else:
                 self.call_from_thread(
@@ -516,6 +705,9 @@ class TaklerTuiApp(App):
                 )
             return
         except Exception as exc:  # pragma: no cover - network errors
+            if self._legacy and isinstance(exc, PermissionDeniedError):
+                self.call_from_thread(self._access_denied)
+                return
             self.call_from_thread(self._detail_failed, view, path, sequence, str(exc))
             return
         self.call_from_thread(self._apply_detail, view, path, sequence, reply)
@@ -550,16 +742,64 @@ class TaklerTuiApp(App):
             or sequence != self._detail_seq
         ):
             return
+        if self._legacy:
+            self._mark_legacy("detail")
         node = view.apply_detail(path, reply)
         self._tree.update_query_detail(path)
         self._render_tabs(node)
 
+    def _valid_row(self, row):
+        if self._live is None:
+            return True
+        return row is self._tree._path_nodes.get(
+            row.data
+        ) or row in self._tree._query_attr_nodes.get(row.data, ())
+
     def on_tree_node_highlighted(self, event: NodeTree.NodeHighlighted) -> None:
         path = event.node.data
-        if isinstance(path, str):
+        if isinstance(path, str) and self._valid_row(event.node):
             self._selected_path = path
+            if isinstance(self._snapshot, MonitorTuiView) and (
+                self._current_node is None or self._current_node.path != path
+            ):
+                self._render_tabs(self._snapshot.get(path))
 
     _TASK_ONLY_TAB_IDS = ("tab-script-pane", "tab-job-pane", "tab-output-pane")
+
+    def _clear_files(self):
+        for pane in self._TASK_ONLY_TAB_IDS:
+            self._tab_by_pane[pane].show_node(None, None)
+            self._dirty_panes.add(pane)
+
+    def allow_file_read(self):
+        if self._live is None:
+            return True
+        if self._legacy:
+            return not self._status_bar._stale
+        return self._current_monitor() is not None
+
+    def _current_monitor(self):
+        session = self._live.session
+        if session is None or self._live.paused:
+            return None
+        status, view = session.snapshot()
+        if (
+            status.stale
+            or view is None
+            or not isinstance(self._snapshot, MonitorTuiView)
+        ):
+            return None
+        if view is not self._snapshot.query:
+            # A Meter on a different branch must not invalidate a file being
+            # read for an unchanged selection. Reconnects always invalidate it.
+            if (
+                not self._selected_path
+                or not self._snapshot.consecutive(view, status.installations)
+                or self._selected_path in view.removed_paths
+                or self._snapshot.affected(self._selected_path, view)
+            ):
+                return None
+        return view
 
     def _render_tabs(self, node: Optional[NodeInfo]) -> None:
         """Render the visible tab now; defer the rest until activated.
@@ -571,6 +811,14 @@ class TaklerTuiApp(App):
         others dirty so :meth:`on_tabbed_content_tab_activated` can
         render them on demand.
         """
+        if (
+            self._live
+            and self._current_node is not None
+            and node is not self._current_node
+        ):
+            self._clear_files()
+            self._params_tab.show_node(None, None)
+            self._info_tab.show_node(None, None)
         self._current_node = node
         # Every pane other than the active one becomes stale.
         self._dirty_panes = set(self._tab_by_pane)
@@ -589,6 +837,8 @@ class TaklerTuiApp(App):
             return
         tab = self._tab_by_pane.get(active)
         if tab is None:
+            return
+        if active in self._TASK_ONLY_TAB_IDS and not self.allow_file_read():
             return
         tab.show_node(self._current_node, self._snapshot)
         self._dirty_panes.discard(active)
@@ -652,9 +902,11 @@ class TaklerTuiApp(App):
             return
 
         self._tree.select_path(path)
+        self._selected_path = path
         event.stop()
         anchor = Offset(event.screen_x, event.screen_y)
-        self.push_screen(
+        self._show_target_menu(
+            path,
             NodeActionMenu(
                 node_path=path,
                 actions=self._actions_for_path(path),
@@ -668,7 +920,8 @@ class TaklerTuiApp(App):
         if path is None:
             return
         anchor = self._tree.anchor_for_cursor()
-        self.push_screen(
+        self._show_target_menu(
+            path,
             NodeActionMenu(
                 node_path=path,
                 actions=self._actions_for_path(path),
@@ -739,9 +992,54 @@ class TaklerTuiApp(App):
 
     # -- Server actions ---------------------------------------------
 
+    def _target_identity(self, path: str):
+        if self._exiting:
+            return None
+        if self._live is None:
+            return (path,)
+        view = self._snapshot
+        if view is None or self._status_bar._stale:
+            return None
+        if isinstance(view, MonitorTuiView):
+            if self._current_monitor() is not view.query:
+                return None
+            identity = view.identity(path)
+            return (self._target_epoch, identity) if identity is not None else None
+        node = view.get(path)
+        if node is None:
+            return None
+        return (self._target_epoch, path, node.definition_generation, node.attempt_id)
+
+    def _same_target(self, path, identity):
+        if (
+            identity is None
+            or self._selected_path != path
+            or self._target_identity(path) != identity
+        ):
+            if not self._exiting:
+                self._status_bar.set_message(
+                    "Selection changed or stale · review before acting", "yellow"
+                )
+            return False
+        return True
+
+    def _show_target_menu(self, path, menu, callback):
+        identity = self._target_identity(path)
+        if not self._same_target(path, identity):
+            return
+
+        def choose(value):
+            if value is not None and self._same_target(path, identity):
+                callback(value)
+
+        self.push_screen(menu, choose)
+
     def _selected_or_warn(self) -> Optional[str]:
         if not self._selected_path:
             self._set_status("no node selected", style="yellow")
+            return None
+        if self._target_identity(self._selected_path) is None:
+            self._set_status("Selection unavailable or stale · refresh first", "yellow")
             return None
         return self._selected_path
 
@@ -763,12 +1061,14 @@ class TaklerTuiApp(App):
         if path is None:
             return
         action = find_action(action_id)
+        identity = self._target_identity(path)
 
         def _do() -> None:
             self._control_worker(
                 action,
                 action_id,
                 path,
+                identity,
                 op,
                 success_style,
                 success_message,
@@ -778,7 +1078,7 @@ class TaklerTuiApp(App):
             confirm(
                 self,
                 prompt=(
-                    f"{action.label} on [b]{path}[/b]?\n\n"
+                    f"{action.label} on [b]{escape(path)}[/b]?\n\n"
                     f"This is a destructive operation."
                 ),
                 on_yes=_do,
@@ -794,12 +1094,20 @@ class TaklerTuiApp(App):
         action: Optional[NodeAction],
         action_id: str,
         path: str,
+        identity: tuple,
         op: Callable[[str], None],
         success_style: str,
         success_message: Optional[str],
     ) -> None:
+        # The server still makes the final authorization decision. This
+        # local check cannot make an unconditional command a conditional write.
+        if not self.call_from_thread(self._same_target, path, identity):
+            return
         try:
             op(path)
+        except PermissionDeniedError:
+            self.call_from_thread(self._access_denied)
+            return
         except Exception as exc:  # pragma: no cover - network errors
             self.call_from_thread(
                 self._set_status,
@@ -813,8 +1121,18 @@ class TaklerTuiApp(App):
             success_style,
         )
         if action and action.refresh_after:
-            # Re-pull so the tree reflects the new state.
-            self.call_from_thread(self.action_refresh)
+            self.call_from_thread(self._refresh_after_control)
+
+    def _refresh_after_control(self):
+        if (
+            self._live
+            and self._live.session
+            and self._live.session.status.state
+            in {"failed", "unsupported", "denied", "closed"}
+            and not self._legacy
+        ):
+            return
+        self.action_refresh()
 
     @work(thread=True, group="control")
     def action_ping(self) -> None:
@@ -858,7 +1176,8 @@ class TaklerTuiApp(App):
         info = self._node_for_path(path)
         current_state = info.state if info is not None else None
         anchor = self._tree.anchor_for_cursor()
-        self.push_screen(
+        self._show_target_menu(
+            path,
             ForceStateMenu(
                 node_path=path,
                 current_state=current_state,
@@ -886,30 +1205,28 @@ class TaklerTuiApp(App):
         if path is None:
             return
 
+        identity = self._target_identity(path)
+
         def _do() -> None:
-            self._force_state_worker(path, state)
+            self._control_worker(
+                find_action("force_complete"),
+                "force",
+                path,
+                identity,
+                lambda p: self.service.force_state([p], state=state, recursive=False),
+                "green",
+                f"Force {state}: {path}",
+            )
 
         confirm(
             self,
             prompt=(
-                f"Force [b]{state}[/b] on [b]{path}[/b]?\n\n"
+                f"Force [b]{state}[/b] on [b]{escape(path)}[/b]?\n\n"
                 f"This is a destructive operation."
             ),
             on_yes=_do,
             title=f"Force {state}?",
         )
-
-    @work(thread=True, group="control")
-    def _force_state_worker(self, path: str, state: str) -> None:
-        try:
-            self.service.force_state([path], state=state, recursive=False)
-        except Exception as exc:  # pragma: no cover - network errors
-            self.call_from_thread(
-                self._set_status, f"Force {state} failed: {exc}", "bold red"
-            )
-            return
-        self.call_from_thread(self._set_status, f"Force {state}: {path}", "green")
-        self.call_from_thread(self.action_refresh)
 
     def action_free_dep(self) -> None:
         self._run_control(

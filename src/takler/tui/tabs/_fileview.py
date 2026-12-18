@@ -10,6 +10,7 @@ captures the common parts.
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -19,6 +20,13 @@ from textual import work
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Static
+
+
+def accepts_sample(widget, epoch) -> bool:
+    if widget._epoch != epoch:
+        return False
+    allowed = getattr(widget.app, "allow_file_read", None)
+    return allowed is None or allowed()
 
 
 class _FileViewTab(Vertical):
@@ -34,14 +42,22 @@ class _FileViewTab(Vertical):
 
     def __init__(self) -> None:
         super().__init__(id=self._TAB_ID)
-        self._title = Static("(no node selected)", classes="title")
+        self._epoch = 0
+        self._sample = Static("", classes="file-sample")
+        self._title = Static("(no node selected)", classes="title", markup=False)
         self._body = Static("", id=self._BODY_ID, expand=True)
 
     def compose(self) -> ComposeResult:
+        yield self._sample
         yield self._title
         yield self._body
 
     # -- Rendering primitives ---------------------------------------
+
+    def _begin_sample(self):
+        self._epoch += 1
+        self._sample.update("")
+        self._body.update("")
 
     def _show_empty(self) -> None:
         """No node selected."""
@@ -60,10 +76,10 @@ class _FileViewTab(Vertical):
         the pending read.
         """
         self._title.update(f"{node_path}: loading…")
-        self._read_file(node_path, path)
+        self._read_file(self._epoch, node_path, path)
 
     @work(thread=True, exclusive=True, group="fileview")
-    def _read_file(self, node_path: str, path: Path) -> None:
+    def _read_file(self, epoch: int, node_path: str, path: Path) -> None:
         text: Optional[str] = None
         error: Optional[str] = None
         if not path.exists():
@@ -73,15 +89,21 @@ class _FileViewTab(Vertical):
                 text = path.read_text(errors="replace")
             except OSError as exc:
                 error = f"read error: {exc}"
-        self.app.call_from_thread(self._apply_file, node_path, path, text, error)
+        self.app.call_from_thread(self._apply_file, epoch, node_path, path, text, error)
 
     def _apply_file(
         self,
+        epoch: int,
         node_path: str,
         path: Path,
         text: Optional[str],
         error: Optional[str],
     ) -> None:
+        if not accepts_sample(self, epoch):
+            return
+        self._sample.update(
+            Text(f"Local file · sampled {datetime.now():%H:%M:%S}", style="dim")
+        )
         self._title.update(f"{node_path}: {path}")
         if error is not None:
             self._body.update(Text(error, style="bold red"))

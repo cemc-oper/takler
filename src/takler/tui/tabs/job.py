@@ -19,7 +19,7 @@ from textual import work
 
 from ..show_parser import NodeInfo, ShowSnapshot
 from ._artifacts import artifact_prefix
-from ._fileview import _FileViewTab
+from ._fileview import _FileViewTab, accepts_sample
 
 
 class JobTab(_FileViewTab):
@@ -39,6 +39,7 @@ class JobTab(_FileViewTab):
         node: Optional[NodeInfo],
         snapshot: Optional[ShowSnapshot] = None,
     ) -> None:
+        self._begin_sample()
         if node is None:
             self._show_empty()
             return
@@ -61,7 +62,7 @@ class JobTab(_FileViewTab):
         # Picking the job file scans a directory (iterdir + stat), so do
         # it on a worker together with the read.
         self._title.update(f"{node.path}: loading…")
-        self._load_job(node.path, prefix)
+        self._load_job(self._epoch, node.path, prefix)
 
     def _show_no_job(self, node_path: str) -> None:
         self._show_message(
@@ -72,7 +73,7 @@ class JobTab(_FileViewTab):
         )
 
     @work(thread=True, exclusive=True, group="job")
-    def _load_job(self, node_path: str, prefix: Path) -> None:
+    def _load_job(self, epoch: int, node_path: str, prefix: Path) -> None:
         candidate = self._pick_job(prefix)
         text: Optional[str] = None
         error: Optional[str] = None
@@ -81,20 +82,25 @@ class JobTab(_FileViewTab):
                 text = candidate.read_text(errors="replace")
             except OSError as exc:
                 error = f"read error: {exc}"
-        self.app.call_from_thread(self._apply_job, node_path, candidate, text, error)
+        self.app.call_from_thread(
+            self._apply_job, epoch, node_path, candidate, text, error
+        )
 
     def _apply_job(
         self,
+        epoch: int,
         node_path: str,
         candidate: Optional[Path],
         text: Optional[str],
         error: Optional[str],
     ) -> None:
+        if not accepts_sample(self, epoch):
+            return
         if candidate is None:
             self._show_no_job(node_path)
             return
         # Reuse the shared renderer for the success / read-error path.
-        self._apply_file(node_path, candidate, text, error)
+        self._apply_file(epoch, node_path, candidate, text, error)
 
     @staticmethod
     def _pick_job(prefix: Path) -> Optional[Path]:

@@ -104,6 +104,13 @@ class TaklerTuiService:
         """Start an independent reader owned by the TUI's lifecycle."""
         return self._inner.open_monitor(scope_path=scope_path, on_update=on_update)
 
+    def forget_queries(self):
+        """Drop v1 cursors without waiting for an in-flight command lock."""
+        # Replace the holders so that a worker already decoding a v1 reply
+        # can only repopulate its own retired cursor.
+        self._inner.query_client = QueryClient(self._inner.transport)
+        self._root_query = QueryClient(self._inner.transport)
+
     def read_snapshot(
         self,
         *,

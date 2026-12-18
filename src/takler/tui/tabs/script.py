@@ -26,6 +26,7 @@ class ScriptTab(_FileViewTab):
         node: Optional[NodeInfo],
         snapshot: Optional[ShowSnapshot] = None,
     ) -> None:
+        self._begin_sample()
         if node is None:
             self._show_empty()
             return

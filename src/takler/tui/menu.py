@@ -221,7 +221,7 @@ class _AnchoredOptionMenu(ModalScreen[Optional[str]]):
     # -- Shared behaviour -------------------------------------------
 
     def compose(self) -> ComposeResult:
-        title = Static(self._menu_title(), id="menu-title")
+        title = Static(self._menu_title(), id="menu-title", markup=False)
         option_list = OptionList(*self._menu_options(), id="menu-options")
         with Vertical(id="menu-card"):
             yield title
