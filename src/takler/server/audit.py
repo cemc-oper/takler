@@ -1,14 +1,14 @@
 """Audit_Record schema and the Audit_Logger that writes it.
 
-Every Control_Command, every authentication rejection and every zombie
+Every Control_Command, monitor operation, authentication rejection and zombie
 disposition leaves exactly one structured line behind, so that "who changed
 what, when" is answerable after the fact from a single file. This module owns
 the two pieces that answer makes possible:
 
 * :class:`AuditRecord` -- the eight-key record of Requirement 11.5, and its
   ``to_json_line`` serialization;
-* :class:`AuditLogger` -- the single write path shared by the three record
-  points (Requirements 11.2, 11.3, 11.4), which the callers reach through
+* :class:`AuditLogger` -- the single write path shared by the record
+  points, which the callers reach through
   :meth:`AuditLogger.record`.
 
 Two properties shape the implementation.
@@ -39,8 +39,7 @@ that this module can pre-create it with owner-only permissions first
 and being tightened afterwards through a window in which the file is readable
 by everyone.
 
-The record points themselves live elsewhere: the command
-handler layer, the Auth_Interceptor and the Zombie_Detector each build an
+The command handlers, monitor, Auth_Interceptor and Zombie_Detector each build an
 :class:`AuditRecord` and hand it to one shared :class:`AuditLogger`.
 
 Requirements: 11.5, 11.6, 11.7, 11.8, 11.9, 11.11, 11.14, 11.15, 11.16.
@@ -63,6 +62,7 @@ __all__ = [
     "AUDIT_FILE_MODE",
     "DENIED_ERROR_CODE",
     "EVENT_CONTROL",
+    "EVENT_MONITOR",
     "EVENT_DENIED",
     "EVENT_ZOMBIE",
     "OUTCOME_DENIED",
@@ -79,10 +79,11 @@ __all__ = [
 ]
 
 
-#: The three ``event`` values (Requirement 11.6), one per record point. Spelled
+#: The ``event`` values, one per record point. Spelled
 #: out as constants so the record points and the tests asserting on them share
 #: one definition instead of repeating string literals.
 EVENT_CONTROL: str = "control"
+EVENT_MONITOR: str = "monitor"
 EVENT_DENIED: str = "denied"
 EVENT_ZOMBIE: str = "zombie"
 
@@ -215,7 +216,7 @@ class AuditRecord:
     """One audit trail entry: the eight keys of Requirement 11.5.
 
     Frozen because a record describes something that already happened. The
-    three record points build one, hand it to :meth:`AuditLogger.record` and
+    record points build one, hand it to :meth:`AuditLogger.record` and
     keep no reference; immutability makes it plain that nothing downstream can
     revise history.
 
@@ -232,7 +233,7 @@ class AuditRecord:
         timestamp: Local-time ISO 8601 string, normally from
             :func:`audit_timestamp` (Requirement 11.6).
         event: Which record point wrote this: :data:`EVENT_CONTROL`,
-            :data:`EVENT_DENIED` or :data:`EVENT_ZOMBIE` (Requirement 11.6).
+            :data:`EVENT_MONITOR`, :data:`EVENT_DENIED` or :data:`EVENT_ZOMBIE`.
         command: Short name of the RPC method, for example ``"requeue"``.
         user: The call's ``takler-user`` metadata value, or
             :data:`UNKNOWN_USER` when it carried none (Requirement 11.8).
@@ -297,7 +298,7 @@ class AuditLogger:
     must already have been handed to
     :func:`takler.logging.configure` for an audit sink to exist at all.
 
-    One instance is shared by the three record points, which is why it carries
+    One instance is shared by the record points, which is why it carries
     no per-command state.
     """
 

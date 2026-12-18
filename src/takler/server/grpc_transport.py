@@ -241,7 +241,26 @@ class GrpcTransport(
     async def Monitor(self, request, context):
         from takler.server.monitor import dispatch
 
-        return query_to_pb2(await dispatch(self.scheduler, request.json))
+        from takler.server.auth import AuthInterceptor
+
+        gate = next(
+            (
+                item.gate
+                for item in self.interceptors
+                if isinstance(item, AuthInterceptor)
+            ),
+            None,
+        )
+        return query_to_pb2(
+            await dispatch(
+                self.scheduler,
+                request.json,
+                gate=gate,
+                metadata=context.invocation_metadata() if context is not None else None,
+                peer=_peer_of(context),
+                audit=self.handlers.audit_logger,
+            )
+        )
 
     async def GetCapabilities(self, request, context):
         return await self._query(request, "capabilities_request")

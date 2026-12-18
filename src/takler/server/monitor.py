@@ -4,15 +4,28 @@ from __future__ import annotations
 
 import asyncio
 import hmac
-import time
 import secrets
+import time
 from dataclasses import dataclass, field
 
 from takler.protocol import monitor_v1 as wire
 from takler.protocol.monitor_v1 import decode, encode, failure
 from takler.protocol.wire import WireError
 from takler.serialization.version import StateVersion, VersionUnavailable
-from takler.server.monitor_facts import Observations
+from takler.server.audit import (
+    AuditRecord,
+    EVENT_MONITOR,
+    OUTCOME_ERROR,
+    OUTCOME_SUCCESS,
+    audit_timestamp,
+    audit_peer,
+)
+from takler.server.auth import (
+    QUERY_METHOD_PREFIX,
+    get_call_credentials,
+    sanitize_echoed_value,
+)
+from takler.server.monitor_facts import REASONS, Observations
 from takler.server.monitor_transfer import Budget, Builders, Transfer
 from takler.server.monitor_codec import BuildFailure
 from takler.server.monitor_changes import (
@@ -434,14 +447,105 @@ class MonitorService:
             self.observations = Observations()
 
 
-async def dispatch(scheduler, raw: bytes) -> bytes:
+def capabilities() -> wire.Supported:
+    return wire.Supported(
+        version=1,
+        op="supported",
+        field_groups=list(wire.FULL_DEFAULT_GROUPS),
+        explanations=list(REASONS),
+        page_bytes=wire.MAX_PAGE_BYTES,
+        page_nodes=wire.MAX_PAGE_NODES,
+        chunk_bytes=wire.MAX_CHUNK_BYTES,
+        field_bytes=wire.MAX_FIELD_BYTES,
+        batch_bytes=wire.MAX_BATCH_BYTES,
+        idle_seconds=wire.IDLE_SECONDS,
+        batch_seconds=wire.BATCH_SECONDS,
+    )
+
+
+def _audit(logger, peer, op, code):
+    if logger is None:
+        return
     try:
-        decode(raw, request=True)
-    except WireError as exc:
-        code = (
-            "unsupported_version"
-            if str(exc) == "unsupported_version"
-            else "invalid_request"
+        credentials = get_call_credentials()
+        logger.record(
+            AuditRecord(
+                timestamp=audit_timestamp(),
+                event=EVENT_MONITOR,
+                command="monitor_" + op,
+                user=sanitize_echoed_value(credentials.audit_user(), credentials),
+                peer=audit_peer(peer),
+                target=[],
+                outcome=OUTCOME_ERROR if code else OUTCOME_SUCCESS,
+                reason=code,
+                error_code=int(bool(code)),
+            )
         )
+    except Exception:
+        # Audit failures must not expose request values or change the reply.
+        pass
+
+
+async def _respond(service, request, gate, metadata, peer):
+    if service.query._closed:
+        return failure("stopped")
+    if isinstance(request, wire.Capabilities):
+        return capabilities()
+    if isinstance(request, wire.Open):
+        return service.open(request)
+    if isinstance(request, wire.Poll):
+        return service.poll(request)
+    if isinstance(request, wire.Chunk):
+        return service.chunk(request)
+    if isinstance(request, wire.Ack):
+        return service.ack(request)
+    if isinstance(request, wire.Close):
+        return service.shutdown(request)
+    if isinstance(request, wire.Page):
+        reply = await service.page(request)
+        if gate is not None and isinstance(reply, wire.Data):
+            # Credentials may have been revoked while the worker was busy.
+            method = QUERY_METHOD_PREFIX + "Monitor"
+            outcome = gate.authorize(method, metadata, peer=peer)
+            if outcome.rejection is not None:
+                service.discard(request.monitor_id, "permission_denied")
+                gate.refuse(method, outcome.credentials, outcome.rejection)
+                return failure("permission_denied")
+        return reply
+    return failure("invalid_request")
+
+
+async def dispatch(
+    scheduler, raw: bytes, *, gate=None, metadata=None, peer=None, audit=None
+) -> bytes:
+    """Both transports apply their operator gate before entering this method."""
+    op = "invalid"
+    code = "internal_error"
+    try:
+        try:
+            request = decode(raw, request=True)
+        except WireError as exc:
+            code = (
+                "unsupported_version"
+                if str(exc) == "unsupported_version"
+                else "invalid_request"
+            )
+            return encode(failure(code))
+        op = request.op
+        async with asyncio.timeout(wire.REQUEST_SECONDS):
+            reply = await _respond(
+                scheduler.query_service.monitors, request, gate, metadata, peer
+            )
+        data = encode(reply)
+        code = reply.code if isinstance(reply, wire.Error) else None
+        return data
+    except asyncio.CancelledError:
+        code = "cancelled"
+        raise
+    except TimeoutError:
+        code = "cancelled"
         return encode(failure(code))
-    return encode(failure("unsupported_capability"))
+    except Exception:
+        return encode(failure("internal_error"))
+    finally:
+        _audit(audit, peer, op, code)

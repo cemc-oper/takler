@@ -12,15 +12,15 @@ from takler.server.protocol.query_adapter import query_to_pb2
 from tests.full_snapshot_fixtures import _service
 
 
-def test_monitor_is_operator_only_even_before_routing(tmp_path, monkeypatch):
+def test_monitor_is_operator_only_before_document_parsing(tmp_path, monkeypatch):
     from takler.server import monitor
 
     calls = []
     original = monitor.dispatch
 
-    async def recorded(scheduler, raw):
+    async def recorded(scheduler, raw, **kwargs):
         calls.append(True)
-        return await original(scheduler, raw)
+        return await original(scheduler, raw, **kwargs)
 
     monkeypatch.setattr(monitor, "dispatch", recorded)
     secrets = tmp_path / "secrets"
@@ -48,20 +48,20 @@ def test_monitor_is_operator_only_even_before_routing(tmp_path, monkeypatch):
             assert not calls
             headers = {"takler-secret": "operator-test", "takler-user": "alice"}
             for document, code in [
-                ({"version": 1, "op": "capabilities"}, "unsupported_capability"),
+                ({"version": 1, "op": "capabilities"}, None),
                 ({"version": 1, "op": "invalid"}, "invalid_request"),
                 ({"version": 2, "op": "capabilities"}, "unsupported_version"),
             ]:
                 response = await client.post(route, headers=headers, json=document)
                 assert response.status_code == 200
-                assert m.decode(response.content, request=False) == m.failure(code)
+                assert m.decode(response.content, request=False) == (
+                    m.failure(code) if code else monitor.capabilities()
+                )
             assert len(calls) == 3
         response = await GrpcTransport(scheduler).Monitor(
             query_to_pb2(b'{"version":1,"op":"capabilities"}'), None
         )
-        assert m.decode(response.json, request=False) == m.failure(
-            "unsupported_capability"
-        )
+        assert m.decode(response.json, request=False) == monitor.capabilities()
         assert scheduler.query_changes.revision == 1
         scheduler.query_service.close()
 

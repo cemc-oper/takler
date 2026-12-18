@@ -52,6 +52,7 @@ with gRPC and pass through the same operator gate before document parsing.
 
 from __future__ import annotations
 
+import asyncio
 import socket
 import json
 from typing import Callable, Dict, Optional
@@ -312,8 +313,33 @@ def create_app(
                 else None
             )
             try:
-                data = await dispatch(handlers.scheduler, bytes(raw))
-                return Response(data, media_type="application/json")
+
+                async def disconnected():
+                    while (await request.receive())["type"] != "http.disconnect":
+                        pass
+
+                work = asyncio.create_task(
+                    dispatch(
+                        handlers.scheduler,
+                        bytes(raw),
+                        gate=gate,
+                        metadata=request.headers.items(),
+                        peer=_peer_of(request),
+                        audit=handlers.audit_logger,
+                    )
+                )
+                watch = asyncio.create_task(disconnected())
+                try:
+                    done, _ = await asyncio.wait(
+                        (work, watch), return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if work not in done:
+                        return Response(status_code=499)
+                    return Response(work.result(), media_type="application/json")
+                finally:
+                    watch.cancel()
+                    work.cancel()
+                    await asyncio.gather(work, watch, return_exceptions=True)
             finally:
                 if token is not None:
                     reset_call_credentials(token)
