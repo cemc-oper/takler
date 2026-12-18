@@ -6,9 +6,9 @@ including inherited paths, is deferred to the transfer worker.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from takler.protocol.monitor_v1 import Selection
+from takler.protocol.monitor_v1 import MAX_PENDING_KEYS, Selection
 from takler.serialization.version import StateVersion
 
 
@@ -63,22 +63,61 @@ def affected(selection, old, version, hints):
         )
 
 
-def collect(pending, selection, old: StateVersion, version: StateVersion, hints):
-    for path, subtree in affected(selection, old, version, hints):
-        existing = pending.get(path)
-        if existing is not None:
-            if subtree and not existing.subtree:
-                pending[path] = Change(existing.before, True)
-            continue
-        before = old.node(path).public_identity if path in old.index else None
-        pending[path] = Change(before, subtree)
+MAX_PENDING_BYTES = 16 * 1024 * 1024
+MAX_TOTAL_PENDING_BYTES = 64 * 1024 * 1024
+
+
+class PendingOverflow(RuntimeError):
+    """This reader must obtain a new baseline."""
+
+
+@dataclass(slots=True)
+class Pending:
+    max_keys: int = MAX_PENDING_KEYS
+    max_bytes: int = MAX_PENDING_BYTES
+    size: int = 0
+    changes: dict[str, Change] = field(default_factory=dict)
+
+    def __contains__(self, path):
+        return path in self.changes
+
+    def __len__(self):
+        return len(self.changes)
+
+    def clear(self):
+        self.changes.clear()
+        self.size = 0
+
+    def successor(self):
+        return Pending(self.max_keys, self.max_bytes)
+
+    def collect(
+        self, selection, old: StateVersion, version: StateVersion, hints, available
+    ):
+        for path, subtree in affected(selection, old, version, hints):
+            existing = self.changes.get(path)
+            if existing is not None:
+                if subtree and not existing.subtree:
+                    self.changes[path] = Change(existing.before, True)
+                continue
+            if len(self.changes) >= self.max_keys:
+                raise PendingOverflow("pending_keys")
+            before = old.node(path).public_identity if path in old.index else None
+            # Include a per-key allowance for the mapping, object and strings.
+            cost = 384 + len(path.encode())
+            if before:
+                cost += sum(len(value.encode()) for value in before if value)
+            if self.size + cost > min(available, self.max_bytes):
+                raise PendingOverflow("pending_bytes")
+            self.changes[path] = Change(before, subtree)
+            self.size += cost
 
 
 def operations(pending, selection: Selection, version: StateVersion):
     """Return deletion roots first and replacement rows in target preorder."""
     roots = set()
     paths = set()
-    for path, change in sorted(pending.items(), key=lambda item: len(item[0])):
+    for path, change in sorted(pending.changes.items(), key=lambda item: len(item[0])):
         parent = path
         while parent != "/":
             parent = parent.rsplit("/", 1)[0] or "/"

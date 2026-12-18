@@ -10,13 +10,18 @@ from takler.protocol import monitor_v1 as wire
 from takler.protocol.monitor_v1 import decode, encode, failure
 from takler.protocol.wire import WireError
 from takler.serialization.version import StateVersion, VersionUnavailable
-from takler.server.monitor_changes import Change, collect
+from takler.server.monitor_changes import (
+    MAX_TOTAL_PENDING_BYTES,
+    Pending,
+    PendingOverflow,
+)
 
 
 @dataclass(slots=True)
 class Transfer:
     header: wire.Batch
     version: StateVersion = field(repr=False)
+    delta: Pending | None = None
 
 
 @dataclass(slots=True)
@@ -26,8 +31,18 @@ class Reader:
     selection: wire.Selection
     latest: wire.Position
     current: Transfer | None
-    pending: dict[str, Change] = field(default_factory=dict)
+    pending: Pending = field(default_factory=Pending)
+    installed: wire.Position | None = None
     failure: str | None = None
+
+    def invalidate(self, reason):
+        self.failure = reason
+        self.current = None
+        self.pending.clear()
+
+    def advance(self):
+        self.installed = self.current.header.target
+        self.current = None
 
 
 class MonitorService:
@@ -137,17 +152,59 @@ class MonitorService:
                 or version.state_version != self.query.scheduler.query_changes.revision
                 or version.state_version <= reader.latest.tree
             ):
-                reader.failure = "history_lost"
-                reader.current = None
-                reader.pending.clear()
+                reader.invalidate("history_lost")
                 continue
             if reader.selection.scope_path not in version.index:
-                reader.failure = "scope_missing"
-                reader.current = None
-                reader.pending.clear()
+                reader.invalidate("scope_missing")
                 continue
-            collect(reader.pending, reader.selection, previous, version, hints)
+            self._collect(reader, previous, version, hints)
+
+    def _collect(self, reader, previous, version, hints):
+        available = MAX_TOTAL_PENDING_BYTES - sum(
+            r.pending.size for r in self.readers.values() if r is not reader
+        )
+        try:
+            reader.pending.collect(
+                reader.selection, previous, version, hints, available
+            )
             reader.latest = self._position(version)
+        except PendingOverflow as exc:
+            reader.invalidate(str(exc))
+
+    def poll(self, request: wire.Poll) -> wire.Batch | wire.Unchanged | wire.Error:
+        """Swap the collection at W. No writer can add X to a frozen batch."""
+        reader = self.find(request)
+        if isinstance(reader, wire.Error):
+            return reader
+        if request.position != reader.installed:
+            return wire.failure("conflict")
+        if reader.current is not None:
+            return reader.current.header
+        try:
+            version = self.store.pin_query()
+        except VersionUnavailable:
+            return wire.failure(reader.failure or "not_ready")
+        if reader.failure:
+            return wire.failure(reader.failure)
+        if version is not self.published or reader.latest != self._position(version):
+            reader.invalidate("history_lost")
+            return wire.failure("history_lost")
+        if reader.latest == request.position:
+            return wire.Unchanged(
+                **request.address(), op="unchanged", position=reader.latest
+            )
+        header = wire.Batch(
+            **request.address(),
+            op="batch",
+            batch_id=secrets.token_urlsafe(24),
+            cursor=secrets.token_urlsafe(24),
+            source=request.position,
+            target=reader.latest,
+            as_of=version.as_of.replace("+00:00", "Z"),
+        )
+        reader.current = Transfer(header, version, reader.pending)
+        reader.pending = reader.pending.successor()
+        return header
 
     def discard(self, monitor_id):
         reader = self.readers.pop(monitor_id, None)
