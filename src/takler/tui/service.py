@@ -1,8 +1,8 @@
 """Thin wrapper around :class:`~takler.client.TaklerServiceClient`.
 
 The CLI service client prints to stdout and creates / closes a connection on
-every call. The TUI keeps one connection for compact summary and selected
-detail reads, so this module returns structured query results.
+every call. The TUI uses a dedicated monitor connection. Commands and compatibility
+queries share a separate connection and return structured results.
 
 Everything on the wire goes through the client's
 :class:`~takler.client.transport.ClientTransport` abstraction (M3 task 8):
@@ -21,13 +21,23 @@ from typing import Callable, List, Optional, Tuple, Union
 
 from takler.client.service_client import TaklerServiceClient
 from takler.client.query_client import QueryClient
-from takler.exceptions import QueryResponseError
+from takler.exceptions import InvalidRequestError, QueryResponseError
 from takler.logging import get_logger
 from takler.protocol.commands import Command
+from takler.protocol.error_code import error_name_for_code
 from takler.server.connect_config import ConnectConfig
 
 
 logger = get_logger("tui.service")
+
+
+class _TuiClient(TaklerServiceClient):
+    @staticmethod
+    def _print_response(response) -> None:
+        # Leave the terminal entirely to Textual. A rejected control must
+        # reach the worker as an error, even when transport delivery succeeded.
+        if response.flag:
+            raise InvalidRequestError(error_name_for_code(response.flag))
 
 
 class TaklerTuiService:
@@ -44,11 +54,12 @@ class TaklerTuiService:
         transport_name: Optional[str] = None,
         connect_config: Optional[ConnectConfig] = None,
     ):
-        self._inner = TaklerServiceClient(
+        self._inner = _TuiClient(
             host=host,
             port=port,
             connect_config=connect_config,
             transport_name=transport_name,
+            retry_window=0,
         )
         self._connected = False
         self._query_lock = RLock()
@@ -67,16 +78,18 @@ class TaklerTuiService:
         return self._inner.listen_address
 
     def _ensure_open(self) -> None:
-        if not self._connected:
-            self._inner.start()
-            self._connected = True
+        with self._query_lock:
+            if not self._connected:
+                self._inner.start()
+                self._connected = True
 
     def close(self) -> None:
-        if self._connected:
-            try:
-                self._inner.shutdown()
-            finally:
-                self._connected = False
+        with self._query_lock:
+            if self._connected:
+                try:
+                    self._inner.shutdown()
+                finally:
+                    self._connected = False
 
     def __enter__(self) -> "TaklerTuiService":
         self._ensure_open()
@@ -86,6 +99,10 @@ class TaklerTuiService:
         self.close()
 
     # -- Queries -----------------------------------------------------
+
+    def open_monitor(self, *, scope_path: str = "/", on_update=None):
+        """Start an independent reader owned by the TUI's lifecycle."""
+        return self._inner.open_monitor(scope_path=scope_path, on_update=on_update)
 
     def read_snapshot(
         self,

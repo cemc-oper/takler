@@ -82,7 +82,12 @@ def main(
     ),
     scope: str = typer.Option("/", "--scope", help="initial query subtree path"),
 ) -> None:
-    """Launch the TUI."""
+    """Monitor the selected public tree continuously.
+
+    Turn auto off to release the reader and keep a stale view. Use r for a
+    one-shot refresh. Turning auto on opens a new baseline. Legacy services
+    show a separately labelled summary and selected details.
+    """
     resolved_host, resolved_port, transport_name, connect_config = _resolve(
         connect_file, host, port
     )

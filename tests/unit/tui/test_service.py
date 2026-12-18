@@ -88,7 +88,7 @@ class FakeInnerClient:
 
 @pytest.fixture
 def service(monkeypatch) -> TaklerTuiService:
-    monkeypatch.setattr(service_module, "TaklerServiceClient", FakeInnerClient)
+    monkeypatch.setattr(service_module, "_TuiClient", FakeInnerClient)
     return TaklerTuiService(host="fake-host", port=33083)
 
 
@@ -203,3 +203,12 @@ def test_context_manager_opens_and_closes(service: TaklerTuiService) -> None:
         assert service._inner.started == 1
     assert service._inner.shutdowns == 1
     assert service._connected is False
+
+
+def test_control_outcomes_do_not_write_over_the_terminal(capsys):
+    from takler.exceptions import InvalidRequestError
+
+    service_module._TuiClient._print_response(SimpleNamespace(flag=0))
+    with pytest.raises(InvalidRequestError):
+        service_module._TuiClient._print_response(SimpleNamespace(flag=1))
+    assert capsys.readouterr().out == ""

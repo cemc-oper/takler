@@ -146,23 +146,28 @@ class NodeTree(Tree[str]):
 
     QUERY_CHILD_BATCH = 256
 
+    def clear_query(self) -> None:
+        """Forget all rows and any cached attribute or selection pointers."""
+        self.clear()
+        self._path_nodes.clear()
+        self._query_loaded.clear()
+        self._query_attr_nodes.clear()
+        self._query_view = None
+        self._query_root_loaded = 0
+
     def rebuild_query(self, view: QueryTuiView) -> None:
         """Replace the compact view and recreate only expanded tree rows."""
         expanded = self._expanded_paths()
         cursor = self._cursor_path()
         loaded = self._query_loaded.copy()
         root_loaded = self._query_root_loaded
-        self.clear()
-        self._path_nodes.clear()
-        self._query_loaded.clear()
-        self._query_attr_nodes.clear()
-        self._query_root_loaded = 0
+        self.clear_query()
         self._query_view = view
         target = min(max(root_loaded, self.QUERY_CHILD_BATCH), len(view.roots))
         while self._query_root_loaded < target:
             self._load_query_roots()
-        for path in view.query.ordered_paths:
-            if path in expanded and path in self._path_nodes:
+        for path in sorted(expanded, key=lambda p: p.count("/")):
+            if path in self._path_nodes:
                 node = self._path_nodes[path]
                 target = min(
                     loaded.get(path, self.QUERY_CHILD_BATCH),
@@ -325,6 +330,9 @@ class NodeTree(Tree[str]):
             view.roots
         ):
             self._load_query_roots()
+        if path == view.query.scope_path:
+            self.select_path(path)
+            return
         parent = path.rsplit("/", 1)[0] or "/"
         chain: list[str] = []
         while parent != "/" and parent != view.query.scope_path:

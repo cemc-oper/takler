@@ -153,6 +153,7 @@ class Toolbar(Horizontal):
         )
         self._countdown_elapsed: int = 0
         self._countdown_timer = None
+        self._continuous = False
         # Auto-refresh on/off switch.
         self._auto_refresh_enabled: bool = True
         self._auto_switch: Switch = Switch(
@@ -214,6 +215,16 @@ class Toolbar(Horizontal):
 
     # -- Auto-refresh countdown -------------------------------------
 
+    def set_continuous(self, enabled: bool) -> None:
+        """The monitor polls independently of this legacy countdown."""
+        self._continuous = enabled
+        self.query_one("#toolbar-countdown").display = not enabled
+        self._auto_switch.tooltip = (
+            "Pause live updates and release the reader. Refresh once with r."
+            if enabled
+            else "Toggle auto-refresh"
+        )
+
     def _tick_countdown(self) -> None:
         """Advance the countdown once per second; request refresh when full.
 
@@ -221,7 +232,7 @@ class Toolbar(Horizontal):
         already running so the bar doesn't race ahead of an in-flight
         request.
         """
-        if not self._auto_refresh_enabled:
+        if self._continuous or not self._auto_refresh_enabled:
             return
         if self._refresh_in_progress():
             return
@@ -247,7 +258,7 @@ class Toolbar(Horizontal):
 
     def set_bunch(self, name: Optional[str]) -> None:
         if name:
-            self._bunch_label.update(Text.from_markup(f"[b]bunch:[/b] {name}"))
+            self._bunch_label.update(Text.assemble(("bunch: ", "bold"), name))
         else:
             self._bunch_label.update("")
 

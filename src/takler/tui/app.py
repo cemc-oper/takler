@@ -1,8 +1,8 @@
 """Main Textual application for the takler TUI.
 
 The app owns :class:`~takler.tui.service.TaklerTuiService`, runs background
-summary refreshes, deltas, and selected-node detail reads, and routes the
-resulting compact view into the tree, tabs, and toolbar. It also dispatches
+monitoring or compatibility reads, and projects each installed view into
+the tree, tabs, and toolbar. It also dispatches
 server control actions.
 
 The visible pieces live in dedicated widgets:
@@ -21,6 +21,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable, Dict, Optional
 
+from rich.text import Text
 from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -29,6 +30,7 @@ from textual.geometry import Offset
 from textual.widgets import (
     Footer,
     Header,
+    Static,
     TabbedContent,
     TabPane,
 )
@@ -43,6 +45,7 @@ from .menu import (
     confirm,
     find_action,
 )
+from .monitor import LiveReader, MonitorTuiView, describe
 from .query_view import QueryTuiView
 from .service import TaklerTuiService
 from .show_parser import NodeInfo, ShowSnapshot
@@ -72,8 +75,8 @@ def _build_bindings() -> list[Binding]:
 class TaklerTuiApp(App):
     """A read-only-by-default TUI client for a takler server.
 
-    On first mount the app pulls the bunch state once. Afterwards refresh
-    is **manual**: press ``r`` or trigger a control action (which also
+    The monitor runs continuously unless paused. For an extra check
+    press ``r`` or trigger a control action (which also
     refreshes after success). Right-click a tree node (or press ``m``)
     for the per-node menu.
 
@@ -105,6 +108,12 @@ class TaklerTuiApp(App):
         border-right: tall $primary;
     }
 
+    #monitor-line {
+        height: 1;
+        padding: 0 1;
+        background: $panel;
+    }
+
     #tabs-pane {
         width: 1fr;
     }
@@ -120,6 +129,15 @@ class TaklerTuiApp(App):
         super().__init__()
         self.service = service
         self._scope_path = scope_path
+        self._live = (
+            LiveReader(service)
+            if callable(getattr(service, "open_monitor", None))
+            else None
+        )
+        self._monitor_line = Static("Monitor opening", id="monitor-line", markup=False)
+        self._monitor_status = None
+        self._legacy = False
+        self._exiting = False
         self._snapshot: Optional[ShowSnapshot | QueryTuiView] = None
         self._refresh_seq = 0
         self._detail_seq = 0
@@ -152,6 +170,7 @@ class TaklerTuiApp(App):
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
         yield self._toolbar
+        yield self._monitor_line
         with Horizontal(id="main"):
             with Vertical(id="tree-pane"):
                 yield self._tree
@@ -173,6 +192,10 @@ class TaklerTuiApp(App):
     def on_mount(self) -> None:
         # Task-only tabs start hidden until a Task is selected.
         self._update_tab_visibility(None)
+        self._monitor_line.display = self._live is not None
+        if self._live:
+            self._toolbar.set_continuous(True)
+            self.set_interval(0.05, self._poll_monitor)
         self.title = "takler tui"
         self.sub_title = self.service.listen_address
         # Defer the first refresh so the screen finishes mounting before
@@ -210,6 +233,10 @@ class TaklerTuiApp(App):
         self, event: Toolbar.AutoRefreshToggled
     ) -> None:
         event.stop()
+        if self._live and not self._legacy:
+            self._live.pause(not event.enabled)
+            self._status_bar.set_stale(True)
+            return
         if event.enabled:
             self._set_status("auto-refresh on", style="green")
         else:
@@ -220,16 +247,89 @@ class TaklerTuiApp(App):
     def action_refresh(self, *, force_snapshot: bool = False) -> None:
         """Kick off a background refresh.
 
-        QueryDocument pagination and compact-view construction run on a worker
-        thread so the UI stays responsive. Results are applied on the main
-        thread via :meth:`_apply_snapshot`.
+        The live reader coalesces requests. For a legacy service, background
+        pagination returns the compact view to the main thread via :meth:`_apply_snapshot`.
 
         Resets the auto-refresh countdown so a manual refresh also
         restarts the timer.
         """
+        if self._exiting:
+            return
         self._toolbar.reset_countdown()
+        if self._live and not self._legacy:
+            if self._live.scope != self._scope_path:
+                selected = self._selected_path
+                self._clear_monitor()
+                self._selected_path = selected
+                self._monitor_line.update("Monitor opening")
+            self._live.refresh(self._scope_path)
+            return
         self._refresh_seq += 1
         self._refresh_worker(self._refresh_seq, self._scope_path, force_snapshot)
+
+    def _clear_monitor(self) -> None:
+        self._refresh_seq += 1
+        self._detail_seq += 1
+        self._snapshot = self._selected_path = None
+        self._tree.clear_query()
+        self._toolbar.set_bunch(None)
+        self._toolbar.set_refreshed(None)
+        self._status_bar.set_service(None)
+        self._status_bar.set_stale(True)
+        self._status_bar.set_message("")
+        self._render_tabs(None)
+        for tab in self._tab_by_pane.values():
+            tab.show_node(None, None)
+
+    def _poll_monitor(self) -> None:
+        """Sample one status/view pair. Network pagination never waits for drawing."""
+        if self._exiting or self._legacy:
+            return
+        update = self._live.poll()
+        if update is None:
+            return
+        status, view = update
+        self._monitor_status = status
+        if status.legacy:
+            self._legacy = True
+            self._clear_monitor()
+            self._monitor_line.update(
+                Text(
+                    "Legacy service · summary and selected detail only", style="yellow"
+                )
+            )
+            self._toolbar.set_continuous(False)
+            self.action_refresh()
+            return
+        if view is None and self._snapshot is not None:
+            self._clear_monitor()
+        elif view is not None and view.scope_path == self._scope_path:
+            current = self._snapshot
+            if not isinstance(current, MonitorTuiView) or current.query is not view:
+                self._install_monitor(view, status.installations)
+        self._monitor_line.update(
+            Text(describe(status), style="yellow" if status.stale else "")
+        )
+        self._status_bar.set_stale(status.stale or self._live.paused)
+
+    def _install_monitor(self, view, installation: int) -> None:
+        current = self._snapshot
+        if not isinstance(current, MonitorTuiView) or not current.consecutive(
+            view, installation
+        ):
+            self._apply_snapshot(MonitorTuiView(view, installation))
+            return
+        old_service = current.service
+        current.advance(view, installation)
+        self._tree.apply_query_delta(current, view.changed_paths, ())
+        if old_service != current.service:
+            self._status_bar.set_service(current.service)
+        if self._selected_path and (
+            self._selected_path in view.changed_paths or old_service != current.service
+        ):
+            self._render_tabs(current.get(self._selected_path))
+            self._request_detail(self._selected_path)
+        self._toolbar.set_refreshed(datetime.now())
 
     @work(thread=True, exclusive=True, group="refresh")
     def _refresh_worker(
@@ -387,6 +487,9 @@ class TaklerTuiApp(App):
         if not isinstance(view, QueryTuiView):
             return
         self._detail_seq += 1
+        if isinstance(view, MonitorTuiView):
+            self._tree.update_query_detail(path)
+            return
         self._detail_worker(view, path, self._detail_seq)
 
     @work(thread=True, exclusive=True, group="detail")
@@ -816,5 +919,13 @@ class TaklerTuiApp(App):
 
     # -- Lifecycle --------------------------------------------------
 
-    def on_unmount(self) -> None:
-        self.service.close()
+    async def on_unmount(self) -> None:
+        self._exiting = True
+        self._refresh_seq += 1
+        self._detail_seq += 1
+        try:
+            if self._live:
+                await self._live.close()
+        finally:
+            self._snapshot = self._current_node = None
+            self.service.close()
