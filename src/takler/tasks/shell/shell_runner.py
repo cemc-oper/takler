@@ -10,6 +10,7 @@ then triggers the caller supplied state change.
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar
 import os
 import signal
 import warnings
@@ -26,6 +27,10 @@ logger = get_logger("tasks.shell")
 
 OnFailure = Callable[[BaseException], None]
 OnSkipped = Callable[[], None]
+
+# Keep run_process's existing call signature for custom process adapters.
+# Only an actual process handle constitutes evidence of a successful spawn.
+_process_started = ContextVar("takler_process_started", default=None)
 
 # These limits cover all ShellRunner instances on one event loop. A submitted
 # command owns one pending slot until its callback has run, including time spent
@@ -132,6 +137,8 @@ async def run_process(command, *, stdout=DEVNULL, stderr=DEVNULL):
         *command, stdout=stdout, stderr=stderr, start_new_session=True
     )
     try:
+        if (started := _process_started.get()) is not None:
+            started()
         returncode = await process.wait()
     except BaseException:
         # A timeout only says the reply is unknown. Kill the local wrapper and
@@ -158,6 +165,7 @@ class ShellRunner:
         self._timing = None
         self._owner = None
         self._identity = (None, None)
+        self._observe = None
         self._job_password = job_password
         # Strong references to the in-flight job tasks. Without this set the
         # event loop only keeps a weak reference, and a task may be collected
@@ -265,12 +273,23 @@ class ShellRunner:
                                 *self._identity,
                                 value=budget.running,
                             )
-                        async with asyncio.timeout(COMMAND_TIMEOUT_SECONDS):
-                            await run_process(
-                                ["/bin/sh", "-c", command],
-                                stdout=DEVNULL,
-                                stderr=DEVNULL,
-                            )
+
+                        def started():
+                            if self._observe is not None:
+                                self._observe("spawned")
+
+                        marker = _process_started.set(started)
+                        try:
+                            async with asyncio.timeout(COMMAND_TIMEOUT_SECONDS):
+                                await run_process(
+                                    ["/bin/sh", "-c", command],
+                                    stdout=DEVNULL,
+                                    stderr=DEVNULL,
+                                )
+                        finally:
+                            _process_started.reset(marker)
+                        if self._observe is not None:
+                            self._observe("command_succeeded")
                     finally:
                         budget.running -= 1
                         if self._timing is not None:

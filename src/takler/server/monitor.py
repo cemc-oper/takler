@@ -10,6 +10,7 @@ from takler.protocol import monitor_v1 as wire
 from takler.protocol.monitor_v1 import decode, encode, failure
 from takler.protocol.wire import WireError
 from takler.serialization.version import StateVersion, VersionUnavailable
+from takler.server.monitor_facts import Evidence, Observations
 from takler.server.monitor_changes import (
     MAX_TOTAL_PENDING_BYTES,
     Pending,
@@ -21,6 +22,7 @@ from takler.server.monitor_changes import (
 class Transfer:
     header: wire.Batch
     version: StateVersion = field(repr=False)
+    evidence: Evidence = field(repr=False)
     delta: Pending | None = None
 
 
@@ -52,7 +54,7 @@ class MonitorService:
         self.query = query
         self.readers: dict[str, Reader] = {}
         self.requests: dict[tuple[str, str], str] = {}
-        self.observation = 0
+        self.observations = Observations()
         self.published: StateVersion | None = None
 
     @property
@@ -60,7 +62,38 @@ class MonitorService:
         return self.query.scheduler.version_store
 
     def _position(self, version):
-        return wire.Position(tree=version.state_version, observation=self.observation)
+        return wire.Position(
+            tree=version.state_version, observation=self.observations.sequence
+        )
+
+    def record(self, path, reason, completion=None, identity=None):
+        if not self.query._closed:
+            current = self.store.current
+            if identity is None and current is not None and path in current.index:
+                node = current.node(path)
+                identity = (node.identity, *node.public_identity)
+            self.observations.note(path, reason, completion, identity)
+            if (
+                not self.query.scheduler._writing
+                and not self.query.scheduler.core_backend.tree.core.pending()
+            ):
+                self.finish()
+
+    def finish(self):
+        """A capacity or executor fact can change without a tree transaction."""
+        if not self.observations.staged or not self.store.ready:
+            return
+        version = self.store.current
+        if (
+            self.store.transaction_open()
+            or version.state_version != self.query.scheduler.query_changes.revision
+        ):
+            return
+        hints = self.observations.commit(version)
+        if hints:
+            for reader in self.readers.values():
+                if not reader.failure:
+                    self._collect(reader, version, version, hints)
 
     def open(self, request: wire.Open) -> wire.Batch | wire.Error:
         """Reserve V and subscribe to its successor without yielding to a write."""
@@ -95,6 +128,7 @@ class MonitorService:
             return wire.failure("not_ready")
         if version.state_version != self.query.scheduler.query_changes.revision:
             return wire.failure("history_lost")
+        self.finish()
         selection = request.selection.model_copy(deep=True)
         if selection.scope_path not in version.index:
             return wire.failure("scope_missing")
@@ -116,7 +150,7 @@ class MonitorService:
             request.request_id,
             selection,
             header.target,
-            Transfer(header, version),
+            Transfer(header, version, self.observations.current),
         )
         self.requests[key] = session
         self.published = version
@@ -142,6 +176,8 @@ class MonitorService:
     def publish(self, version, hints):
         """Never publish a proposed root, or the old root under a new number."""
         previous, self.published = self.published, version
+        if version is not None and (facts := self.observations.commit(version)):
+            hints = {**facts, **hints}
         for reader in self.readers.values():
             if reader.failure:
                 continue
@@ -186,6 +222,9 @@ class MonitorService:
             return wire.failure(reader.failure or "not_ready")
         if reader.failure:
             return wire.failure(reader.failure)
+        self.finish()
+        if reader.failure:
+            return wire.failure(reader.failure)
         if version is not self.published or reader.latest != self._position(version):
             reader.invalidate("history_lost")
             return wire.failure("history_lost")
@@ -202,7 +241,9 @@ class MonitorService:
             target=reader.latest,
             as_of=version.as_of.replace("+00:00", "Z"),
         )
-        reader.current = Transfer(header, version, reader.pending)
+        reader.current = Transfer(
+            header, version, self.observations.current, reader.pending
+        )
         reader.pending = reader.pending.successor()
         return header
 
@@ -220,6 +261,8 @@ class MonitorService:
     def close(self):
         for monitor_id in tuple(self.readers):
             self.discard(monitor_id)
+        if self.query._closed:
+            self.observations = Observations()
 
 
 async def dispatch(scheduler, raw: bytes) -> bytes:

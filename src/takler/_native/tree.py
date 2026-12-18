@@ -206,6 +206,16 @@ class Reference:
         if "_submission_token" in vars(task) and kind != "init":
             task._submission_token = None
         tree.publish()
+        if kind == "init" and tree.observe is not None:
+            tree.observe(
+                task.node_path,
+                "init",
+                identity=(
+                    task._version_identity,
+                    task.definition_generation,
+                    task.attempt_id,
+                ),
+            )
         return True
 
     def resolve(self):
@@ -241,6 +251,7 @@ class LiveTree:
             raise ValueError("Bunch already has an owner")
         self.bunch = bunch
         self.timing = None
+        self.observe = None
         self._automatic = None
         self.on_schedule = None
         self.closed = False
@@ -433,7 +444,13 @@ class LiveTree:
         node = self.nodes[index]
         if self.timing is not None:
             self.timing.counts["retry_visits"] += 1
-        if uses_builtin_submit(node) and self.core.candidate_ready(index):
+        if not uses_builtin_submit(node):
+            return
+        if self.observe is not None:
+            self.observe(node.node_path, None)
+        ready = self.core.candidate_ready(index)
+        self._checks(self.core)
+        if ready:
             if self.timing is not None:
                 self.timing.mark("retry", node.node_path)
             self._submit(self.core, node, False, budget)
@@ -446,6 +463,8 @@ class LiveTree:
             if capacity is not None and uses_builtin_submit(node):
                 slot = capacity.try_reserve()
                 if slot is None:
+                    if self.observe is not None:
+                        self.observe(node.node_path, "local_capacity")
                     if (defer := getattr(capacity, "defer", None)) is not None:
                         defer(node)
                     elif self.timing is not None:
@@ -472,6 +491,11 @@ class LiveTree:
             core.release(ref.index, 0, True)
             self.publish()
 
+    def _checks(self, core):
+        if self.observe is not None:
+            for path, reason, completion in core.observations():
+                self.observe(path, reason or "checked", completion)
+
     def steps(self, flow, budget, capacity=None):
         """Yield consumed child slots, stopping at each synchronous host effect."""
         core = self.flush()
@@ -488,6 +512,7 @@ class LiveTree:
                     capacity is None or capacity.available,
                 )
             finally:
+                self._checks(core)
                 if detail:
                     timing.counts["visit_ns"] += timing.now() - start
                 self.publish()

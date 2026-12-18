@@ -171,6 +171,7 @@ pub struct Engine {
     pending: Option<dispatch::Pending>,
     outer_actions: Vec<dispatch::Pending>,
     incomplete_claims: bool,
+    observations: Option<Vec<schedule::Check>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,6 +263,7 @@ impl Engine {
             round: None,
             pending: None,
             outer_actions: vec![],
+            observations: None,
             incomplete_claims: false,
         };
         for (number, flow) in flows.into_iter().enumerate() {

@@ -486,6 +486,7 @@ impl LiveCore {
         py.detach(|| {
             let s = &mut *self.state()?;
             s.calls += 1;
+            s.engine.start_checks();
             let (progress, host) = s
                 .engine
                 .visit_available(
@@ -516,9 +517,14 @@ impl LiveCore {
         })
     }
 
+    fn observations(&self) -> PyResult<Vec<(String, &'static str, Option<bool>)>> {
+        Ok(self.state()?.engine.take_checks())
+    }
+
     fn candidate_ready(&self, index: usize) -> PyResult<bool> {
         let s = &mut *self.state()?;
         s.calls += 1;
+        s.engine.start_checks();
         s.engine
             .candidate_ready(s.key(index)?, |key| s.hooks.contains(&key))
             .map_err(exception)

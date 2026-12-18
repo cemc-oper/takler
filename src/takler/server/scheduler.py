@@ -109,6 +109,7 @@ class Scheduler:
             state_version=self.query_changes.revision,
             transaction_open=lambda: self.query_changes._depth > 0,
         )
+        self.core_backend.tree.observe = self.query_service.monitors.record
         self.query_changes.on_mark = self.version_store.note
         self.query_changes.on_commit = self.version_store.enqueue
         self.interval_main_loop: float = interval_main_loop
@@ -202,6 +203,7 @@ class Scheduler:
             self.query_changes.end()
             if not self.query_changes._depth:
                 self.version_store.flush()
+                self.query_service.monitors.finish()
         finally:
             self.query_revision += 1
             self._writing -= 1

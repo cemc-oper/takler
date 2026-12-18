@@ -1,5 +1,8 @@
 use super::{Engine, Error, Id, Status};
 
+/// Public categories only. No expressions, references or resource names.
+pub type Check = (String, &'static str, Option<bool>);
+
 impl Status {
     pub fn holds_resources(self) -> bool {
         matches!(self, Self::Submitted | Self::Active)
@@ -36,7 +39,7 @@ impl Engine {
     /// Recheck a previously visited shell path without running an ancestor's
     /// completion effect or a Python dependency resolver a second time.
     pub fn candidate_ready(
-        &self,
+        &mut self,
         key: crate::NodeKey,
         delegated: impl Fn(crate::NodeKey) -> bool,
     ) -> Result<bool, Error> {
@@ -47,9 +50,10 @@ impl Engine {
         {
             return Ok(false);
         }
-        Ok(self.blocked_ancestor(id, &delegated)?.is_none()
-            && !delegated(key)
-            && self.decision(id)? == crate::Decision::Submit)
+        if self.blocked_ancestor(id, &delegated)?.is_some() || delegated(key) {
+            return Ok(false);
+        }
+        Ok(self.observe_decision(id)? == crate::Decision::Submit)
     }
 
     /// The host can change a container after the cursor passed it. A resume
@@ -74,22 +78,82 @@ impl Engine {
         Ok(None)
     }
 
+    /// Begin a bounded host slice. Local queries never run a scan to
+    /// populate this buffer. The next slice replaces undrained observations.
+    pub fn start_checks(&mut self) {
+        self.observations = Some(Vec::new());
+    }
+
+    pub fn take_checks(&mut self) -> Vec<Check> {
+        self.observations.take().unwrap_or_default()
+    }
+
     fn decision(&self, id: Id) -> Result<crate::Decision, Error> {
+        self.guard_result(id).map(|(decision, _, _)| decision)
+    }
+
+    fn observe_decision(&mut self, id: Id) -> Result<crate::Decision, Error> {
+        let (decision, reason, completion) = self.guard_result(id)?;
+        if let Some(checks) = &mut self.observations
+            && (!reason.is_empty() || completion.is_some())
+        {
+            checks.push((self.nodes[id].path.clone(), reason, completion));
+        }
+        Ok(decision)
+    }
+
+    fn guard_result(&self, id: Id) -> Result<(crate::Decision, &'static str, Option<bool>), Error> {
         let node = &self.nodes[id];
-        crate::admission::check(
+        // Only the closure actually invoked by admission can supply a fact.
+        let blocked = std::cell::Cell::new("");
+        let mut completion = None;
+        let action = crate::admission::check(
             node.kind().is_task(),
             node.runtime.status,
             node.runtime.suspended,
-            || Some(self.time_ready(id)),
-            || self.test_trigger(id, true).map(Some),
-            || self.test_trigger(id, false).map(Some),
-            || Some(self.capacity_available(id)),
-        )
+            || {
+                let ready = self.time_ready(id);
+                if !ready {
+                    blocked.set("time");
+                }
+                Some(ready)
+            },
+            || {
+                let met = self.test_trigger(id, true)?;
+                if node.spec.complete_trigger.is_some() {
+                    completion = Some(met);
+                }
+                if met {
+                    blocked.set("completion");
+                }
+                Ok(Some(met))
+            },
+            || {
+                let ready = self.test_trigger(id, false)?;
+                if !ready {
+                    blocked.set("dependency");
+                }
+                Ok(Some(ready))
+            },
+            || {
+                let ready = self.capacity_available(id);
+                if !ready {
+                    blocked.set("limit");
+                }
+                Some(ready)
+            },
+        )?;
+        if matches!(action, crate::Decision::Descend | crate::Decision::Submit)
+            && (!node.minutes.is_empty() || node.spec.trigger.is_some())
+        {
+            blocked.set("checked");
+        }
+        Ok((action, blocked.get(), completion))
     }
 
     fn check_node(&mut self, id: Id) -> Result<crate::Decision, Error> {
         use crate::Decision;
-        let action = self.decision(id)?;
+        let action = self.observe_decision(id)?;
         if action == Decision::Complete {
             if !self.nodes[id].runtime.complete_triggered {
                 self.nodes[id].runtime.complete_triggered = true;

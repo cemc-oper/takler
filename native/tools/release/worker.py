@@ -119,7 +119,7 @@ async def run(root, port, stage, backend):
         import takler_core_native
 
         assert Path(takler_core_native.__file__).is_relative_to(sys.prefix)
-        assert takler_core_native.SERVICE_API == 8
+        assert takler_core_native.SERVICE_API == 9
         assert server.scheduler.core_backend.name == "rust"
         assert (
             server.scheduler.core_backend.state_owner == "takler_core_native.LiveCore"

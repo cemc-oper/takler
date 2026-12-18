@@ -72,10 +72,10 @@ def check(variant, checkpoint):
 
     import takler_core_native as native
 
-    assert native.SERVICE_API == 8
+    assert native.SERVICE_API == 9
     native.SERVICE_API = -1
     rejected(checkpoint)
-    native.SERVICE_API = 8
+    native.SERVICE_API = 9
     asyncio.run(smoke_server(checkpoint))
 
 

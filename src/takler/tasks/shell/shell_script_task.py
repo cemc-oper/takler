@@ -183,6 +183,28 @@ class ShellScriptTask(Task):
                 current = flow.find_node(node_path) is self
             return current
 
+        record = ref.tree.observe if ref is not None else None
+
+        def outcome(reason):
+            if record is not None:
+                record(
+                    node_path,
+                    reason,
+                    identity=(self._version_identity, generation, attempt_id),
+                )
+
+        def observe(reason):
+            if (
+                record is not None
+                and is_current_submission()
+                and self.state.node_status
+                not in (
+                    NodeStatus.active,
+                    NodeStatus.complete,
+                )
+            ):
+                outcome(reason)
+
         def before_start() -> bool:
             current = is_current_submission()
             if current and slot is not None:
@@ -224,11 +246,14 @@ class ShellScriptTask(Task):
                 return
             # A saturated pre-start queue has a definite non-start result.
             # A process timeout may have reached the external scheduler.
-            self.on_job_failure(
-                exc,
-                result_unknown=external_submit
-                and not isinstance(exc, JobSubmissionError),
-            )
+            unknown = external_submit and not isinstance(exc, JobSubmissionError)
+            self.on_job_failure(exc, result_unknown=unknown)
+            if unknown and self.submission_unknown_reason is not None:
+                observe("submission_unknown")
+            elif self.state.node_status is NodeStatus.aborted:
+                outcome(
+                    "not_started" if isinstance(exc, JobSubmissionError) else "failed"
+                )
 
         def on_skipped() -> None:
             # A valid current submission skipped before run_process has a
@@ -239,6 +264,7 @@ class ShellScriptTask(Task):
                 and self.submission_unknown_reason is None
             ):
                 self.abort("submission skipped before process start")
+                outcome("not_started")
 
         timing = slot.timing if slot is not None else None
         if timing is not None and timing.detail:
@@ -252,6 +278,7 @@ class ShellScriptTask(Task):
         self._require_running()
         shell_runner = ShellRunner(job_password=self.job_password)
         shell_runner._owner = bunch
+        shell_runner._observe = observe
         if slot is not None:
             shell_runner._reservation = slot
         if ref is not None and ref.tree.timing is not None:
@@ -264,6 +291,7 @@ class ShellScriptTask(Task):
             before_start=before_start,
             on_skipped=on_skipped,
         )
+        observe("registered")
         return True
 
     def _artifact_paths(self) -> tuple[Path, Path, Optional[Path]]:
