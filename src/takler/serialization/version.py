@@ -123,7 +123,8 @@ def _row_bytes(row: FrozenNode, secret: bytes | None) -> int:
         + len(row.summary or b"")
         + (64 if row.summary_encoding is not None else 0)
         + len(secret or b"")
-        + 224
+        + 240
+        + len(row.extension or b"")
         + sum(len(v) for v in row.public_identity if v)
     )
 
@@ -161,6 +162,8 @@ class FrozenNode:
     summary: bytes | None = None
     summary_encoding: _SummaryEncoding | None = None
     public_identity: tuple[str | None, str | None] = (None, None)
+    simple: bool = False
+    extension: bytes | None = None
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)
@@ -740,10 +743,47 @@ class VersionStore:
                 raise DefinitionError("incomplete_checkpoint")
             if JobSecret.model_validate_json(secret).attempt_id != item.attempt_id:
                 raise DefinitionError("invalid_secret")
-        for encoded in (definition, runtime, secret, *(plain or ())):
+        for encoded in (definition, runtime, secret, *(plain[:2] if plain else ())):
             if encoded is not None and len(encoded) > MAX_FIELD_BYTES:
                 _encode(json.loads(encoded))
         return *data, (item.definition_generation, item.attempt_id)
+
+    def _public_extension(self, entry, node):
+        if entry is None or not entry.monitor_fields or not callable(entry.query):
+            return None
+        hidden = query_hidden_parameters(self.redacted_parameters)
+        hidden = (
+            hidden
+            | {name.lower() for name in entry.secret_fields}
+            | {
+                "auth",
+                "secret",
+                "password",
+                "runtime_data",
+                "type_data",
+            }
+        )
+        try:
+            values = entry.query(node)
+            if type(values) is not dict:
+                return None
+            result = {}
+            password = node.job_password if isinstance(node, Task) else None
+            for name in sorted(entry.monitor_fields):
+                if not name.isidentifier() or name.lower() in hidden:
+                    return None
+                value = values[name]
+                if value is not None and type(value) not in (int, float, str, bool):
+                    return None
+                if password and isinstance(value, str) and password in value:
+                    return None
+                result[name] = value
+            data = _encode(result)
+            return data if len(data) <= MAX_RECORD_BYTES else None
+        except Exception:
+            # A defective optional projection cannot break legacy queries,
+            # scheduling, or private checkpoint publication.
+            return None
 
     def _capture(self, node, path: str) -> tuple[FrozenNode, bytes | None]:
         try:
@@ -778,8 +818,9 @@ class VersionStore:
                     mode="json", exclude_unset=True
                 )
             )
+        simple = False
         if plain is not None:
-            public, summary = plain
+            public, summary, simple = plain
             summary_fields = None
         else:
             status = self.status_provider() if path == "/" else None
@@ -871,6 +912,8 @@ class VersionStore:
                 summary,
                 summary_encoding,
                 public_identity,
+                simple,
+                None if builtin else self._public_extension(entry, node),
             ),
             secret,
         )

@@ -152,6 +152,7 @@ def _builtin_registry(registry):
         "restore_runtime",
         "query",
         "secret_fields",
+        "monitor_fields",
     }
     # Exact default registrations have no user code or mutable type-data aliases.
     for cls, type_id, kind in builtin_types:
@@ -176,10 +177,14 @@ def _builtin_registry(registry):
             return False
         if any(
             data[name] is not None
-            for name in fields - {"type_id", "python_type", "kind", "secret_fields"}
+            for name in fields
+            - {"type_id", "python_type", "kind", "secret_fields", "monitor_fields"}
         ):
             return False
-        if type(data["secret_fields"]) is not frozenset or data["secret_fields"]:
+        if any(
+            type(data[k]) is not frozenset or data[k]
+            for k in ("secret_fields", "monitor_fields")
+        ):
             return False
     return True
 

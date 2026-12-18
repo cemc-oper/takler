@@ -152,7 +152,9 @@ def _service_context(version: StateVersion) -> dict:
     }
 
 
-def _full_node(version: StateVersion, path: str, groups: tuple[str, ...]) -> dict:
+def _full_node(
+    version: StateVersion, path: str, groups: tuple[str, ...], *, monitor=False
+) -> dict:
     row = version.node(path)
     if row.definition == b"{}" and row.runtime == b"{}":
         raise VersionUnavailable("unsupported_plugin_detail")
@@ -176,7 +178,9 @@ def _full_node(version: StateVersion, path: str, groups: tuple[str, ...]) -> dic
         ]
     else:
         public = version.public_node(path)
-    if not public["type_id"].startswith("takler."):
+    if not public["type_id"].startswith("takler.") and not (
+        monitor and row.extension is not None
+    ):
         raise VersionUnavailable("unsupported_plugin_detail")
     state = public["state"]
     status = NodeStatus(state["status"]).name

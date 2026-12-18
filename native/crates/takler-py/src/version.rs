@@ -11,6 +11,8 @@ use takler_query::{PageBuilder, visible};
 type Payload<'py> = (Bound<'py, PyBytes>, Vec<(String, String)>, Option<usize>);
 
 type Incoming = (String, Vec<u8>, Option<String>);
+// No private checkpoint fragments, user callbacks, or live core references.
+type Plain = (String, Vec<String>, Option<String>);
 
 pub(crate) fn record(node: SummaryNode, generation: Option<String>) -> PyResult<PublicRecord> {
     let summary = takler_query::encode_summary(&node).map_err(PyValueError::new_err)?;
@@ -150,6 +152,105 @@ impl PublicVersion {
             })
             .collect()
     }
+    /// Encode consecutive public-only tasks and containers as one GIL-free
+    /// block. The capture adapter proves eligibility in plain_read.
+    #[pyo3(signature=(scope, depth, groups, records))]
+    fn monitor_rows<'py>(
+        &self,
+        py: Python<'py>,
+        scope: &str,
+        depth: Option<usize>,
+        groups: Vec<String>,
+        records: Vec<Plain>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        use serde_json::json;
+        let data = py.detach(|| -> PyResult<Vec<u8>> {
+            let mut output = Vec::new();
+            for (path, children, generation) in records {
+                let row = self
+                    .view
+                    .get(&path)
+                    .ok_or_else(|| PyKeyError::new_err("missing public row"))?;
+                let task = row.type_id == "takler.task";
+                if (!task && row.type_id != "takler.container")
+                    || row.attempt_id.is_some()
+                    || row.submission_unknown
+                    || !visible(&path, scope, depth)
+                    || children.iter().any(|child| !visible(child, scope, depth))
+                {
+                    return Err(PyValueError::new_err("ineligible public row"));
+                }
+                let (parent, name) = path
+                    .rsplit_once('/')
+                    .ok_or_else(|| PyValueError::new_err("invalid path"))?;
+                let status = serde_json::to_value(row.status).map_err(invalid)?;
+                let summary = json!([
+                    name,
+                    row.node_kind,
+                    row.type_id,
+                    status,
+                    row.suspended,
+                    generation,
+                    null
+                ]);
+                let mut values = Vec::new();
+                for field in &groups {
+                    let group = match field.as_str() {
+                        "summary" | "service" => continue,
+                        "definition" => json!([null, null, null, [], null, [], [], [], []]),
+                        "parameters" if task => json!([
+                            [],
+                            [
+                                ["TASK", name, false],
+                                ["TAKLER_NAME", path, false],
+                                ["TAKLER_RID", null, false],
+                                ["TAKLER_ATTEMPT_ID", null, false],
+                                ["TAKLER_TRY_NO", 0, false]
+                            ]
+                        ]),
+                        "parameters" => json!([[], []]),
+                        "runtime" => json!([
+                            null,
+                            null,
+                            null,
+                            task.then_some(0),
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            [],
+                            [],
+                            [],
+                            null,
+                            status,
+                            {},
+                            {},
+                            {},
+                            {},
+                            null,
+                            false,
+                            false
+                        ]),
+                        "artifacts" => json!([null, null, null, !task]),
+                        _ => return Err(PyValueError::new_err("unsupported field group")),
+                    };
+                    values.push(group);
+                }
+                let parent = if parent.is_empty() { "/" } else { parent };
+                serde_json::to_writer(
+                    &mut output,
+                    &("put", (&path, parent, &children, summary, values), (), ()),
+                )
+                .map_err(invalid)?;
+                output.push(b'\n');
+            }
+            Ok(output)
+        })?;
+        Ok(PyBytes::new(py, &data))
+    }
+
     fn state(&self, path: &str) -> PyResult<(String, bool, Option<&str>, bool)> {
         let row = self
             .view

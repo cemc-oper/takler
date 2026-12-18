@@ -10,7 +10,7 @@ pub(super) type Fragments<'py> = (
     Bytes<'py>,
     Bytes<'py>,
     Option<Bytes<'py>>,
-    Option<(Bytes<'py>, Bytes<'py>)>,
+    Option<(Bytes<'py>, Bytes<'py>, bool)>,
 );
 
 fn pack<'py>(py: Python<'py>, v: &Value) -> PyResult<Bytes<'py>> {
@@ -157,7 +157,7 @@ impl Fixed {
 fn plain_read<'py>(
     py: Python<'py>,
     row: &FrozenNode,
-) -> PyResult<Option<(Bytes<'py>, Bytes<'py>)>> {
+) -> PyResult<Option<(Bytes<'py>, Bytes<'py>, bool)>> {
     let s = &row.spec;
     let r = &row.runtime;
     let e = &r.execution;
@@ -229,5 +229,8 @@ fn plain_read<'py>(
     }).collect::<Vec<_>>();
     public["in_limit_manager"] = json!({"in_limit_list": needs});
     public["times"] = json!([]);
-    Ok(Some((pack(py, &public)?, PyBytes::new(py, &bytes))))
+    // Only this subset can be reconstructed solely from the public summary,
+    // generation, and child paths. All other records keep the general codec.
+    let simple = s.trigger.is_none() && s.complete_trigger.is_none() && s.in_limits.is_empty();
+    Ok(Some((pack(py, &public)?, PyBytes::new(py, &bytes), simple)))
 }

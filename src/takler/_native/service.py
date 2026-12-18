@@ -48,6 +48,8 @@ def _service_module():
         )
     ):
         raise CoreBindingError(_INCOMPATIBLE)
+    if not callable(getattr(native.PublicVersion, "monitor_rows", None)):
+        raise CoreBindingError(_INCOMPATIBLE)
     for method in (
         "read",
         "pin",

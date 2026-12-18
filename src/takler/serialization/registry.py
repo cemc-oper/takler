@@ -40,6 +40,9 @@ class NodeRegistration:
     restore_runtime: Callable | None = None
     query: Callable | None = None
     secret_fields: frozenset[str] = frozenset()
+    # Explicit opt-in. Only scalar fields from query() listed here can be
+    # frozen for the monitor runtime group. Private codecs are never a source.
+    monitor_fields: frozenset[str] = frozenset()
 
 
 class TypeRegistry:
