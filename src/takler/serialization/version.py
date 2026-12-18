@@ -123,7 +123,8 @@ def _row_bytes(row: FrozenNode, secret: bytes | None) -> int:
         + len(row.summary or b"")
         + (64 if row.summary_encoding is not None else 0)
         + len(secret or b"")
-        + 160
+        + 224
+        + sum(len(v) for v in row.public_identity if v)
     )
 
 
@@ -159,6 +160,7 @@ class FrozenNode:
     public: bytes | None
     summary: bytes | None = None
     summary_encoding: _SummaryEncoding | None = None
+    public_identity: tuple[str | None, str | None] = (None, None)
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)
@@ -741,7 +743,7 @@ class VersionStore:
         for encoded in (definition, runtime, secret, *(plain or ())):
             if encoded is not None and len(encoded) > MAX_FIELD_BYTES:
                 _encode(json.loads(encoded))
-        return data
+        return *data, (item.definition_generation, item.attempt_id)
 
     def _capture(self, node, path: str) -> tuple[FrozenNode, bytes | None]:
         try:
@@ -758,7 +760,9 @@ class VersionStore:
             and _BUILTIN_TYPES.get(type(node)) == entry.type_id
         )
         if builtin:
-            definition, runtime, secret, plain = self._builtin(node, path, entry)
+            definition, runtime, secret, plain, public_identity = self._builtin(
+                node, path, entry
+            )
         elif entry is None:
             # Public queries have always supported safe base fields on an
             # unregistered subclass. Keep that view fixed while making the
@@ -792,6 +796,10 @@ class VersionStore:
                     for item in value["generated_parameters"]
                     if item["name"] not in {"TAKLER_JOB", "TAKLER_JOBOUT"}
                 ]
+            public_identity = (
+                value.get("definition_generation"),
+                value.get("attempt_id"),
+            )
             public = _encode(value)
             summary_fields = {
                 "path": path,
@@ -862,6 +870,7 @@ class VersionStore:
                 public,
                 summary,
                 summary_encoding,
+                public_identity,
             ),
             secret,
         )
@@ -1333,10 +1342,12 @@ class VersionStore:
                         if target is None:
                             raise VersionUnavailable("invalid_structure")
                         yield from add_subtree(target, child)
-                elif invalidate:
+                if invalidate:
                     # update_child can replace an object at the same path.
-                    # The parent's child-name list then stays unchanged.
+                    # This can coincide with a sibling insertion/deletion.
                     for child in children:
+                        if child not in old.index:
+                            continue
                         target = self.bunch.find_node(child)
                         previous = old.node(child) if child in old.index else None
                         if target is None or previous is None:

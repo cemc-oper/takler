@@ -544,14 +544,16 @@ class Node(ABC):
         if structural and tree is not None:
             tree.dirty = True
         tracker = getattr(owner, "_query_tracker", None)
+        # A named Bunch still occupies "/" in every committed view.
+        if tracker is None and (tree is None or tree.on_schedule is None):
+            return
+        path = "/" if self is owner else self.node_path
         try:
             if tracker is not None:
-                tracker.mark(self.node_path, *groups, invalidate=invalidate)
+                tracker.mark(path, *groups, invalidate=invalidate)
         finally:
             if tree is not None and tree.on_schedule is not None:
-                tree.on_schedule(
-                    self.node_path, ("definition" if structural else "state",)
-                )
+                tree.on_schedule(path, ("definition" if structural else "state",))
 
     def get_flow(self) -> "Optional[Flow]":
         """

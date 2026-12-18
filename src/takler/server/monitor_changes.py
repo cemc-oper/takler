@@ -1,0 +1,104 @@
+"""Project committed writer hints into a reader's visible subtree.
+
+The writer only visits hints and their immediate parents. Expanding a subtree,
+including inherited paths, is deferred to the transfer worker.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from takler.protocol.monitor_v1 import Selection
+from takler.serialization.version import StateVersion
+
+
+@dataclass(frozen=True, slots=True)
+class Change:
+    # None means the path was absent. (None, None) is e.g. a real Bunch.
+    before: tuple[str | None, str | None] | None
+    subtree: bool
+
+
+def contains(root: str, path: str) -> bool:
+    return root == "/" or path == root or path.startswith(root + "/")
+
+
+def visible(selection: Selection, path: str) -> bool:
+    root = selection.scope_path
+    if not contains(root, path):
+        return False
+    return (
+        selection.depth is None
+        or path.rstrip("/").count("/") - root.rstrip("/").count("/") <= selection.depth
+    )
+
+
+def affected(selection, old, version, hints):
+    """Yield local changes plus any affected child list, without reading values."""
+    scope = selection.scope_path
+    for path, invalidate in hints.items():
+        if path != scope and contains(path, scope):
+            # The context itself is always sent. An inherited change can also
+            # affect an anticipated job path anywhere below the selection.
+            if invalidate:
+                yield scope, True
+            continue
+        if not visible(selection, path):
+            continue
+        prior = old.node(path) if path in old.index else None
+        next_row = version.node(path) if path in version.index else None
+        if prior is None and next_row is None:
+            continue
+        if (prior is None or next_row is None) and path != scope:
+            yield (prior or next_row).parent, False
+        yield (
+            path,
+            (
+                invalidate
+                or prior is None
+                or next_row is None
+                or prior.identity != next_row.identity
+                or prior.public_identity != next_row.public_identity
+            ),
+        )
+
+
+def collect(pending, selection, old: StateVersion, version: StateVersion, hints):
+    for path, subtree in affected(selection, old, version, hints):
+        existing = pending.get(path)
+        if existing is not None:
+            if subtree and not existing.subtree:
+                pending[path] = Change(existing.before, True)
+            continue
+        before = old.node(path).public_identity if path in old.index else None
+        pending[path] = Change(before, subtree)
+
+
+def operations(pending, selection: Selection, version: StateVersion):
+    """Return deletion roots first and replacement rows in target preorder."""
+    roots = set()
+    paths = set()
+    for path, change in sorted(pending.items(), key=lambda item: len(item[0])):
+        parent = path
+        while parent != "/":
+            parent = parent.rsplit("/", 1)[0] or "/"
+            if parent in roots:
+                break
+        else:
+            if change.subtree:
+                roots.add(path)
+                if change.before is not None:
+                    yield "remove", path, change.before
+            if path in version.index:
+                paths.add(path)
+    for path in sorted(paths, key=version.index.__getitem__):
+        stack = [path]
+        while stack:
+            current = stack.pop()
+            yield "put", current, None
+            if path in roots:
+                stack.extend(
+                    child
+                    for child in reversed(version.node(current).children)
+                    if visible(selection, child)
+                )

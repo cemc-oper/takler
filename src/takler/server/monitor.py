@@ -10,6 +10,7 @@ from takler.protocol import monitor_v1 as wire
 from takler.protocol.monitor_v1 import decode, encode, failure
 from takler.protocol.wire import WireError
 from takler.serialization.version import StateVersion, VersionUnavailable
+from takler.server.monitor_changes import Change, collect
 
 
 @dataclass(slots=True)
@@ -25,7 +26,7 @@ class Reader:
     selection: wire.Selection
     latest: wire.Position
     current: Transfer | None
-    pending: dict[str, bool] = field(default_factory=dict)
+    pending: dict[str, Change] = field(default_factory=dict)
     failure: str | None = None
 
 
@@ -37,6 +38,7 @@ class MonitorService:
         self.readers: dict[str, Reader] = {}
         self.requests: dict[tuple[str, str], str] = {}
         self.observation = 0
+        self.published: StateVersion | None = None
 
     @property
     def store(self):
@@ -102,6 +104,7 @@ class MonitorService:
             Transfer(header, version),
         )
         self.requests[key] = session
+        self.published = version
         self.store.on_publish = self.publish
         return header
 
@@ -123,11 +126,14 @@ class MonitorService:
 
     def publish(self, version, hints):
         """Never publish a proposed root, or the old root under a new number."""
+        previous, self.published = self.published, version
         for reader in self.readers.values():
             if reader.failure:
                 continue
             if (
                 version is None
+                or previous is None
+                or previous.state_version != reader.latest.tree
                 or version.state_version != self.query.scheduler.query_changes.revision
                 or version.state_version <= reader.latest.tree
             ):
@@ -135,8 +141,12 @@ class MonitorService:
                 reader.current = None
                 reader.pending.clear()
                 continue
-            for path, invalidated in hints.items():
-                reader.pending[path] = invalidated or reader.pending.get(path, False)
+            if reader.selection.scope_path not in version.index:
+                reader.failure = "scope_missing"
+                reader.current = None
+                reader.pending.clear()
+                continue
+            collect(reader.pending, reader.selection, previous, version, hints)
             reader.latest = self._position(version)
 
     def discard(self, monitor_id):
@@ -148,6 +158,7 @@ class MonitorService:
         reader.pending.clear()
         if not self.readers:
             self.store.on_publish = None
+            self.published = None
 
     def close(self):
         for monitor_id in tuple(self.readers):
