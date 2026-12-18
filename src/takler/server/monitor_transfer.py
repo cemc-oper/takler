@@ -23,20 +23,27 @@ MAX_PINS = 4
 
 
 class Budget:
-    """Charge one copy of each shared pin, plus independent buffers."""
+    """Charge each pin and encoding once, with independent per-reader overhead."""
 
     def __init__(self):
         self.limit = MAX_RETAINED_BYTES
         self.lock = Lock()
         self._pins = {}
-        self._bytes = {}
+        # Use a distinct token for each output, independent of which transfer
+        # finishes first. Keeping the token must not keep the builder alive.
+        self._bytes: dict[int, tuple[int, object, int]] = {}
         self.pending = 0
 
     def _total(self):
         pins = {}
         for version, evidence in self._pins.values():
             pins.update((version, evidence))
-        return sum(pins.values()) + sum(self._bytes.values()) + self.pending
+        outputs = {}
+        total = sum(pins.values()) + self.pending
+        for overhead, token, size in self._bytes.values():
+            total += overhead
+            outputs[token] = size
+        return total + sum(outputs.values())
 
     @property
     def retained(self):
@@ -52,7 +59,7 @@ class Budget:
                 (id(version), version.retained_bytes),
                 (id(evidence), evidence.size),
             )
-            self._bytes[id(transfer)] = transfer.overhead
+            self._bytes[id(transfer)] = transfer.overhead, object(), 0
             if self._total() > self.limit:
                 del self._pins[id(transfer)]
                 del self._bytes[id(transfer)]
@@ -63,9 +70,16 @@ class Budget:
             key = id(transfer)
             if key not in self._bytes or transfer.cancelled.is_set():
                 raise BuildFailure("cancelled")
-            if self._total() - self._bytes[key] + amount > self.limit:
+            overhead, token, previous = self._bytes[key]
+            if self._total() - previous + amount > self.limit:
                 raise BuildFailure("resource_exhausted")
-            self._bytes[key] = amount
+            self._bytes[key] = overhead, token, amount
+
+    def share(self, transfer, source):
+        """Join a completed output. Neither reader can grow it after this point."""
+        with self.lock:
+            _, token, size = self._bytes[id(source)]
+            self._bytes[id(transfer)] = transfer.overhead, token, size
 
     def set_pending(self, size):
         with self.lock:
@@ -95,6 +109,7 @@ class Transfer:
     waiting: str | None = None
     blobs: dict[str, tuple[int, int]] = field(default_factory=dict)
     reserved: int = 0
+    reused_from: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
         self.budget.pin(self)
@@ -106,8 +121,20 @@ class Transfer:
     def reserve(self, total):
         if total > self.reserved:
             size = min(wire.MAX_BATCH_BYTES, ((total - 1) // 65536 + 1) * 65536)
-            self.budget.grow(self, self.overhead + size)
+            self.budget.grow(self, size)
             self.reserved = size
+
+    def reuse(self, source):
+        # Wide rows carry a random blob ID. Do not expose the same ID on
+        # separate transfers. Cursors for inline pages are always bound anew.
+        data = source.data
+        if data is None or any(page.blob is not None for page in data.pages):
+            return False
+        self.budget.share(self, source)
+        self.reserved = source.reserved
+        self.reused_from = source.header.batch_id
+        self.data = data
+        return True
 
     def release(self):
         self.cancelled.set()
@@ -180,7 +207,20 @@ class Builders:
         self.pool = None
         self.retiring = False
 
-    async def _encode(self, transfer, selection):
+    async def _encode(self, transfer, selection, source, worker):
+        if source is not None:
+            # Sharing never consumes the second executor slot. If the original
+            # reader leaves or fails, the other reader can build independently.
+            if worker is not None:
+                try:
+                    await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    if asyncio.current_task().cancelling():
+                        raise
+            if transfer.cancelled.is_set():
+                return "cancelled"
+            if transfer.reuse(source):
+                return None
         async with self.slots:
             if transfer.cancelled.is_set():
                 return "cancelled"
@@ -219,7 +259,7 @@ class Builders:
         if self.retiring and not self.jobs:
             self.close()
 
-    async def prepare(self, transfer, selection):
+    async def prepare(self, transfer, selection, source=None):
         if transfer.data is not None:
             return None
         if transfer.worker is None:
@@ -227,7 +267,11 @@ class Builders:
                 return "resource_exhausted"
             self.retiring = False
             task = transfer.worker = asyncio.create_task(
-                self._encode(transfer, selection)
+                # Wait for the existing task only. A retry on the source must
+                # not introduce a cycle with this task.
+                self._encode(
+                    transfer, selection, source, source.worker if source else None
+                )
             )
             self.jobs.add(task)
             task.add_done_callback(partial(self._done, transfer))

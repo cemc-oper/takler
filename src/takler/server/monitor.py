@@ -350,6 +350,28 @@ class MonitorService:
         reader.pending = reader.pending.successor()
         return header
 
+    def _same_baseline(self, reader: Reader, transfer: Transfer) -> Transfer | None:
+        """Find a live, identical base without retaining any cache after ACK."""
+        if transfer.delta is not None or transfer.data is not None or transfer.worker:
+            return None
+        for other in self.readers.values():
+            candidate = other.current
+            if (
+                other is not reader
+                and not other.failure
+                and candidate is not None
+                and candidate.delta is None
+                and not candidate.cancelled.is_set()
+                and (candidate.worker is not None or candidate.data is not None)
+                # The owner HMAC binds credentials and the redaction policy.
+                and hmac.compare_digest(reader.owner, other.owner)
+                and candidate.header.selection_hash == transfer.header.selection_hash
+                and candidate.version is transfer.version
+                and candidate.evidence is transfer.evidence
+            ):
+                return candidate
+        return None
+
     async def page(self, request: wire.Page) -> wire.Data | wire.Error:
         reader = self.find(request)
         if isinstance(reader, wire.Error):
@@ -359,7 +381,9 @@ class MonitorService:
             return wire.failure("conflict")
         try:
             index = transfer.index(self.query._key, request.cursor)
-            reason = await self.builders.prepare(transfer, reader.selection)
+            reason = await self.builders.prepare(
+                transfer, reader.selection, self._same_baseline(reader, transfer)
+            )
             # Revalidate lease, authorization and identity after every await.
             after = self.find(request)
             if isinstance(after, wire.Error):

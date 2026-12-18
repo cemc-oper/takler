@@ -185,6 +185,35 @@ def test_parent_changes_refresh_shell_paths_in_scoped_view():
     server.query_service.close()
 
 
+def test_in_place_home_edit_reprojects_full_and_scoped_job_references():
+    server, flow, _ = _scheduler()
+    flow.add_task(ShellScriptTask("job"))
+    home = flow.add_parameter("TAKLER_HOME", "/old")
+    label = flow.add_parameter("LABEL", "initial")
+    full = Mirror(server)
+    leaf = Mirror(server, "/f/job", 0)
+    registration = server.core_backend.tree.registration
+    # Ordinary values are resolved through the updated context. The affected
+    # flow need not send its descendants, even when it also owns a home.
+    label.value = "new"
+    server.version_store.flush()
+    assert not leaf.reader.pending and not full.reader.pending.changes["/f"].subtree
+    full.check()
+    leaf.check()
+    for directory in ("/new", "/next"):
+        home.value = directory
+        server.version_store.flush()
+        assert full.reader.pending.changes["/f"].subtree
+        assert leaf.reader.pending.changes["/f/job"].subtree
+        for mirror in (full, leaf):
+            mirror.check()
+            groups = mirror.rows["/f/job"]["groups"]
+            assert groups["artifacts"]["job_ref"]["path"] == directory + "/f/job.job0"
+            assert groups["artifacts"]["jobout_ref"]["path"] == directory + "/f/job.0"
+    assert server.core_backend.tree.registration is registration
+    server.query_service.close()
+
+
 def test_replacing_sibling_and_appending_in_one_transaction():
     server, flow, _ = _scheduler()
     mirror = Mirror(server)

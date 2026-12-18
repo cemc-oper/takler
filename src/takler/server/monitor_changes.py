@@ -7,6 +7,7 @@ including inherited paths, is deferred to the transfer worker.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 
 from takler.protocol.monitor_v1 import MAX_PENDING_KEYS, Selection
 from takler.serialization.version import StateVersion
@@ -33,20 +34,46 @@ def visible(selection: Selection, path: str) -> bool:
     )
 
 
+def _home(row):
+    # Compare only the public value used for anticipated job paths. Preserve
+    # absence, an explicit null and values such as 1 and True separately.
+    if row.public is not None:
+        for item in json.loads(row.public)["user_parameters"]:
+            if item["name"] == "TAKLER_HOME":
+                value = item["value"]
+                return type(value), value
+    return None
+
+
 def affected(selection, old, version, hints):
-    """Yield local changes plus any affected child list, without reading values."""
+    """Yield local changes plus affected child lists and inherited paths."""
     scope = selection.scope_path
+    paths = (
+        "parameters" in selection.field_groups or "artifacts" in selection.field_groups
+    )
     for path, invalidate in hints.items():
-        if path != scope and contains(path, scope):
-            # The context itself is always sent. An inherited change can also
-            # affect an anticipated job path anywhere below the selection.
-            if invalidate:
-                yield scope, True
-            continue
-        if not visible(selection, path):
+        ancestor = path != scope and contains(path, scope)
+        if not ancestor and not visible(selection, path):
             continue
         prior = old.node(path) if path in old.index else None
         next_row = version.node(path) if path in version.index else None
+        # In-place edits on a registered Parameter update its definition but
+        # do not replace any handles. Ordinary values use the new ancestor
+        # context. A home change also alters records below the owning node.
+        if (
+            paths
+            and not invalidate
+            and prior is not None
+            and next_row is not None
+            and next_row.children
+            and prior.definition != next_row.definition
+            and _home(prior) != _home(next_row)
+        ):
+            invalidate = True
+        if ancestor:
+            if invalidate:
+                yield scope, True
+            continue
         if prior is None and next_row is None:
             continue
         if (prior is None or next_row is None) and path != scope:

@@ -50,6 +50,28 @@ extra 提供（ M3 任务 8 ）。命令方法只收发
    takler.client.transport.build_credential_pairs
    takler.client.transport.build_client_transport
 
+完整监控
+--------
+
+通过 ``TaklerServiceClient.open_monitor()`` 创建独立读者。用
+``session.snapshot()`` 一次取出匹配的状态和视图。视图在本地校验后整体
+发布，``confirming`` 表示仍在等待服务确认。调用方应及时释放旧视图，
+退出时关闭会话。首读、增量、继承和共享编码的开销见
+:doc:`/develop/monitor-performance`。
+
+.. autosummary::
+   :toctree: generated
+
+   takler.client.monitor.MonitorSession
+   takler.client.monitor.MonitorStatus
+   takler.client.monitor_view.MonitorView
+   takler.client.monitor_view.MonitorNode
+   takler.client.monitor_view.MonitorCheck
+
+.. autoclass:: takler.protocol.monitor_v1.Selection
+
+.. autoclass:: takler.protocol.monitor_v1.Position
+
 凭据
 ----
 

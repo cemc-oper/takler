@@ -26,6 +26,7 @@ sink / swim 状态传播、依赖解析入口、触发器表达式管线与序�
    core-design
    definition
    protocol
+   monitor-performance
    contributing
    extending
    API <api/index>

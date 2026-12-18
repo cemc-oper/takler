@@ -124,8 +124,7 @@ def install_tree(runner, bunch):
         async with scheduler.query_state_lock:
             scheduler.query_changes.begin()
             try:
-                for flow in bunch.flows.values():
-                    runner.server.bunch.add_flow(flow)
+                runner.server.add_flows(tuple(bunch.flows.values()))
             finally:
                 scheduler.query_changes.end()
             scheduler.version_store.flush()

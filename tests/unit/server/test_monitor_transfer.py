@@ -297,3 +297,134 @@ def test_a_hundred_open_close_cycles_have_bounded_tombstones():
         assert not service.retired
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("release_first", [0, 1])
+def test_same_baseline_shares_bytes_until_last_ack(release_first):
+    async def exercise():
+        server, flow = _service(3)
+        service = server.query_service.monitors
+        headers = [service.open(request(str(i))) for i in range(2)]
+        pins = service.budget.retained
+        service.budget.limit = pins + 65536
+        pages = await asyncio.gather(*(service.page(get(h)) for h in headers))
+        transfers = [service.find(h).current for h in headers]
+        assert transfers[0].data is transfers[1].data
+        assert transfers[1].reused_from == headers[0].batch_id
+        assert service.budget.retained == service.budget.limit
+        assert pages[0].batch_id != pages[1].batch_id
+        assert pages[0].proof == pages[1].proof
+        proofs = [confirm(h, p.proof) for h, p in zip(headers, pages)]
+        assert service.ack(proofs[release_first]).op == "acked"
+        assert service.budget.retained == pins + 65536 - wire.MAX_PAGE_BYTES
+        other = 1 - release_first
+        assert transfers[other].data is not None
+        assert await service.page(get(headers[other])) == pages[other]
+        assert service.ack(proofs[other]).op == "acked"
+        assert service.budget.retained == 0
+        # Two deltas with identical end positions still have independent histories.
+        service.budget.limit += 1 << 20
+        flow.children[0].suspend()
+        server.version_store.flush()
+        changes = [service.poll(poll(h)) for h in headers]
+        await asyncio.gather(*(service.page(get(h)) for h in changes))
+        a, b = [service.find(h).current for h in changes]
+        assert a.data is not b.data and not a.reused_from and not b.reused_from
+        server.query_service.close()
+        await drained(service)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    "kind", ["credentials", "selection", "version", "observation", "blob"]
+)
+def test_ineligible_baselines_are_independent(kind):
+    async def exercise():
+        server, flow = _service(1, payload="x" * 300000 if kind == "blob" else "")
+        service = server.query_service.monitors
+        with owner("a"):
+            first = service.open(request("one", path="/f/t0000"))
+            left = service.find(first).current
+            page = await service.page(get(first))
+            if kind == "version":
+                flow.children[0].suspend()
+                server.version_store.flush()
+            if kind == "observation":
+                service.record(flow.children[0].node_path, "local_capacity")
+                service.finish()
+        groups = ("summary",) if kind == "selection" else wire.FULL_DEFAULT_GROUPS
+        with owner("b" if kind == "credentials" else "a"):
+            second = service.open(request("two", path="/f/t0000", groups=groups))
+            right = service.find(second).current
+            reply = await service.page(get(second))
+            assert isinstance(reply, wire.Data)
+            assert not right.reused_from and left.data is not right.data
+            if kind == "observation":
+                assert first.target.tree == second.target.tree
+                assert second.target.observation > first.target.observation
+            if kind == "blob":
+                other = await service.page(get(second, reply.next_cursor))
+                with owner("a"):
+                    original = await service.page(get(first, page.next_cursor))
+                assert original.blob.blob_id != other.blob.blob_id
+                assert service.chunk(chunk(second, original.blob, 0)).code == "conflict"
+        server.query_service.close()
+        await drained(service)
+
+    asyncio.run(exercise())
+
+
+def test_shared_content_keeps_independent_page_cursors(monkeypatch):
+    async def exercise():
+        monkeypatch.setattr(monitor_codec, "PAGE_PAYLOAD", 4096)
+        server, _ = _service(24)
+        service = server.query_service.monitors
+        a, b = [service.open(request(str(i))) for i in range(2)]
+        before, after = await asyncio.gather(service.page(get(a)), service.page(get(b)))
+        assert service.find(a).current.data is service.find(b).current.data
+        assert before.next_cursor and before.next_cursor != after.next_cursor
+        assert (await service.page(get(b, before.next_cursor))).code == "conflict"
+        assert service.shutdown(close(a)).op == "closed"
+        assert (await service.page(get(b, after.next_cursor))).index == 1
+        service.shutdown(close(b))
+        await drained(service)
+
+    asyncio.run(exercise())
+
+
+def test_cancelling_a_follower_does_not_cancel_the_builder(monkeypatch):
+    async def exercise():
+        server, _ = _service(4)
+        service = server.query_service.monitors
+        entered = threading.Event()
+        release = threading.Event()
+        built = []
+        original = monitor_codec.build
+
+        def block(transfer, selection, **options):
+            built.append(transfer.header.batch_id)
+            entered.set()
+            assert release.wait(5)
+            return original(transfer, selection, **options)
+
+        monkeypatch.setattr(monitor_codec, "build", block)
+        a, b = [service.open(request(str(i))) for i in range(2)]
+        tasks = [asyncio.create_task(service.page(get(h))) for h in (a, b)]
+        try:
+            assert await asyncio.to_thread(entered.wait, 2)
+            assert len(service.builders.jobs) == 2
+            tasks[1].cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await tasks[1]
+            assert service.find(b).code == "cancelled"
+            release.set()
+            assert (await tasks[0]).proof
+            assert built == [a.batch_id]
+        finally:
+            release.set()
+            server.query_service.close()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await drained(service)
+
+    asyncio.run(exercise())

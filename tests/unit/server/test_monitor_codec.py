@@ -117,6 +117,38 @@ def test_handwritten_context_redaction_and_update_while_worker_encodes():
     server.query_service.close()
 
 
+@pytest.mark.parametrize(
+    ("groups", "hidden", "refreshed"),
+    [
+        (["summary", "artifacts"], False, True),
+        (["summary", "parameters"], False, True),
+        (["summary", "artifacts", "parameters"], True, False),
+        (["summary"], False, False),
+    ],
+)
+def test_scoped_inherited_path_matches_authorized_projection(groups, hidden, refreshed):
+    server, flow = public_tree(*(["TAKLER_HOME"] if hidden else []))
+    home = flow.add_parameter("TAKLER_HOME", "/prior")
+    path = "/f/c/t"
+    reader = _read(server, request(path=path, groups=groups))
+    header = reader.current.header
+    before = _lines(reader)
+    reader.advance()
+    home.value = "/changed"
+    server.query_service.monitors.poll(poll(header))
+    lines = _lines(reader)
+    assert "/prior" not in str(lines)
+    if refreshed:
+        assert [line[0] for line in lines] == ["context", "remove", "put"]
+        record = unpack_node(lines[-1][1], groups)
+        assert record == _full_node(reader.current.version, path, groups)
+        assert "/changed/f/c/t.job0" in str(record)
+    else:
+        assert lines == before[:1]
+        assert "/changed" not in str(lines)
+    server.query_service.close()
+
+
 def test_wide_unicode_value_opaque_chunks_and_proof():
     server, _ = _service(3, payload="雪\nx" * 100000)
     reader = _read(server, request())

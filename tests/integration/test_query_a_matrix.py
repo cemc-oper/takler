@@ -41,21 +41,22 @@ def test_benchmark_tree_install_uses_server_writer_transaction(
     for index in range(3):
         fixture.add_flow(Flow(f"f{index}")).add_task("t")
     scheduler = takler_server.server.scheduler
-    live = takler_server.server.bunch
-    original_add = live.add_flow
+    original_add = takler_server.server.add_flows
     writer_threads = []
 
-    def checked_add(flow):
+    def checked_add(flows):
         writer_threads.append(threading.current_thread())
+        assert tuple(flows) == tuple(fixture.flows.values())
+        assert scheduler.query_state_lock.locked()
         assert scheduler.query_changes._depth == 1
         with pytest.raises(VersionUnavailable, match="state_changing"):
             scheduler.version_store.pin()
-        return original_add(flow)
+        return original_add(flows)
 
-    monkeypatch.setattr(live, "add_flow", checked_add)
+    monkeypatch.setattr(takler_server.server, "add_flows", checked_add)
     script = Path(__file__).resolve().parents[2] / "scripts/query_a_matrix_100k.py"
     runpy.run_path(str(script))["install_tree"](takler_server, fixture)
-    assert writer_threads == [takler_server._thread] * 3
+    assert writer_threads == [takler_server._thread]
     assert set(scheduler.version_store.current.index) == {
         "/",
         "/f0",
