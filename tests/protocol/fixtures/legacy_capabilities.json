@@ -1,0 +1,11 @@
+{
+  "kind": "capabilities",
+  "schema_version": 1,
+  "snapshot": true,
+  "detail": true,
+  "since": true,
+  "max_page_nodes": 2048,
+  "max_decoded_page_bytes": 262144,
+  "max_chunk_bytes": 65536,
+  "full_snapshot_v1": true
+}
