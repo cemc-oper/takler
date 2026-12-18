@@ -96,6 +96,7 @@ class MonitorSession:
         self._view = None
         self._thread = None
         self._active = None
+        self._sleeper: tuple[asyncio.Event, bool] | None = None
         self._address = None
         self._stop = False
         self._paused = False
@@ -185,7 +186,7 @@ class MonitorSession:
         with self._condition:
             self._ensure_running()
             self._wanted += 1
-            self._condition.notify_all()
+            self._wake(refresh=True)
 
     def refresh(self, timeout: float | None = None) -> MonitorView:
         """Wait for a check started after this request, even when unchanged."""
@@ -194,8 +195,38 @@ class MonitorSession:
             ticket = self._wanted
         return self._wait(lambda: self._handled >= ticket, timeout)
 
+    def _wake(self, *, refresh=False):
+        # Called under the same lock that checks the ticket and arms the timer.
+        if self._sleeper is not None:
+            signal, polling = self._sleeper
+            if polling or not refresh:
+                self._sleeper = None
+                self._runner.get_loop().call_soon_threadsafe(signal.set)
+
+    def _delay(self, seconds: float | None, *, polling: bool):
+        # A timed Condition can use sem_timedwait on CLOCK_REALTIME. A UTC
+        # rollback would then postpone polls and reconnects for the full step.
+        # The worker's event loop uses a monotonic deadline. A fresh event
+        # ensures a late wake cannot shorten the next interval.
+        if seconds == 0:
+            return
+        with self._condition:
+            self._check()
+            if polling and self._wanted != self._handled:
+                return
+            signal = asyncio.Event()
+            self._sleeper = signal, polling
+        try:
+            self._runner.run(asyncio.wait_for(signal.wait(), timeout=seconds))
+        except TimeoutError:
+            pass
+        finally:
+            with self._condition:
+                self._sleeper = None
+
     def _interrupt(self):
         self._epoch += 1
+        self._wake()
         if self._active is not None:
             task = self._active
             task.get_loop().call_soon_threadsafe(task.cancel)
@@ -296,11 +327,7 @@ class MonitorSession:
                     reconnects=self._status.reconnects + 1,
                 )
                 self._runner.run(self._connection.close())
-                with self._condition:
-                    self._condition.wait_for(
-                        lambda: self._stop or self._reading != self._epoch, delay
-                    )
-                    self._check()
+                self._delay(delay, polling=False)
                 delay = min(delay * 2, 5)
 
     def _progress(self, pages, records, size):
@@ -401,15 +428,8 @@ class MonitorSession:
                 elif self._status.state == "paused":
                     self._publish(state="opening", stale=True)
                     delay = 0
+                self._delay(None if paused else delay, polling=True)
                 with self._condition:
-                    self._condition.wait_for(
-                        lambda: (
-                            self._stop
-                            or self._reading != self._epoch
-                            or self._wanted != self._handled
-                        ),
-                        None if paused else delay,
-                    )
                     self._check()
                     ticket = self._wanted
                 try:

@@ -151,6 +151,75 @@ def test_manual_requests_coalesce_and_valid_delta_notifies_once():
                 reader.wait_ready(-1)
 
 
+@pytest.mark.parametrize("outage", [False, True])
+def test_worker_timers_survive_wall_clock_rollback(monkeypatch, outage):
+    """Model a backward UTC step without changing the host clock or the caller."""
+    with peer() as (conn, _):
+        reader = MonitorSession(conn, request().selection, interval=0.02)
+        delayed = threading.Event()
+        original_wait = reader._condition.wait
+
+        def wait(timeout=None):
+            # sem_timedwait builds of Python arm the worker condition on
+            # CLOCK_REALTIME. A clock step leaves that deadline far away.
+            if threading.current_thread() is reader._thread and timeout:
+                delayed.set()
+                timeout += 10
+            return original_wait(timeout)
+
+        async def before(doc):
+            if outage and doc.op == "open" and conn.count("open") == 1:
+                raise TransportError("offline")
+
+        monkeypatch.setattr(reader._condition, "wait", wait)
+        conn.before = before
+        with reader:
+            until(lambda: delayed.is_set() or conn.count("poll") >= 2)
+            assert not delayed.is_set()
+            assert reader.wait_ready(1).position == reader.status.position
+            assert reader.status.reconnects == int(outage)
+        assert not conn.scheduler.query_service.monitors.readers
+
+
+def test_refresh_during_an_outage_preserves_backoff_and_retries_the_same_request():
+    with peer() as (conn, _):
+        attempts = []
+
+        async def before(doc):
+            if doc.op == "open":
+                attempts.append((doc, time.monotonic()))
+                if len(attempts) == 1:
+                    raise TransportError("offline")
+
+        conn.before = before
+        with MonitorSession(conn, request().selection, interval=60) as reader:
+            until(lambda: reader.status.state == "disconnected")
+            assert reader.refresh(3) is reader.view
+            first, second = attempts
+            assert first[0] == second[0]
+            assert second[1] - first[1] >= 0.09
+            assert reader.status.reconnects == 1
+
+
+def test_refresh_and_pause_wake_a_dormant_reader():
+    with peer() as (conn, _):
+        with MonitorSession(conn, request().selection, interval=60) as reader:
+            view = reader.wait_ready(3)
+            until(lambda: conn.count("poll") == 1 and reader.status.state == "current")
+            assert reader.refresh(2) is view
+            assert conn.count("poll") == 2
+            reader.pause()
+            until(lambda: reader.status.state == "paused")
+            assert not conn.scheduler.query_service.monitors.readers
+            reader.refresh(2)
+            until(lambda: reader.status.state == "paused")
+            assert conn.count("open") == 2 and conn.count("close") == 2
+            reader.resume()
+            assert reader.wait_ready(2).monitor_id != view.monitor_id
+            until(lambda: conn.count("poll") == 3)
+        assert not conn.scheduler.query_service.monitors.readers
+
+
 def test_cancel_inflight_page_closes_reader_without_late_installation():
     with peer() as (conn, flow):
         entered = threading.Event()
