@@ -1,0 +1,377 @@
+{
+  "selection": {
+    "scope_path": "/预报",
+    "depth": null,
+    "field_groups": [
+      "summary",
+      "definition",
+      "parameters",
+      "runtime",
+      "artifacts",
+      "service"
+    ]
+  },
+  "baseline": [
+    "c",
+    "f",
+    "a",
+    "b"
+  ],
+  "lines": {
+    "c": "[\"context\",[{\"source_path\":\"/\",\"user\":[{\"name\":\"ROOT\",\"redacted\":false,\"value\":\"根\",\"source_path\":\"/\"}],\"generated\":[]}],{\"flag\":0,\"status\":\"running\",\"message\":\"\",\"status_reason\":null,\"halt_causes\":[],\"last_checkpoint_at\":null,\"restore_summary\":null,\"generated_defaults\":[]},null]",
+    "f": "[\"put\",[\"/预报\",\"/\",[\"/预报/甲\",\"/预报/乙\"],[\"预报\",\"flow\",\"takler.flow\",\"queued\",false,\"g1\",null],[[null,null,null,[],null,[],[],[],[]],[[],[]],[true,null,null,null,null,null,null,null,null,null,[],[],[],null,\"queued\",{},{},{},{},null,false,false],[null,null,null,true]]],null,null]",
+    "a": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "b": "[\"put\",[\"/预报/乙\",\"/预报\",[],[\"乙\",\"task\",\"takler.task\",\"queued\",false,\"g1\",null],[[null,null,null,[],null,[],[],[],[]],[[],[]],[null,null,null,0,null,null,null,null,null,null,[],[],[],null,\"queued\",{},{},{},{},null,false,false],[null,null,null,false]]],null,null]",
+    "clear": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[],[]],[null,null,null,1,\"old\",null,null,null,null,null,[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[null,null,null,false]]],null,null]",
+    "new": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"new\"],[[null,null,null,[],null,[],[],[],[]],[[],[]],[null,null,null,1,\"new\",null,null,null,null,null,[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[null,null,null,false]]],null,null]",
+    "ordered": "[\"put\",[\"/预报\",\"/\",[\"/预报/乙\",\"/预报/甲\"],[\"预报\",\"flow\",\"takler.flow\",\"queued\",false,\"g1\",null],[[null,null,null,[],null,[],[],[],[]],[[],[]],[true,null,null,null,null,null,null,null,null,null,[],[],[],null,\"queued\",{},{},{},{},null,false,false],[null,null,null,true]]],null,null]",
+    "delA": "[\"remove\",\"/预报/甲\",\"g1\",\"old\"]",
+    "delF": "[\"remove\",\"/预报\",\"g1\",null]",
+    "wrong": "[\"remove\",\"/预报/甲\",\"g1\",\"late\"]",
+    "g2": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"queued\",false,\"g2\",null],[[null,null,null,[],null,[],[],[],[]],[[],[]],[null,null,null,0,null,null,null,null,null,null,[],[],[],null,\"queued\",{},{},{},{},null,false,false],[null,null,null,false]]],null,null]",
+    "newF": "[\"put\",[\"/预报\",\"/\",[\"/预报/甲\",\"/预报/乙\"],[\"预报\",\"flow\",\"takler.flow\",\"queued\",false,\"g2\",null],[[null,null,null,[],null,[],[],[],[]],[[],[]],[true,null,null,null,null,null,null,null,null,null,[],[],[],null,\"queued\",{},{},{},{},null,false,false],[null,null,null,true]]],null,null]",
+    "newB": "[\"put\",[\"/预报/乙\",\"/预报\",[],[\"乙\",\"task\",\"takler.task\",\"queued\",false,\"g2\",null],[[null,null,null,[],null,[],[],[],[]],[[],[]],[null,null,null,0,null,null,null,null,null,null,[],[],[],null,\"queued\",{},{},{},{},null,false,false],[null,null,null,false]]],null,null]",
+    "missing": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "bool": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",0,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "secret": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",\"not-visible\",true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "number": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,true,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "future": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",9,\"2026-12-18T08:00:00Z\",null],null]",
+    "plugin": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],{\"value\":{}}]",
+    "parent": "[\"put\",[\"/预报/甲\",\"/\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "wrongAttempt": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"other\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "wrongStatus": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"complete\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "outside": "[\"put\",[\"/outside/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "duplicateParameter": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"ROOT\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "badArtifact": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"other\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "badTime": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-02-31T00:00:00Z\",null],null]",
+    "duplicateKey": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "surrogate": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",9007199254740993,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"\\ud800 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "infinite": "[\"put\",[\"/预报/甲\",\"/预报\",[],[\"甲\",\"task\",\"takler.task\",\"submitted\",false,\"g1\",\"old\"],[[null,null,null,[],null,[],[],[],[]],[[[\"ROOT\",null,false],[\"BIG\",1e400,false],[\"ZERO\",false,false],[\"SECRET\",null,true],[\"CITY\",\"南京 北\",false]],[]],[null,null,null,1,\"old\",null,null,null,null,\"unknown\",[],[],[],null,\"submitted\",{},{},{},{},null,false,false],[{\"origin\":\"current\",\"path\":\"/old.job\"},null,null,false]]],[\"submission_unknown\",7,\"2026-12-18T08:00:00Z\",null],null]",
+    "noChildren": "[\"put\",[\"/预报\",\"/\",[],[\"预报\",\"flow\",\"takler.flow\",\"queued\",false,\"g1\",null],[[null,null,null,[],null,[],[],[],[]],[[],[]],[true,null,null,null,null,null,null,null,null,null,[],[],[],null,\"queued\",{},{},{},{},null,false,false],[null,null,null,true]]],null,null]",
+    "badSibling": "[\"put\",[\"/预报\",\"/\",[\"/预报/乙\",\"/预报/乙\"],[\"预报\",\"flow\",\"takler.flow\",\"queued\",false,\"g1\",null],[[null,null,null,[],null,[],[],[],[]],[[],[]],[true,null,null,null,null,null,null,null,null,null,[],[],[],null,\"queued\",{},{},{},{},null,false,false],[null,null,null,true]]],null,null]",
+    "badRoot": "[\"context\",[],{\"flag\":0,\"status\":\"running\",\"message\":\"\",\"status_reason\":null,\"halt_causes\":[],\"last_checkpoint_at\":null,\"restore_summary\":null,\"generated_defaults\":[]},null]",
+    "noService": "[\"context\",[{\"source_path\":\"/\",\"user\":[{\"name\":\"ROOT\",\"redacted\":false,\"value\":\"根\",\"source_path\":\"/\"}],\"generated\":[]}],null,null]"
+  },
+  "cases": [
+    {
+      "id": "empty",
+      "records": [
+        "c"
+      ],
+      "valid": true
+    },
+    {
+      "id": "clear",
+      "records": [
+        "c",
+        "clear"
+      ],
+      "valid": true
+    },
+    {
+      "id": "attempt",
+      "records": [
+        "c",
+        "delA",
+        "new"
+      ],
+      "valid": true
+    },
+    {
+      "id": "newFlow",
+      "records": [
+        "c",
+        "delF",
+        "newF",
+        "g2",
+        "newB"
+      ],
+      "valid": true
+    },
+    {
+      "id": "reorder",
+      "records": [
+        "c",
+        "ordered",
+        "b",
+        "a"
+      ],
+      "valid": true
+    },
+    {
+      "id": "noContext",
+      "records": [
+        "a"
+      ],
+      "valid": false
+    },
+    {
+      "id": "doubleContext",
+      "records": [
+        "c",
+        "c"
+      ],
+      "valid": false
+    },
+    {
+      "id": "duplicate",
+      "records": [
+        "c",
+        "a",
+        "a"
+      ],
+      "valid": false
+    },
+    {
+      "id": "noRemove",
+      "records": [
+        "c",
+        "new"
+      ],
+      "valid": false
+    },
+    {
+      "id": "wrongDelete",
+      "records": [
+        "c",
+        "wrong",
+        "new"
+      ],
+      "valid": false
+    },
+    {
+      "id": "lateDelete",
+      "records": [
+        "c",
+        "a",
+        "delA"
+      ],
+      "valid": false
+    },
+    {
+      "id": "incomplete",
+      "records": [
+        "c",
+        "delA"
+      ],
+      "valid": false
+    },
+    {
+      "id": "missingChild",
+      "records": [
+        "c",
+        "delF",
+        "f",
+        "a"
+      ],
+      "valid": false
+    },
+    {
+      "id": "orphan",
+      "records": [
+        "c",
+        "noChildren"
+      ],
+      "valid": false
+    },
+    {
+      "id": "duplicateSiblings",
+      "records": [
+        "c",
+        "badSibling"
+      ],
+      "valid": false
+    },
+    {
+      "id": "wrongOrder",
+      "records": [
+        "c",
+        "b",
+        "a"
+      ],
+      "valid": false
+    },
+    {
+      "id": "badScope",
+      "records": [
+        "badRoot"
+      ],
+      "valid": false
+    },
+    {
+      "id": "service",
+      "records": [
+        "noService"
+      ],
+      "valid": false
+    },
+    {
+      "id": "generation",
+      "records": [
+        "c",
+        "delA",
+        "g2"
+      ],
+      "valid": false
+    },
+    {
+      "id": "nestedDelete",
+      "records": [
+        "c",
+        "delF",
+        "delA"
+      ],
+      "valid": false
+    },
+    {
+      "id": "replacedRoot",
+      "records": [
+        "c",
+        "delF",
+        "newF",
+        "g2",
+        "b"
+      ],
+      "valid": false
+    },
+    {
+      "id": "childBeforeParent",
+      "records": [
+        "c",
+        "delF",
+        "g2",
+        "newF",
+        "newB"
+      ],
+      "valid": false
+    },
+    {
+      "id": "missing",
+      "records": [
+        "c",
+        "missing"
+      ],
+      "valid": false
+    },
+    {
+      "id": "bool",
+      "records": [
+        "c",
+        "bool"
+      ],
+      "valid": false
+    },
+    {
+      "id": "secret",
+      "records": [
+        "c",
+        "secret"
+      ],
+      "valid": false
+    },
+    {
+      "id": "number",
+      "records": [
+        "c",
+        "number"
+      ],
+      "valid": false
+    },
+    {
+      "id": "future",
+      "records": [
+        "c",
+        "future"
+      ],
+      "valid": false
+    },
+    {
+      "id": "plugin",
+      "records": [
+        "c",
+        "plugin"
+      ],
+      "valid": false
+    },
+    {
+      "id": "parent",
+      "records": [
+        "c",
+        "parent"
+      ],
+      "valid": false
+    },
+    {
+      "id": "wrongAttempt",
+      "records": [
+        "c",
+        "wrongAttempt"
+      ],
+      "valid": false
+    },
+    {
+      "id": "wrongStatus",
+      "records": [
+        "c",
+        "wrongStatus"
+      ],
+      "valid": false
+    },
+    {
+      "id": "outside",
+      "records": [
+        "c",
+        "outside"
+      ],
+      "valid": false
+    },
+    {
+      "id": "duplicateParameter",
+      "records": [
+        "c",
+        "duplicateParameter"
+      ],
+      "valid": false
+    },
+    {
+      "id": "badArtifact",
+      "records": [
+        "c",
+        "badArtifact"
+      ],
+      "valid": false
+    },
+    {
+      "id": "badTime",
+      "records": [
+        "c",
+        "badTime"
+      ],
+      "valid": false
+    },
+    {
+      "id": "duplicateKey",
+      "records": [
+        "c",
+        "duplicateKey"
+      ],
+      "valid": false
+    },
+    {
+      "id": "surrogate",
+      "records": [
+        "c",
+        "surrogate"
+      ],
+      "valid": false
+    },
+    {
+      "id": "infinite",
+      "records": [
+        "c",
+        "infinite"
+      ],
+      "valid": false
+    }
+  ]
+}
