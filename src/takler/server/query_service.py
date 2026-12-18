@@ -258,7 +258,10 @@ class QueryService:
         self._capture_slots = asyncio.Semaphore(MAX_CAPTURE_WORKERS)
         from takler.server.full_snapshot import FullSnapshotService
 
+        from takler.server.monitor import MonitorService
+
         self.full_snapshots = FullSnapshotService(self)
+        self.monitors = MonitorService(self)
 
     def _owner(self) -> str:
         credentials = get_call_credentials()
@@ -383,6 +386,7 @@ class QueryService:
         self._blobs.clear()
         self._delta_batches.clear()
         self.full_snapshots.close()
+        self.monitors.close()
 
     def _retained_size(self, *, adding=None, reserved_view=False) -> int:
         contents = {view.content for view in self._snapshots.values()}

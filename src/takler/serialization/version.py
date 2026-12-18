@@ -660,6 +660,12 @@ class VersionStore:
         self.transaction_open = transaction_open
         self.current: StateVersion | None = None
         self.error: str | None = "not_ready"
+        # A subscriber sees only completed versions. These hints precede
+        # the legacy summary journal's wide-transaction collapse.
+        self.on_publish: (
+            Callable[[StateVersion | None, Mapping[str, bool]], None] | None
+        ) = None
+        self._prepared_hints: dict[str, bool] | None = None
         self._pending: dict[str, bool] = {}
         self._pending_bytes = 0
         self._needs_rebuild = False
@@ -1017,6 +1023,9 @@ class VersionStore:
                 else getattr(exc, "code", "capture_failed")
             )
 
+        if self.on_publish is not None and not self.transaction_open():
+            self.on_publish(self.current if self.ready else None, {"/": True})
+
     async def prepare_bulk(
         self, revision: int, *, appended: Flow | None = None
     ) -> None:
@@ -1177,7 +1186,15 @@ class VersionStore:
     def install_prepared(self, version: StateVersion) -> None:
         """Publish an initial detached snapshot before ending its transaction."""
         self.current = version
-        self._pending.clear()
+        if self.on_publish is not None:
+            # install_prepared runs under the writer. Preserve the hints until
+            # its outer transaction (and any final root refresh) completes.
+            self._prepared_hints = (
+                {"/": True}
+                if self._needs_rebuild or self._prepared_hints is not None
+                else self._pending
+            )
+        self._pending = {}
         self._pending_bytes = 0
         self._needs_rebuild = False
         self.error = None
@@ -1185,15 +1202,33 @@ class VersionStore:
 
     def flush(self) -> None:
         """Apply coalesced hints after mutation has finished, including failures."""
-        if not self._pending and not self._needs_rebuild:
+        if (
+            not self._pending
+            and not self._needs_rebuild
+            and self._prepared_hints is None
+        ):
             return
         if self.transaction_open():
             raise VersionUnavailable("state_changing")
+        prepared, self._prepared_hints = self._prepared_hints, None
         if not self.ready:
+            if self.on_publish is not None:
+                self.on_publish(None, {})
             return
         if self._needs_rebuild:
             self.rebuild(state_version=self._pending_revision)
             return
+        hints = self._pending
+        if hints:
+            self._flush_incremental()
+        if self.on_publish is not None:
+            if prepared is not None:
+                for path, invalidated in hints.items():
+                    prepared[path] = invalidated or prepared.get(path, False)
+                hints = prepared
+            self.on_publish(self.current if self.ready else None, hints)
+
+    def _flush_incremental(self) -> None:
         try:
             with (
                 using_registry(self.registry),
@@ -1206,7 +1241,7 @@ class VersionStore:
                     raise VersionUnavailable("state_changing")
             self.current = candidate
             self.error = None
-            self._pending.clear()
+            self._pending = {}
             self._pending_bytes = 0
         except Exception as exc:
             # The old root remains valid for already pinned readers, but a new
