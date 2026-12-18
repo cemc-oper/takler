@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
+import time
 import secrets
 from dataclasses import dataclass, field
 
@@ -10,7 +12,9 @@ from takler.protocol import monitor_v1 as wire
 from takler.protocol.monitor_v1 import decode, encode, failure
 from takler.protocol.wire import WireError
 from takler.serialization.version import StateVersion, VersionUnavailable
-from takler.server.monitor_facts import Evidence, Observations
+from takler.server.monitor_facts import Observations
+from takler.server.monitor_transfer import Budget, Builders, Transfer
+from takler.server.monitor_codec import BuildFailure
 from takler.server.monitor_changes import (
     MAX_TOTAL_PENDING_BYTES,
     Pending,
@@ -18,12 +22,16 @@ from takler.server.monitor_changes import (
 )
 
 
-@dataclass(slots=True)
-class Transfer:
-    header: wire.Batch
-    version: StateVersion = field(repr=False)
-    evidence: Evidence = field(repr=False)
-    delta: Pending | None = None
+MAX_READERS = 4
+MAX_PER_OWNER = 2
+
+
+@dataclass(frozen=True, slots=True)
+class Retired:
+    owner: str
+    selection_hash: str
+    request_id: str
+    reason: str
 
 
 @dataclass(slots=True)
@@ -33,17 +41,22 @@ class Reader:
     selection: wire.Selection
     latest: wire.Position
     current: Transfer | None
+    active: float
     pending: Pending = field(default_factory=Pending)
     installed: wire.Position | None = None
     failure: str | None = None
+    last_ack: wire.Ack | None = None
 
     def invalidate(self, reason):
         self.failure = reason
+        if self.current is not None:
+            self.current.release()
         self.current = None
         self.pending.clear()
 
     def advance(self):
         self.installed = self.current.header.target
+        self.current.release()
         self.current = None
 
 
@@ -55,11 +68,53 @@ class MonitorService:
         self.readers: dict[str, Reader] = {}
         self.requests: dict[tuple[str, str], str] = {}
         self.observations = Observations()
+        self.budget = Budget()
+        self.builders = Builders()
+        self.retired: dict[str, Retired] = {}
+        self.clock = time.monotonic
+        self._timer: asyncio.TimerHandle | None = None
         self.published: StateVersion | None = None
 
     @property
     def store(self):
         return self.query.scheduler.version_store
+
+    def _schedule(self):
+        if self._timer is not None or not self.readers:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # Synchronous embedders also run expiry at every entry point.
+            return
+        due = min(reader.active + wire.IDLE_SECONDS for reader in self.readers.values())
+        for reader in self.readers.values():
+            if reader.current is not None:
+                due = min(due, reader.current.started + wire.BATCH_SECONDS)
+        self._timer = loop.call_later(max(0, due - self.clock()), self._timeout)
+
+    def _timeout(self):
+        self._timer = None
+        self.expire()
+
+    def expire(self):
+        now = self.clock()
+        for key, reader in tuple(self.readers.items()):
+            if reader.failure:
+                self.discard(key, reader.failure)
+            elif (
+                reader.current is not None
+                and now >= reader.current.started + wire.BATCH_SECONDS
+            ):
+                self.discard(key, "batch_expired")
+            elif now >= reader.active + wire.IDLE_SECONDS:
+                self.discard(key, "expired")
+        self._schedule()
+
+    def _account(self, exclude=None):
+        self.budget.set_pending(
+            sum(r.pending.size for r in self.readers.values() if r is not exclude)
+        )
 
     def _position(self, version):
         return wire.Position(
@@ -99,6 +154,7 @@ class MonitorService:
         """Reserve V and subscribe to its successor without yielding to a write."""
         if self.query._closed:
             return wire.failure("stopped")
+        self.expire()
         owner = self.query._owner()
         if (
             self.store.redacted_parameters
@@ -116,10 +172,14 @@ class MonitorService:
                 or reader.current.header.source is not None
             ):
                 return wire.failure("conflict")
+            reader.active = self.clock()
             return reader.current.header
+        for dead in self.retired.values():
+            if (dead.owner, dead.request_id) == key:
+                return wire.failure(dead.reason)
         if (
-            len(self.readers) >= 4
-            or sum(r.owner == owner for r in self.readers.values()) >= 2
+            len(self.readers) >= MAX_READERS
+            or sum(r.owner == owner for r in self.readers.values()) >= MAX_PER_OWNER
         ):
             return wire.failure("resource_exhausted")
         try:
@@ -145,16 +205,25 @@ class MonitorService:
             target=self._position(version),
             as_of=version.as_of.replace("+00:00", "Z"),
         )
+        now = self.clock()
+        try:
+            transfer = Transfer(
+                header, version, self.observations.current, self.budget, now
+            )
+        except BuildFailure as exc:
+            return wire.failure(str(exc))
         self.readers[session] = Reader(
             owner,
             request.request_id,
             selection,
             header.target,
-            Transfer(header, version, self.observations.current),
+            transfer,
+            now,
         )
         self.requests[key] = session
         self.published = version
         self.store.on_publish = self.publish
+        self._schedule()
         return header
 
     def find(self, request: wire.Identity) -> Reader | wire.Error:
@@ -162,15 +231,24 @@ class MonitorService:
             return wire.failure("stopped")
         if request.session_id != self.query.session_id:
             return wire.failure("session_changed")
+        self.expire()
         reader = self.readers.get(request.monitor_id)
         if reader is None:
-            return wire.failure("expired")
+            dead = self.retired.get(request.monitor_id)
+            if dead is None:
+                return wire.failure("expired")
+            if not hmac.compare_digest(dead.owner, self.query._owner()):
+                return wire.failure("permission_denied")
+            if dead.selection_hash != request.selection_hash:
+                return wire.failure("selection_changed")
+            return wire.failure(dead.reason)
         if not hmac.compare_digest(reader.owner, self.query._owner()):
             return wire.failure("permission_denied")
         if reader.selection.digest() != request.selection_hash:
             return wire.failure("selection_changed")
         if reader.failure:
             return wire.failure(reader.failure)
+        reader.active = self.clock()
         return reader
 
     def publish(self, version, hints):
@@ -203,9 +281,11 @@ class MonitorService:
             reader.pending.collect(
                 reader.selection, previous, version, hints, available
             )
+            self._account()
             reader.latest = self._position(version)
-        except PendingOverflow as exc:
+        except (PendingOverflow, BuildFailure) as exc:
             reader.invalidate(str(exc))
+            self._account()
 
     def poll(self, request: wire.Poll) -> wire.Batch | wire.Unchanged | wire.Error:
         """Swap the collection at W. No writer can add X to a frozen batch."""
@@ -241,27 +321,116 @@ class MonitorService:
             target=reader.latest,
             as_of=version.as_of.replace("+00:00", "Z"),
         )
-        reader.current = Transfer(
-            header, version, self.observations.current, reader.pending
-        )
+        self._account(exclude=reader)
+        try:
+            reader.current = Transfer(
+                header,
+                version,
+                self.observations.current,
+                self.budget,
+                self.clock(),
+                reader.pending,
+            )
+        except BuildFailure as exc:
+            self.discard(request.monitor_id, str(exc))
+            return wire.failure(str(exc))
         reader.pending = reader.pending.successor()
         return header
 
-    def discard(self, monitor_id):
+    async def page(self, request: wire.Page) -> wire.Data | wire.Error:
+        reader = self.find(request)
+        if isinstance(reader, wire.Error):
+            return reader
+        transfer = reader.current
+        if transfer is None or transfer.header.batch_id != request.batch_id:
+            return wire.failure("conflict")
+        try:
+            index = transfer.index(self.query._key, request.cursor)
+            reason = await self.builders.prepare(transfer, reader.selection)
+            # Revalidate lease, authorization and identity after every await.
+            after = self.find(request)
+            if isinstance(after, wire.Error):
+                return after
+            if reader is not after or reader.current is not transfer:
+                return wire.failure("conflict")
+            if reason:
+                self.discard(request.monitor_id, reason)
+                return wire.failure(reason)
+            return transfer.page(self.query._key, index)
+        except asyncio.CancelledError:
+            if reader.current is transfer:
+                self.discard(request.monitor_id, "cancelled")
+            raise
+        except BuildFailure as exc:
+            return wire.failure(str(exc))
+
+    def chunk(self, request: wire.Chunk) -> wire.Part | wire.Error:
+        reader = self.find(request)
+        if isinstance(reader, wire.Error):
+            return reader
+        transfer = reader.current
+        if transfer is None or transfer.header.batch_id != request.batch_id:
+            return wire.failure("conflict")
+        try:
+            return transfer.chunk(request)
+        except BuildFailure as exc:
+            return wire.failure(str(exc))
+
+    def ack(self, request: wire.Ack) -> wire.Acked | wire.Error:
+        reader = self.find(request)
+        if isinstance(reader, wire.Error):
+            return reader
+        if reader.last_ack != request:
+            if reader.current is None or not reader.current.accepts(request):
+                return wire.failure("conflict")
+            reader.last_ack = request
+            reader.advance()
+        return wire.Acked(
+            **request.batch_address(), op="acked", position=request.position
+        )
+
+    def shutdown(self, request: wire.Close) -> wire.Closed | wire.Error:
+        reader = self.find(request)
+        if isinstance(reader, wire.Error) and reader.code not in (
+            "expired",
+            "history_lost",
+            "cancelled",
+            "batch_expired",
+            "pending_keys",
+            "pending_bytes",
+            "scope_missing",
+            "resource_exhausted",
+            "unsupported_projection",
+        ):
+            return reader
+        self.discard(request.monitor_id)
+        return wire.Closed(**request.address(), op="closed")
+
+    def discard(self, monitor_id, reason="expired"):
         reader = self.readers.pop(monitor_id, None)
         if reader is None:
             return
         self.requests.pop((reader.owner, reader.request_id))
-        reader.current = None
-        reader.pending.clear()
+        self.retired[monitor_id] = Retired(
+            reader.owner, reader.selection.digest(), reader.request_id, reason
+        )
+        if len(self.retired) > 32:
+            del self.retired[next(iter(self.retired))]
+        reader.invalidate(reason)
+        self._account()
         if not self.readers:
             self.store.on_publish = None
             self.published = None
+            self.builders.close()
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
 
     def close(self):
         for monitor_id in tuple(self.readers):
             self.discard(monitor_id)
         if self.query._closed:
+            self.retired.clear()
             self.observations = Observations()
 
 
