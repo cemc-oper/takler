@@ -57,6 +57,7 @@ from takler.protocol.error_code import error_name_for_code
 if TYPE_CHECKING:
     from takler.server.connect_config import ConnectConfig
     from takler.client.query_client import QueryClient, QuerySnapshot
+    from takler.client.monitor import MonitorSession
 
 __all__ = [
     "SSL_TARGET_NAME_OVERRIDE_OPTION",
@@ -170,6 +171,38 @@ class TaklerServiceClient:
                 secret_file=resolve_secret_file(secret_file, connect_config),
             )
         self.transport: ClientTransport = transport
+
+    def open_monitor(
+        self,
+        *,
+        scope_path: str = "/",
+        depth: int | None = None,
+        field_groups=None,
+        interval: float = 0.25,
+        timeout: float = 15,
+        max_rebuilds: int = 2,
+        on_update=None,
+    ) -> MonitorSession:
+        """Start an independent reader. Use it as a context manager or close it explicitly."""
+        from takler.client._monitor_transport import MonitorConnection
+        from takler.client.monitor import MonitorSession
+        from takler.protocol.monitor_v1 import FULL_DEFAULT_GROUPS, Selection
+
+        selection = Selection(
+            scope_path=scope_path,
+            depth=depth,
+            field_groups=list(
+                FULL_DEFAULT_GROUPS if field_groups is None else field_groups
+            ),
+        )
+        return MonitorSession(
+            MonitorConnection(self.transport),
+            selection,
+            interval=interval,
+            timeout=timeout,
+            max_rebuilds=max_rebuilds,
+            on_update=on_update,
+        ).open()
 
     @cached_property
     def query_client(self) -> QueryClient:
