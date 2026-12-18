@@ -1,0 +1,256 @@
+{
+  "cases": [
+    {
+      "id": "capabilities",
+      "request": true,
+      "valid": true,
+      "raw": "{\"op\":\"capabilities\",\"version\":1}"
+    },
+    {
+      "id": "open",
+      "request": true,
+      "valid": true,
+      "raw": "{\"op\":\"open\",\"version\":1,\"request_id\":\"open-1\",\"selection\":{\"scope_path\":\"/预报\",\"depth\":null,\"field_groups\":[\"summary\",\"definition\",\"parameters\",\"runtime\",\"artifacts\",\"service\"]}}"
+    },
+    {
+      "id": "page",
+      "request": true,
+      "valid": true,
+      "raw": "{\"op\":\"page\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"cursor\":\"p-0\"}"
+    },
+    {
+      "id": "chunk",
+      "request": true,
+      "valid": true,
+      "raw": "{\"op\":\"chunk\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"blob_id\":\"block\",\"offset\":0}"
+    },
+    {
+      "id": "poll",
+      "request": true,
+      "valid": true,
+      "raw": "{\"op\":\"poll\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"position\":{\"tree\":4,\"observation\":1}}"
+    },
+    {
+      "id": "ack",
+      "request": true,
+      "valid": true,
+      "raw": "{\"op\":\"ack\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"proof\":{\"count\":1,\"size\":20,\"sha256\":\"26269530555ff1b6f9f804a10595e4a6dcd076f92ee40b3700c84bfc940c9163\"},\"position\":{\"tree\":9007199254740993,\"observation\":2}}"
+    },
+    {
+      "id": "close",
+      "request": true,
+      "valid": true,
+      "raw": "{\"op\":\"close\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\"}"
+    },
+    {
+      "id": "supported",
+      "request": false,
+      "valid": true,
+      "raw": "{\"op\":\"supported\",\"version\":1,\"field_groups\":[\"summary\",\"definition\",\"parameters\",\"runtime\",\"artifacts\",\"service\"],\"explanations\":[\"time\",\"trigger\",\"limit\",\"capacity\"],\"page_bytes\":262144,\"page_nodes\":2048,\"chunk_bytes\":65536,\"field_bytes\":16777216,\"batch_bytes\":536870912,\"idle_seconds\":120,\"batch_seconds\":120}"
+    },
+    {
+      "id": "batch",
+      "request": false,
+      "valid": true,
+      "raw": "{\"op\":\"batch\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"source\":{\"tree\":4,\"observation\":1},\"target\":{\"tree\":9007199254740993,\"observation\":2},\"cursor\":\"p-0\",\"as_of\":\"2026-12-18T14:00:00Z\"}"
+    },
+    {
+      "id": "data",
+      "request": false,
+      "valid": true,
+      "raw": "{\"op\":\"data\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"index\":0,\"count\":1,\"payload\":\"WyJjb250ZXh0IixbXSxudWxsXQo=\",\"blob\":null,\"next_cursor\":null,\"proof\":{\"count\":1,\"size\":20,\"sha256\":\"26269530555ff1b6f9f804a10595e4a6dcd076f92ee40b3700c84bfc940c9163\"}}"
+    },
+    {
+      "id": "part",
+      "request": false,
+      "valid": true,
+      "raw": "{\"op\":\"part\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"blob\":{\"blob_id\":\"block\",\"size\":20,\"sha256\":\"26269530555ff1b6f9f804a10595e4a6dcd076f92ee40b3700c84bfc940c9163\"},\"offset\":0,\"payload\":\"WyJjb250ZXh0IixbXSxudWxsXQo=\"}"
+    },
+    {
+      "id": "unchanged",
+      "request": false,
+      "valid": true,
+      "raw": "{\"op\":\"unchanged\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"position\":{\"tree\":9007199254740993,\"observation\":2}}"
+    },
+    {
+      "id": "acked",
+      "request": false,
+      "valid": true,
+      "raw": "{\"op\":\"acked\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"position\":{\"tree\":9007199254740993,\"observation\":2}}"
+    },
+    {
+      "id": "closed",
+      "request": false,
+      "valid": true,
+      "raw": "{\"op\":\"closed\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\"}"
+    },
+    {
+      "id": "error",
+      "request": false,
+      "valid": true,
+      "raw": "{\"op\":\"error\",\"version\":1,\"code\":\"expired\"}"
+    },
+    {
+      "id": "batch_base",
+      "request": false,
+      "valid": true,
+      "raw": "{\"op\":\"batch\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"source\":null,\"target\":{\"tree\":9007199254740993,\"observation\":2},\"cursor\":\"p-0\",\"as_of\":\"2026-12-18T14:00:00Z\"}"
+    },
+    {
+      "id": "data_wide",
+      "request": false,
+      "valid": true,
+      "raw": "{\"op\":\"data\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"index\":0,\"count\":1,\"payload\":null,\"blob\":{\"blob_id\":\"block\",\"size\":20,\"sha256\":\"26269530555ff1b6f9f804a10595e4a6dcd076f92ee40b3700c84bfc940c9163\"},\"next_cursor\":\"next\",\"proof\":null}"
+    },
+    {
+      "id": "capabilities_version",
+      "request": true,
+      "valid": false,
+      "raw": "{\"op\":\"capabilities\",\"version\":2}"
+    },
+    {
+      "id": "capabilities_boolean",
+      "request": true,
+      "valid": false,
+      "raw": "{\"op\":\"capabilities\",\"version\":true}"
+    },
+    {
+      "id": "capabilities_unknown",
+      "request": true,
+      "valid": false,
+      "raw": "{\"op\":\"replace\",\"version\":1}"
+    },
+    {
+      "id": "capabilities_extra",
+      "request": true,
+      "valid": false,
+      "raw": "{\"op\":\"capabilities\",\"version\":1,\"tree\":0}"
+    },
+    {
+      "id": "poll_float",
+      "request": true,
+      "valid": false,
+      "raw": "{\"op\":\"poll\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"position\":{\"tree\":1.0,\"observation\":0}}"
+    },
+    {
+      "id": "poll_overflow",
+      "request": true,
+      "valid": false,
+      "raw": "{\"op\":\"poll\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"position\":{\"tree\":9223372036854775808,\"observation\":0}}"
+    },
+    {
+      "id": "open_path",
+      "request": true,
+      "valid": false,
+      "raw": "{\"op\":\"open\",\"version\":1,\"request_id\":\"open-1\",\"selection\":{\"scope_path\":\"/x/../y\",\"depth\":null,\"field_groups\":[\"summary\",\"definition\",\"parameters\",\"runtime\",\"artifacts\",\"service\"]}}"
+    },
+    {
+      "id": "open_groups",
+      "request": true,
+      "valid": false,
+      "raw": "{\"op\":\"open\",\"version\":1,\"request_id\":\"open-1\",\"selection\":{\"scope_path\":\"/预报\",\"depth\":null,\"field_groups\":[\"summary\",\"summary\"]}}"
+    },
+    {
+      "id": "open_nested",
+      "request": true,
+      "valid": false,
+      "raw": "{\"op\":\"open\",\"version\":1,\"request_id\":\"open-1\",\"selection\":{\"scope_path\":\"/预报\",\"depth\":null,\"field_groups\":[\"summary\",\"definition\",\"parameters\",\"runtime\",\"artifacts\",\"service\"],\"plugin\":\"unknown\"}}"
+    },
+    {
+      "id": "page_empty",
+      "request": true,
+      "valid": false,
+      "raw": "{\"op\":\"page\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"cursor\":\"\"}"
+    },
+    {
+      "id": "chunk_negative",
+      "request": true,
+      "valid": false,
+      "raw": "{\"op\":\"chunk\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"blob_id\":\"block\",\"offset\":-1}"
+    },
+    {
+      "id": "ack_proof",
+      "request": true,
+      "valid": false,
+      "raw": "{\"op\":\"ack\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"proof\":{\"count\":1,\"size\":20,\"sha256\":\"a\"},\"position\":{\"tree\":9007199254740993,\"observation\":2}}"
+    },
+    {
+      "id": "batch_unchanged",
+      "request": false,
+      "valid": false,
+      "raw": "{\"op\":\"batch\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"source\":{\"tree\":4,\"observation\":1},\"target\":{\"tree\":4,\"observation\":1},\"cursor\":\"p-0\",\"as_of\":\"2026-12-18T14:00:00Z\"}"
+    },
+    {
+      "id": "batch_backward",
+      "request": false,
+      "valid": false,
+      "raw": "{\"op\":\"batch\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"source\":{\"tree\":4,\"observation\":1},\"target\":{\"tree\":3,\"observation\":2},\"cursor\":\"p-0\",\"as_of\":\"2026-12-18T14:00:00Z\"}"
+    },
+    {
+      "id": "data_both",
+      "request": false,
+      "valid": false,
+      "raw": "{\"op\":\"data\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"index\":0,\"count\":1,\"payload\":\"WyJjb250ZXh0IixbXSxudWxsXQo=\",\"blob\":{\"blob_id\":\"block\",\"size\":20,\"sha256\":\"26269530555ff1b6f9f804a10595e4a6dcd076f92ee40b3700c84bfc940c9163\"},\"next_cursor\":null,\"proof\":{\"count\":1,\"size\":20,\"sha256\":\"26269530555ff1b6f9f804a10595e4a6dcd076f92ee40b3700c84bfc940c9163\"}}"
+    },
+    {
+      "id": "data_missing",
+      "request": false,
+      "valid": false,
+      "raw": "{\"op\":\"data\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"index\":0,\"count\":1,\"payload\":\"WyJjb250ZXh0IixbXSxudWxsXQo=\",\"blob\":null,\"next_cursor\":null,\"proof\":null}"
+    },
+    {
+      "id": "data_bad_count",
+      "request": false,
+      "valid": false,
+      "raw": "{\"op\":\"data\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"index\":0,\"count\":2,\"payload\":\"WyJjb250ZXh0IixbXSxudWxsXQo=\",\"blob\":null,\"next_cursor\":null,\"proof\":{\"count\":1,\"size\":20,\"sha256\":\"26269530555ff1b6f9f804a10595e4a6dcd076f92ee40b3700c84bfc940c9163\"}}"
+    },
+    {
+      "id": "data_bad_base64",
+      "request": false,
+      "valid": false,
+      "raw": "{\"op\":\"data\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"index\":0,\"count\":1,\"payload\":\"!!!\",\"blob\":null,\"next_cursor\":null,\"proof\":{\"count\":1,\"size\":20,\"sha256\":\"26269530555ff1b6f9f804a10595e4a6dcd076f92ee40b3700c84bfc940c9163\"}}"
+    },
+    {
+      "id": "part_truncated",
+      "request": false,
+      "valid": false,
+      "raw": "{\"op\":\"part\",\"version\":1,\"session_id\":\"service-1\",\"monitor_id\":\"reader_1\",\"selection_hash\":\"97a55f1e41fcd98c848104f236e9ba8fafcaf6db48fe60b1fbdc9c5cdf26200f\",\"batch_id\":\"b1\",\"blob\":{\"blob_id\":\"block\",\"size\":20,\"sha256\":\"26269530555ff1b6f9f804a10595e4a6dcd076f92ee40b3700c84bfc940c9163\"},\"offset\":1,\"payload\":\"WyJjb250ZXh0IixbXSxudWxsXQo=\"}"
+    },
+    {
+      "id": "error_private",
+      "request": false,
+      "valid": false,
+      "raw": "{\"op\":\"error\",\"version\":1,\"code\":\"expired\",\"message\":\"unsafe\"}"
+    },
+    {
+      "id": "error_code",
+      "request": false,
+      "valid": false,
+      "raw": "{\"op\":\"error\",\"version\":1,\"code\":\"oops\"}"
+    },
+    {
+      "id": "supported_large",
+      "request": false,
+      "valid": false,
+      "raw": "{\"op\":\"supported\",\"version\":1,\"field_groups\":[\"summary\",\"definition\",\"parameters\",\"runtime\",\"artifacts\",\"service\"],\"explanations\":[\"time\",\"trigger\",\"limit\",\"capacity\"],\"page_bytes\":262144,\"page_nodes\":2048,\"chunk_bytes\":65537,\"field_bytes\":16777216,\"batch_bytes\":536870912,\"idle_seconds\":120,\"batch_seconds\":120}"
+    },
+    {
+      "id": "capabilities_duplicate",
+      "request": true,
+      "valid": false,
+      "raw": "{\"version\":1,\"op\":\"capabilities\",\"version\":1}"
+    },
+    {
+      "id": "capabilities_missing",
+      "request": true,
+      "valid": false,
+      "raw": "{\"op\":\"capabilities\"}"
+    },
+    {
+      "id": "open_unicode",
+      "request": true,
+      "valid": false,
+      "raw": "{\"version\":1,\"op\":\"open\",\"request_id\":\"x\",\"selection\":{\"scope_path\":\"/a\\ud800\",\"depth\":0,\"field_groups\":[\"summary\"]}}"
+    }
+  ]
+}

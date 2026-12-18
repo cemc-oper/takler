@@ -996,6 +996,7 @@ QUERY_PRIVILEGE_BY_METHOD: Dict[str, PrivilegeLevel] = {
         "ReadFullSnapshot",
         "ReadFullSnapshotChunk",
         "CancelFullSnapshot",
+        "Monitor",
     )
 }
 

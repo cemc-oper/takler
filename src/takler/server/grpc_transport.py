@@ -238,6 +238,11 @@ class GrpcTransport(
             reply = await service.chunk(document)
         return query_to_pb2(reply)
 
+    async def Monitor(self, request, context):
+        from takler.server.monitor import dispatch
+
+        return query_to_pb2(await dispatch(self.scheduler, request.json))
+
     async def GetCapabilities(self, request, context):
         return await self._query(request, "capabilities_request")
 

@@ -1,0 +1,1086 @@
+{
+  "replies": {
+    "acked": {
+      "$defs": {
+        "Position": {
+          "additionalProperties": false,
+          "properties": {
+            "observation": {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "title": "Observation",
+              "type": "integer"
+            },
+            "tree": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Tree",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "tree",
+            "observation"
+          ],
+          "title": "Position",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "batch_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Batch Id",
+          "type": "string"
+        },
+        "monitor_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Monitor Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "acked",
+          "title": "Op",
+          "type": "string"
+        },
+        "position": {
+          "$ref": "#/$defs/Position"
+        },
+        "selection_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Selection Hash",
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "session_id",
+        "monitor_id",
+        "selection_hash",
+        "batch_id",
+        "op",
+        "position"
+      ],
+      "title": "Acked",
+      "type": "object"
+    },
+    "batch": {
+      "$defs": {
+        "Position": {
+          "additionalProperties": false,
+          "properties": {
+            "observation": {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "title": "Observation",
+              "type": "integer"
+            },
+            "tree": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Tree",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "tree",
+            "observation"
+          ],
+          "title": "Position",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "as_of": {
+          "title": "As Of",
+          "type": "string"
+        },
+        "batch_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Batch Id",
+          "type": "string"
+        },
+        "cursor": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Cursor",
+          "type": "string"
+        },
+        "monitor_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Monitor Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "batch",
+          "title": "Op",
+          "type": "string"
+        },
+        "selection_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Selection Hash",
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Position"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/Position"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "session_id",
+        "monitor_id",
+        "selection_hash",
+        "batch_id",
+        "op",
+        "source",
+        "target",
+        "cursor",
+        "as_of"
+      ],
+      "title": "Batch",
+      "type": "object"
+    },
+    "closed": {
+      "additionalProperties": false,
+      "properties": {
+        "monitor_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Monitor Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "closed",
+          "title": "Op",
+          "type": "string"
+        },
+        "selection_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Selection Hash",
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "session_id",
+        "monitor_id",
+        "selection_hash",
+        "op"
+      ],
+      "title": "Closed",
+      "type": "object"
+    },
+    "data": {
+      "$defs": {
+        "Blob": {
+          "additionalProperties": false,
+          "properties": {
+            "blob_id": {
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "title": "Blob Id",
+              "type": "string"
+            },
+            "sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Sha256",
+              "type": "string"
+            },
+            "size": {
+              "maximum": 67108864,
+              "minimum": 1,
+              "title": "Size",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "blob_id",
+            "size",
+            "sha256"
+          ],
+          "title": "Blob",
+          "type": "object"
+        },
+        "Proof": {
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "maximum": 536870912,
+              "minimum": 1,
+              "title": "Count",
+              "type": "integer"
+            },
+            "sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Sha256",
+              "type": "string"
+            },
+            "size": {
+              "maximum": 536870912,
+              "minimum": 1,
+              "title": "Size",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "count",
+            "size",
+            "sha256"
+          ],
+          "title": "Proof",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "batch_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Batch Id",
+          "type": "string"
+        },
+        "blob": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Blob"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "maximum": 2048,
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "index": {
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "title": "Index",
+          "type": "integer"
+        },
+        "monitor_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Monitor Id",
+          "type": "string"
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Cursor"
+        },
+        "op": {
+          "const": "data",
+          "title": "Op",
+          "type": "string"
+        },
+        "payload": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Payload"
+        },
+        "proof": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Proof"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "selection_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Selection Hash",
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "session_id",
+        "monitor_id",
+        "selection_hash",
+        "batch_id",
+        "op",
+        "index",
+        "count",
+        "payload",
+        "blob",
+        "next_cursor",
+        "proof"
+      ],
+      "title": "Data",
+      "type": "object"
+    },
+    "error": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_request",
+            "unsupported_version",
+            "unsupported_capability",
+            "unsupported_projection",
+            "permission_denied",
+            "session_changed",
+            "selection_changed",
+            "scope_missing",
+            "expired",
+            "not_ready",
+            "history_lost",
+            "pending_keys",
+            "pending_bytes",
+            "batch_expired",
+            "resource_exhausted",
+            "field_too_large",
+            "conflict",
+            "cancelled",
+            "stopped",
+            "internal_error"
+          ],
+          "title": "Code",
+          "type": "string"
+        },
+        "op": {
+          "const": "error",
+          "title": "Op",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "code"
+      ],
+      "title": "Error",
+      "type": "object"
+    },
+    "part": {
+      "$defs": {
+        "Blob": {
+          "additionalProperties": false,
+          "properties": {
+            "blob_id": {
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "title": "Blob Id",
+              "type": "string"
+            },
+            "sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Sha256",
+              "type": "string"
+            },
+            "size": {
+              "maximum": 67108864,
+              "minimum": 1,
+              "title": "Size",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "blob_id",
+            "size",
+            "sha256"
+          ],
+          "title": "Blob",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "batch_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Batch Id",
+          "type": "string"
+        },
+        "blob": {
+          "$ref": "#/$defs/Blob"
+        },
+        "monitor_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Monitor Id",
+          "type": "string"
+        },
+        "offset": {
+          "exclusiveMaximum": 67108864,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "op": {
+          "const": "part",
+          "title": "Op",
+          "type": "string"
+        },
+        "payload": {
+          "title": "Payload",
+          "type": "string"
+        },
+        "selection_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Selection Hash",
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "session_id",
+        "monitor_id",
+        "selection_hash",
+        "batch_id",
+        "op",
+        "blob",
+        "offset",
+        "payload"
+      ],
+      "title": "Part",
+      "type": "object"
+    },
+    "supported": {
+      "additionalProperties": false,
+      "properties": {
+        "batch_bytes": {
+          "exclusiveMinimum": 0,
+          "maximum": 536870912,
+          "title": "Batch Bytes",
+          "type": "integer"
+        },
+        "batch_seconds": {
+          "exclusiveMinimum": 0,
+          "maximum": 86400,
+          "title": "Batch Seconds",
+          "type": "integer"
+        },
+        "chunk_bytes": {
+          "exclusiveMinimum": 0,
+          "maximum": 65536,
+          "title": "Chunk Bytes",
+          "type": "integer"
+        },
+        "explanations": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Explanations",
+          "type": "array"
+        },
+        "field_bytes": {
+          "exclusiveMinimum": 0,
+          "maximum": 16777216,
+          "title": "Field Bytes",
+          "type": "integer"
+        },
+        "field_groups": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Field Groups",
+          "type": "array"
+        },
+        "idle_seconds": {
+          "exclusiveMinimum": 0,
+          "maximum": 86400,
+          "title": "Idle Seconds",
+          "type": "integer"
+        },
+        "op": {
+          "const": "supported",
+          "title": "Op",
+          "type": "string"
+        },
+        "page_bytes": {
+          "exclusiveMinimum": 0,
+          "maximum": 262144,
+          "title": "Page Bytes",
+          "type": "integer"
+        },
+        "page_nodes": {
+          "exclusiveMinimum": 0,
+          "maximum": 2048,
+          "title": "Page Nodes",
+          "type": "integer"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "field_groups",
+        "explanations",
+        "page_bytes",
+        "page_nodes",
+        "chunk_bytes",
+        "field_bytes",
+        "batch_bytes",
+        "idle_seconds",
+        "batch_seconds"
+      ],
+      "title": "Supported",
+      "type": "object"
+    },
+    "unchanged": {
+      "$defs": {
+        "Position": {
+          "additionalProperties": false,
+          "properties": {
+            "observation": {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "title": "Observation",
+              "type": "integer"
+            },
+            "tree": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Tree",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "tree",
+            "observation"
+          ],
+          "title": "Position",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "monitor_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Monitor Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "unchanged",
+          "title": "Op",
+          "type": "string"
+        },
+        "position": {
+          "$ref": "#/$defs/Position"
+        },
+        "selection_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Selection Hash",
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "session_id",
+        "monitor_id",
+        "selection_hash",
+        "op",
+        "position"
+      ],
+      "title": "Unchanged",
+      "type": "object"
+    }
+  },
+  "requests": {
+    "ack": {
+      "$defs": {
+        "Position": {
+          "additionalProperties": false,
+          "properties": {
+            "observation": {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "title": "Observation",
+              "type": "integer"
+            },
+            "tree": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Tree",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "tree",
+            "observation"
+          ],
+          "title": "Position",
+          "type": "object"
+        },
+        "Proof": {
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "maximum": 536870912,
+              "minimum": 1,
+              "title": "Count",
+              "type": "integer"
+            },
+            "sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Sha256",
+              "type": "string"
+            },
+            "size": {
+              "maximum": 536870912,
+              "minimum": 1,
+              "title": "Size",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "count",
+            "size",
+            "sha256"
+          ],
+          "title": "Proof",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "batch_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Batch Id",
+          "type": "string"
+        },
+        "monitor_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Monitor Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "ack",
+          "title": "Op",
+          "type": "string"
+        },
+        "position": {
+          "$ref": "#/$defs/Position"
+        },
+        "proof": {
+          "$ref": "#/$defs/Proof"
+        },
+        "selection_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Selection Hash",
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "session_id",
+        "monitor_id",
+        "selection_hash",
+        "batch_id",
+        "op",
+        "position",
+        "proof"
+      ],
+      "title": "Ack",
+      "type": "object"
+    },
+    "capabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "capabilities",
+          "title": "Op",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "op"
+      ],
+      "title": "Capabilities",
+      "type": "object"
+    },
+    "chunk": {
+      "additionalProperties": false,
+      "properties": {
+        "batch_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Batch Id",
+          "type": "string"
+        },
+        "blob_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Blob Id",
+          "type": "string"
+        },
+        "monitor_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Monitor Id",
+          "type": "string"
+        },
+        "offset": {
+          "exclusiveMaximum": 67108864,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "op": {
+          "const": "chunk",
+          "title": "Op",
+          "type": "string"
+        },
+        "selection_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Selection Hash",
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "session_id",
+        "monitor_id",
+        "selection_hash",
+        "batch_id",
+        "op",
+        "blob_id",
+        "offset"
+      ],
+      "title": "Chunk",
+      "type": "object"
+    },
+    "close": {
+      "additionalProperties": false,
+      "properties": {
+        "monitor_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Monitor Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "close",
+          "title": "Op",
+          "type": "string"
+        },
+        "selection_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Selection Hash",
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "session_id",
+        "monitor_id",
+        "selection_hash",
+        "op"
+      ],
+      "title": "Close",
+      "type": "object"
+    },
+    "open": {
+      "$defs": {
+        "Selection": {
+          "additionalProperties": false,
+          "properties": {
+            "depth": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Depth"
+            },
+            "field_groups": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Field Groups",
+              "type": "array"
+            },
+            "scope_path": {
+              "title": "Scope Path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "scope_path",
+            "depth",
+            "field_groups"
+          ],
+          "title": "Selection",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "open",
+          "title": "Op",
+          "type": "string"
+        },
+        "request_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Request Id",
+          "type": "string"
+        },
+        "selection": {
+          "$ref": "#/$defs/Selection"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "request_id",
+        "selection"
+      ],
+      "title": "Open",
+      "type": "object"
+    },
+    "page": {
+      "additionalProperties": false,
+      "properties": {
+        "batch_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Batch Id",
+          "type": "string"
+        },
+        "cursor": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Cursor",
+          "type": "string"
+        },
+        "monitor_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Monitor Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "page",
+          "title": "Op",
+          "type": "string"
+        },
+        "selection_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Selection Hash",
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "session_id",
+        "monitor_id",
+        "selection_hash",
+        "batch_id",
+        "op",
+        "cursor"
+      ],
+      "title": "Page",
+      "type": "object"
+    },
+    "poll": {
+      "$defs": {
+        "Position": {
+          "additionalProperties": false,
+          "properties": {
+            "observation": {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "title": "Observation",
+              "type": "integer"
+            },
+            "tree": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Tree",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "tree",
+            "observation"
+          ],
+          "title": "Position",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "monitor_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Monitor Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "poll",
+          "title": "Op",
+          "type": "string"
+        },
+        "position": {
+          "$ref": "#/$defs/Position"
+        },
+        "selection_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Selection Hash",
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "session_id",
+        "monitor_id",
+        "selection_hash",
+        "op",
+        "position"
+      ],
+      "title": "Poll",
+      "type": "object"
+    }
+  }
+}

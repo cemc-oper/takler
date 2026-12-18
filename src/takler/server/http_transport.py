@@ -303,6 +303,20 @@ def create_app(
             raw.extend(part)
             if len(raw) > MAX_PAGE_BYTES:
                 raise HTTPException(status_code=413, detail="query document too large")
+        if method == "Monitor":
+            from takler.server.monitor import dispatch
+
+            token = (
+                set_call_credentials(outcome.credentials)
+                if outcome.credentials
+                else None
+            )
+            try:
+                data = await dispatch(handlers.scheduler, bytes(raw))
+                return Response(data, media_type="application/json")
+            finally:
+                if token is not None:
+                    reset_call_credentials(token)
         try:
             document = decode_query_document(bytes(raw), expected=expected)
         except WireError:
@@ -344,6 +358,10 @@ def create_app(
                 if token is not None:
                     reset_call_credentials(token)
         return Response(_query_wire_bytes(reply), media_type="application/json")
+
+    @app.post(API_PREFIX + "/query/monitor")
+    async def monitor(request: Request):
+        return await run_query(request, "Monitor", "monitor")
 
     @app.post(API_PREFIX + "/query/capabilities")
     async def query_capabilities(request: Request):

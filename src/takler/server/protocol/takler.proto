@@ -234,4 +234,6 @@ service TaklerQuery {
   rpc ReadFullSnapshot(QueryDocumentPayload) returns (QueryDocumentPayload) {}
   rpc ReadFullSnapshotChunk(QueryDocumentPayload) returns (QueryDocumentPayload) {}
   rpc CancelFullSnapshot(QueryDocumentPayload) returns (QueryDocumentPayload) {}
+  // Independent, versioned monitor documents. Existing v1 responses stay unchanged.
+  rpc Monitor(QueryDocumentPayload) returns (QueryDocumentPayload) {}
 }
