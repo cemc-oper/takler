@@ -44,3 +44,14 @@ def test_event_wakeup_example(tmp_path):
         "/demo/hello complete 1",
         "/demo/again complete 1",
     ]
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(os.name != "posix", reason="template checks require POSIX")
+def test_observe_result_example(tmp_path):
+    lines = _run_example(tmp_path, "observe_result.py")
+    assert "preflight passed" in lines
+    assert "observation success required_complete" in lines
+    assert lines.count("/demo/hello complete reported_complete") == 1
+    assert lines.count("Hello from Takler") == 1
+    assert not list(tmp_path.rglob("*.job*"))

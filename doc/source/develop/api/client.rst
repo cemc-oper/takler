@@ -72,6 +72,27 @@ extra 提供（ M3 任务 8 ）。命令方法只收发
 
 .. autoclass:: takler.protocol.monitor_v1.Position
 
+预检和等待结果
+--------------
+
+检查定义时显式导入 ``takler.preflight``。只把 ``PreflightReport.ok``
+为真的结果当作全部通过。等待指定任务使用 ``takler.client.results``。
+结果也可以是观察超时或中断。调用方式、退出码示例和边界见
+:doc:`/guide/results`。
+
+.. autosummary::
+   :toctree: generated
+
+   takler.preflight.preflight
+   takler.preflight.PreflightReport
+   takler.preflight.JobCheck
+   takler.preflight.Finding
+   takler.client.results.ResultTarget
+   takler.client.results.TaskEvidence
+   takler.client.results.ResultSample
+   takler.client.results.WaitResult
+   takler.client.results.wait_for_result
+
 凭据
 ----
 

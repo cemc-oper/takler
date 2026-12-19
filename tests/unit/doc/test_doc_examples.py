@@ -10,10 +10,8 @@ Each test below imports one example module directly (so a broken import
 fails loudly) and re-derives its flow, then runs ``check_job_creation`` (or an
 equivalent rendering assertion) against it.
 
-Generated job/output files (``*.job*`` and the ``.<try_no>`` output file) are
-already excluded by ``.gitignore``; this module cleans up its own after each
-test so repeated local runs don't accumulate stray files under
-``doc/examples/``.
+Tests that may render jobs, including trigger checks which can start other
+tasks, run against private copies of the tutorial sources and templates.
 """
 
 from __future__ import annotations
@@ -48,17 +46,14 @@ def _load_module(path: Path) -> ModuleType:
 
 
 @pytest.fixture
-def cleanup_generated_files():
-    """Remove job/output files the examples create under ``test/``."""
-    test_dir = EXAMPLES_DIR / "test"
-    before = set(test_dir.iterdir())
-    yield
-    for path in test_dir.iterdir():
-        if path not in before:
-            if path.is_dir():
-                shutil.rmtree(path)
-            else:
-                path.unlink()
+def tutorial_dir(tmp_path: Path) -> Path:
+    """Keep generated jobs and outputs separate from the user's examples."""
+    home = tmp_path / "getting_started"
+    (home / "test").mkdir(parents=True)
+    for pattern in ("*.py", "test/*.takler"):
+        for path in EXAMPLES_DIR.glob(pattern):
+            shutil.copyfile(path, home / path.relative_to(EXAMPLES_DIR))
+    return home
 
 
 def test_step1_define_flow_builds_expected_tree():
@@ -76,7 +71,7 @@ def test_step1_define_flow_builds_expected_tree():
     )
 
 
-def test_step2_check_job_creation_succeeds(cleanup_generated_files):
+def test_step2_check_job_creation_succeeds(tutorial_dir):
     """``step2_check_job_creation.py``'s flow renders its job script cleanly.
 
     This is the regression check literalinclude relies on: if a change to
@@ -86,7 +81,7 @@ def test_step2_check_job_creation_succeeds(cleanup_generated_files):
     """
     from takler.tasks.shell import check_job_creation
 
-    module = _load_module(EXAMPLES_DIR / "step2_check_job_creation.py")
+    module = _load_module(tutorial_dir / "step2_check_job_creation.py")
 
     flow = module.create_flow()
     task1 = flow.find_node("/test/t1")
@@ -187,7 +182,7 @@ def test_step5_user_parameter_takes_priority_over_generated_of_same_name():
     assert resolved.value == str(Path(module.TAKLER_HOME, "test/task1.takler"))
 
 
-def test_step6_triggers_block_until_upstream_task_completes():
+def test_step6_triggers_block_until_upstream_task_completes(tutorial_dir):
     """``step6_triggers.py``'s ``t2`` depends on ``t1 == complete``.
 
     Mirrors the exact scenario walked through in triggers.rst: before ``t1``
@@ -196,7 +191,7 @@ def test_step6_triggers_block_until_upstream_task_completes():
     """
     from takler.core import NodeStatus
 
-    module = _load_module(EXAMPLES_DIR / "step6_triggers.py")
+    module = _load_module(tutorial_dir / "step6_triggers.py")
     flow = module.create_flow()
 
     task1 = flow.find_node("/test/t1")
@@ -209,7 +204,7 @@ def test_step6_triggers_block_until_upstream_task_completes():
     assert task2.resolve_dependencies() is True
 
 
-def test_step7_complete_trigger_completes_task_without_running_it():
+def test_step7_complete_trigger_completes_task_without_running_it(tutorial_dir):
     """``step7_complete_trigger.py``'s ``t2`` completes once ``t1`` sets event ``a``.
 
     Mirrors the exact scenario walked through in complete-triggers.rst: the
@@ -219,7 +214,7 @@ def test_step7_complete_trigger_completes_task_without_running_it():
     """
     from takler.core import NodeStatus
 
-    module = _load_module(EXAMPLES_DIR / "step7_complete_trigger.py")
+    module = _load_module(tutorial_dir / "step7_complete_trigger.py")
     flow = module.create_flow()
 
     task1 = flow.find_node("/test/t1")
@@ -242,7 +237,7 @@ def test_step7_complete_trigger_completes_task_without_running_it():
     assert task2.try_no == 0
 
 
-def test_step8_event_trigger_gates_downstream_task():
+def test_step8_event_trigger_gates_downstream_task(tutorial_dir):
     """``step8_events.py`` gates ``t2`` on t1's self-reported event ``a``.
 
     Mirrors the exact scenario walked through in events.rst: ``t2`` waits for
@@ -250,7 +245,7 @@ def test_step8_event_trigger_gates_downstream_task():
     reported, and resolves as soon as the event arrives — without waiting for
     ``t1`` to complete.
     """
-    module = _load_module(EXAMPLES_DIR / "step8_events.py")
+    module = _load_module(tutorial_dir / "step8_events.py")
     flow = module.create_flow()
 
     task1 = flow.find_node("/test/t1")
@@ -282,11 +277,11 @@ def test_step8_requeue_resets_events():
     assert task1.find_event("a").value is False
 
 
-def test_step8_task1_with_event_renders_cleanly(cleanup_generated_files):
+def test_step8_task1_with_event_renders_cleanly(tutorial_dir):
     """The ``task1_with_event.takler`` script renders without Jinja2 errors."""
     from takler.tasks.shell import ShellScriptTask
 
-    test_dir = EXAMPLES_DIR / "test"
+    test_dir = tutorial_dir / "test"
     task1 = ShellScriptTask("t1", str(test_dir / "task1_with_event.takler"))
     task1.add_parameter("TAKLER_HOME", str(test_dir))
     task1.update_generated_parameters()
@@ -294,14 +289,14 @@ def test_step8_task1_with_event_renders_cleanly(cleanup_generated_files):
     assert task1.check_job_creation()
 
 
-def test_step9_meter_trigger_gates_downstream_task():
+def test_step9_meter_trigger_gates_downstream_task(tutorial_dir):
     """``step9_meters.py`` gates ``t2`` on t1's meter ``step`` reaching 50.
 
     Mirrors the exact scenario walked through in meters.rst: ``t2`` waits for
     meter ``step`` to reach 50; values below the threshold still block it, and
     reaching the threshold releases it while ``t1`` is still running.
     """
-    module = _load_module(EXAMPLES_DIR / "step9_meters.py")
+    module = _load_module(tutorial_dir / "step9_meters.py")
     flow = module.create_flow()
 
     task1 = flow.find_node("/test/t1")
@@ -350,11 +345,11 @@ def test_step9_meter_rejects_values_outside_its_range():
         task1.set_meter("step", 101)
 
 
-def test_step9_task1_with_meter_renders_cleanly(cleanup_generated_files):
+def test_step9_task1_with_meter_renders_cleanly(tutorial_dir):
     """The ``task1_with_meter.takler`` script renders without Jinja2 errors."""
     from takler.tasks.shell import ShellScriptTask
 
-    test_dir = EXAMPLES_DIR / "test"
+    test_dir = tutorial_dir / "test"
     task1 = ShellScriptTask("t1", str(test_dir / "task1_with_meter.takler"))
     task1.add_parameter("TAKLER_HOME", str(test_dir))
     task1.update_generated_parameters()
@@ -430,15 +425,15 @@ def test_step10_requeue_resets_repeat_to_start():
     assert daily.repeat.value() == 20240101
 
 
-def test_step10_task1_with_repeat_renders_cleanly(cleanup_generated_files):
+def test_step10_task1_with_repeat_renders_cleanly(tutorial_dir):
     """The ``task1_with_repeat.takler`` script renders the repeat date variable."""
-    module = _load_module(EXAMPLES_DIR / "step10_repeat.py")
+    module = _load_module(tutorial_dir / "step10_repeat.py")
     flow = module.create_flow()
 
     task1 = flow.find_node("/test/daily/t1")
     assert task1.check_job_creation()
 
-    jobs = list((EXAMPLES_DIR / "test" / "daily").glob("t1.job*"))
+    jobs = list((tutorial_dir / "test" / "daily").glob("t1.job*"))
     assert len(jobs) == 1
     assert "processing date 20240101" in jobs[0].read_text()
 
@@ -1199,7 +1194,7 @@ def test_guide_async_task_decorator_rejects_before_building_a_task():
     assert calls == []
 
 
-def test_guide_check_job_creation_is_a_dry_run(cleanup_generated_files):
+def test_guide_check_job_creation_is_a_dry_run(tutorial_dir):
     """``check_job_creation`` renders job scripts without submitting anything.
 
     defining-flows.rst calls it a dry run: job files appear under
@@ -1208,13 +1203,13 @@ def test_guide_check_job_creation_is_a_dry_run(cleanup_generated_files):
     from takler.core import NodeStatus
     from takler.tasks.shell import check_job_creation
 
-    module = _load_module(EXAMPLES_DIR / "step1_define_flow.py")
+    module = _load_module(tutorial_dir / "step1_define_flow.py")
     flow = module.create_flow()
     task1 = flow.find_node("/test/t1")
 
     check_job_creation(flow)
 
-    assert (EXAMPLES_DIR / "test" / "t1.job0").exists()
+    assert (tutorial_dir / "test" / "t1.job0").exists()
     assert task1.state.node_status == NodeStatus.unknown
     assert task1.try_no == 0
 
@@ -1520,7 +1515,7 @@ def test_guide_undefined_variable_renders_as_empty_string(tmp_path):
     assert (tmp_path / "test/t1.job0").read_text().strip() == 'echo "yes"'
 
 
-def test_head_and_tail_takler_render_with_task1(cleanup_generated_files):
+def test_head_and_tail_takler_render_with_task1(tutorial_dir):
     """The head/tail/task1 templates referenced by understanding-includes.rst
     render together as one job script without a Jinja2 error.
 
@@ -1532,11 +1527,8 @@ def test_head_and_tail_takler_render_with_task1(cleanup_generated_files):
     """
     from takler.tasks.shell import ShellScriptTask
 
-    test_dir = EXAMPLES_DIR / "test"
+    test_dir = tutorial_dir / "test"
     task1 = ShellScriptTask("t1", str(test_dir / "task1.takler"))
-    # ``TAKLER_HOME`` set to ``test_dir`` (not its parent) so the generated
-    # job/output files land inside ``test/`` alongside the source templates,
-    # where ``cleanup_generated_files`` looks for and removes them.
     task1.add_parameter("TAKLER_HOME", str(test_dir))
     task1.update_generated_parameters()
 
@@ -2174,6 +2166,29 @@ def test_guide_cli_free_dep_dep_type_must_be_explicit(
 # ---------------------------------------------------------------------------
 
 
+def test_monitoring_and_result_guides_cover_public_contracts():
+    """Keep the guide's field list, reader budgets and result handlers current."""
+    from typing import get_args, get_type_hints
+
+    from takler.client.results import WaitResult
+    from takler.protocol import monitor_v1 as wire
+    from takler.server import monitor
+
+    index = _guide_page("index.rst")
+    for page in ("monitoring", "results"):
+        assert f"   {page}" in index.splitlines()
+    guide = _guide_page("monitoring.rst")
+    for group in wire.FULL_DEFAULT_GROUPS:
+        assert f"``{group}``" in guide
+    assert f"{wire.POLL_MS} ms" in guide
+    assert f"{wire.MAX_PENDING_KEYS:,} 个键" in guide
+    assert f"{monitor.MAX_READERS} 个监控读者" in guide
+    assert f"同一身份最多 {monitor.MAX_PER_OWNER} 个" in guide
+    result_guide = _guide_page("results.rst")
+    for status in get_args(get_type_hints(WaitResult)["status"]):
+        assert f"``{status}``" in result_guide
+
+
 def test_guide_tui_documents_every_key_binding():
     """guide/tui.rst names every key the TUI binds, in the case it shows."""
     pytest.importorskip("textual", reason="the tui extra is not installed")
@@ -2187,25 +2202,51 @@ def test_guide_tui_documents_every_key_binding():
         if action.key is not None and action.key not in text
     ]
     assert missing == []
+    for key in ("``/``", "``f3``", "``!``", "``esc``"):
+        assert key in text
 
 
-def test_guide_tui_connect_file_only_resolves_the_address(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """The TUI passes no connect config to its client: the security section
-    of ``connect.yaml`` never reaches TLS / secret resolution there, which is
-    why the page tells the reader to use the environment variables instead.
-    """
+def test_guide_tui_connection_and_security_precedence(tmp_path, monkeypatch):
+    """Verify the guide against a real config, explicit overrides and the environment."""
     pytest.importorskip("textual", reason="the tui extra is not installed")
+    from takler.tui.__main__ import _resolve
+    from takler.tui.service import TaklerTuiService
 
     for name in ("TAKLER_TLS_CA_FILE", "TAKLER_TLS_SERVER_NAME", "TAKLER_SECRET_FILE"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TAKLER_HOST", "environment-host")
+    monkeypatch.setenv("TAKLER_PORT", "1234")
+    monkeypatch.setenv("TAKLER_TRANSPORT", "http")
+    config = tmp_path / "connect.yaml"
+    config.write_text(
+        """server:
+  address: {hostname: configured, ip: 127.0.0.1, port: '33083'}
+  transport: grpc
+security:
+  ca_file: configured-ca.pem
+  server_name: configured.example
+  operator_secret_file: configured-key
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TAKLER_CONNECT_FILE", str(config))
+    defaults = _resolve(None, None, None)
+    assert defaults[:3] == ("configured", "33083", "grpc")
+    client = TaklerTuiService(*defaults)._inner
+    assert client.ca_file == "configured-ca.pem"
+    assert client.server_name == "configured.example"
+    assert client.secret_file == "configured-key"
 
-    from takler.tui.service import TaklerTuiService
-
-    service = TaklerTuiService(host="localhost", port="33083")
-    assert service._inner.ca_file is None
-    assert service._inner.secret_file is None
+    monkeypatch.setenv("TAKLER_CONNECT_FILE", str(tmp_path / "unused.yaml"))
+    monkeypatch.setenv("TAKLER_SECRET_FILE", "operator-key")
+    monkeypatch.setenv("TAKLER_TLS_CA_FILE", "operator-ca.pem")
+    monkeypatch.setenv("TAKLER_TLS_SERVER_NAME", "operator.example")
+    explicit = _resolve(str(config), "explicit", "4567")
+    assert explicit[:3] == ("explicit", "4567", "grpc")
+    client = TaklerTuiService(*explicit)._inner
+    assert client.secret_file == "operator-key"
+    assert client.ca_file == "operator-ca.pem"
+    assert client.server_name == "operator.example"
 
 
 # ---------------------------------------------------------------------------
@@ -3890,18 +3931,20 @@ def test_develop_api_tasks_page_covers_shell_objects():
 
 def test_develop_api_client_page_covers_client_surface():
     """client.rst lists the service client plus the documented members of the
-    credentials, retry and exit_code modules (their public functions/classes,
-    not the module constants)."""
+    credentials, retry, exit_code, preflight and results modules (public
+    functions and classes only)."""
     import inspect
 
     import takler.client.credentials as credentials
     import takler.client.exit_code as exit_code
+    import takler.client.results as results
     import takler.client.retry as retry
+    import takler.preflight as preflight
 
     text = _api_page("client.rst")
     assert "takler.client.TaklerServiceClient" in text
 
-    for module in (credentials, retry, exit_code):
+    for module in (credentials, retry, exit_code, preflight, results):
         for name in module.__all__:
             obj = getattr(module, name)
             if inspect.isfunction(obj) or inspect.isclass(obj):

@@ -137,13 +137,18 @@ gRPC 上全部是 unary-unary 调用（一次请求一次应答，没有流式�
   begin —— 空串就是线上形式，不是省略字段。
 * 查询节点树使用单独的 QueryDocument v1 路由；分页、详情与增量语义见
   :doc:`/guide/query`。客户端不根据类型标识导入或重建执行对象。
+* :doc:`/guide/monitoring` 使用独立的 gRPC ``Monitor`` 和 HTTP
+  ``POST /v1/query/monitor``。能力探测、打开、轮询、续页、分块、确认与
+  关闭均在该入口完成。原查询 v1 的严格响应模型保持不变。完整批次先核对
+  会话、选择、起止位置和内容摘要，再整体安装并确认。确认丢失只重试这次
+  读取的确认，不重发控制命令。
 * DTO 的字段默认值对齐 CLI 的表面而不是 proto3 零值：
   ``ForceCommand.recursive`` 默认 ``True`` （两个 CLI 的
   ``--recursive`` 默认开）。
 
 DTO 基类 ``ProtocolModel`` 一律 ``extra="forbid"`` ：拼错或多出的字
-段是校验错误，不是静默丢弃。两端同批发布时这是正确的默认；哪天要支
-持混合版本部署，需要重新评估这一条。
+段会触发校验错误。新能力采用独立入口协商，兼容验证见
+:doc:`/operation/monitor-upgrade`。
 
 信封 Envelope
 -------------

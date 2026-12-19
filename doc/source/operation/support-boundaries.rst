@@ -73,9 +73,11 @@ late/repeat_day明确报错；orvix按约定解析脚本和默认info sidecar。
   保留limit占用；不要靠requeue、强制run或服务resume释放。只有确认外部
   未接收或已终结后，才按 :doc:`troubleshooting` 对单任务做非递归终态force。
   外部取消受理不等于终止确认，当前takler没有作业取消接口。
-* 摘要与实时详情不是同一时点；需要一致结果使用 :doc:`/guide/query` 的
-  完整快照。租约失效/reset需重建，不能把旧视图当作最新状态；流式结果必须
-  等待最终完成证明，错误不能转为空树。
+* 摘要与实时详情各有采样时间。需要同一版本时使用 :doc:`/guide/query`
+  的完整快照或 :doc:`/guide/monitoring` 的持续读者。租约失效时重建，
+  流式结果必须等待最终完成证明。错误不能转为空树。
+* :doc:`/guide/results` 的预检只覆盖报告内已检查的输入。等待只判断指定的
+  必需任务和出口，观察超时不会终止任务，服务端完成依据还需与业务产物核对。
 * checkpoint恢复默认halted。先查 ``server-status``、在途身份和外部作业，
   再决定是否 ``server-resume``。保存故障暂停只能在成功保存后清除，人工和
   recovery暂停不会随保存成功自动解除，见 :doc:`checkpoint`。

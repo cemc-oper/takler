@@ -60,6 +60,27 @@ Service API 约束同一服务进程内的绑定。两种交叉混装都在启�
   核对关键作业。v1 的完整快照将受理未知原因放在
   ``groups.runtime.submission_unknown_reason``，不能仅看摘要的 ``submitted``。
 
+新版客户端的只读探测
+--------------------
+
+在新版客户端检出根目录使用 :doc:`/guide/monitoring` 的脚本。示例为回环
+gRPC 和 HTTP，替换为本机实际地址、端口及已加载的范围。凭据用客户端
+环境变量提供。脚本只建立读者，不调用 Begin、提交或控制命令。
+
+.. code-block:: bash
+
+   python doc/examples/monitoring/observe.py --host 127.0.0.1 --port 33083 --scope /demo
+   python doc/examples/monitoring/observe.py --transport http --host 127.0.0.1 --port 8080 --scope /demo
+
+#. 对新服务，两种传输都应返回退出码 0，出现 ``current /demo``、树版本、
+   观察序号、采样时刻和六组字段。若尚未加载定义，可先用 ``--scope /``。
+#. 对只提供 v1 查询的旧服务，应得到 ``monitor unsupported_capability``
+   和退出码 4。再用上节的 ``snapshot`` 核对同一范围。遇到 ``denied``、
+   传输失败或超时，先排查配置和权限，不能据此判断服务版本。
+#. 退出读者，确认服务审计中有关闭记录或已正常回收，再试原客户端。
+   需要等待实际任务时用 :doc:`/guide/results` 指定出口和必需分支。
+   试读成功仅说明当前能取到监控视图。
+
 切换服务时保持暂停
 ------------------
 

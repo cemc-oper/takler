@@ -2,7 +2,8 @@
 ========
 
 本页说明依赖满足后如何取得提交名额、生成文件、启动命令以及处理失败和
-未知结果。脚本写法见 :doc:`/guide/task-script`，调度时机与暂停切换见
+未知结果。只读检查模板和等待指定任务的结果见 :doc:`results`。
+对照当前限制和上次调度原因见 :doc:`monitoring`。脚本写法见 :doc:`/guide/task-script`，调度时机与暂停切换见
 :doc:`/operation/scheduling`。
 
 作业创建全过程

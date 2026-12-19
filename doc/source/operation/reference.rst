@@ -135,10 +135,9 @@
 
 .. note::
 
-    ``takler-tui`` 的地址解析顺序与 CLI 相反——``connect.yaml`` 的
-    优先级**高于** ``--host`` / ``--port`` ，见 :doc:`/guide/tui`
-    。TUI 与 Python 客户端走同一条解析链： ``security`` 段与
-    ``server.transport`` 对 TUI 同样生效。
+    :doc:`/guide/tui` 的 ``--host`` 和 ``--port`` 优先于连接文件。
+    ``server.transport`` 和 ``security`` 对 TUI 生效。客户端凭据环境变量
+    可覆盖相应配置文件字段。
 
 作业脚本变量
 ~~~~~~~~~~~~

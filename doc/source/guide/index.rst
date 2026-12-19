@@ -4,7 +4,10 @@
 本章是主题式参考手册，按主题查阅 takler 的概念、配置项与用法，
 不要求按顺序阅读。如果你是第一次接触 takler，建议先完成 :doc:`/tutorial/index`。
 
-一次 job 的典型生命周期如下：
+先用 :doc:`results` 检查定义与模板。已有工作流可在 :doc:`tui` 中查看，
+也可通过 :doc:`monitoring` 持续读取指定范围。
+
+下图展示一次 job 的典型生命周期。
 
 .. mermaid::
 
@@ -43,5 +46,7 @@
    job-management
    cli
    query
+   monitoring
+   results
    tui
    ecflow-differences

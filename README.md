@@ -62,6 +62,23 @@ The second local job starts after the first reports completion. Both finish
 in one attempt. The [operations guide](doc/source/operation/scheduling.rst)
 covers Shell capacity, Python hooks and checkpoint-based upgrades and rollback.
 
+## Observe a workflow
+
+Run a strict read-only preflight on the tutorial templates. With the server
+dependencies installed, the second example checks the definition, runs one
+local Shell job, waits for its reported outcome and verifies the output file.
+
+```bash
+uv run --no-sync python -B doc/examples/monitoring/check_flow.py
+uv run --no-sync python -B doc/examples/getting_started/observe_result.py
+```
+
+For an existing service, [open a monitor](doc/source/guide/monitoring.rst)
+or [wait for specific tasks](doc/source/guide/results.rst). An observation
+timeout leaves the service and jobs running. See the
+[upgrade and rollback guide](doc/source/operation/monitor-upgrade.rst) before
+switching services with jobs in flight.
+
 ## Documentation (中文文档)
 
 - [User guide](https://takler.readthedocs.io/zh-cn/latest/guide/index.html) for workflow definitions, client commands, and queries.

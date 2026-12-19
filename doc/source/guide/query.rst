@@ -1,9 +1,13 @@
 查询、分页与持续同步
 ====================
 
-``show`` 和 TUI 使用 QueryDocument v1 读取工作流状态。Python
-``takler-client-py``、Go ``takler_client`` 在 HTTP 和 gRPC 上使用同一
-字段与错误语义。两者默认读取整个 bunch；大树建议先选定范围。
+``show``、``sync`` 和 ``snapshot`` 使用 QueryDocument v1。
+Python ``takler-client-py``、Go ``takler_client`` 在 HTTP 和 gRPC 上使用
+同一字段与错误语义。两者默认读取整个 bunch。大树建议先选定范围。
+
+需要持续跟踪六组同版本公开字段时，使用 :doc:`monitoring`。
+:doc:`tui` 默认使用独立的监控连接。本页涉及 TUI 的摘要、详情、
+倒计时与查询身份仅适用于明确标记为 ``Legacy service`` 的兼容视图。
 
 .. code-block:: console
 
@@ -21,7 +25,7 @@
 ``show`` 只读取摘要；``--show-parameter``、``--show-trigger``、
 ``--show-limit``、``--show-event``、``--show-meter`` 和 ``--show-all``
 会对所选节点再取实时详情。详情选项最多用于 4096 个所选节点；超出时
-可用 ``snapshot --stream`` 读取同版本公开详情。TUI 只给已展开的部分
+可用 ``snapshot --stream`` 读取同版本公开详情。兼容视图只给已展开的部分
 建行，选中节点后才读取详情。
 
 快照与详情的时点
@@ -75,7 +79,7 @@ Task attempt，身份失效时拒绝旧详情。不要把摘要和详情解释�
 首次摘要构建最多同时固定 4 个不同状态版本。遇到第 5 个版本时，
 服务端等已有构建释放版本，再取当时的状态开始查询。同一版本可供多个读者使用。
 
-监控窗口可以随时加入，无需配置人数。查看子树的 TUI 还会用一份深度为 0
+摘要查询窗口可随时加入。兼容模式下查看子树的 TUI 还会用一份深度为 0
 的根查询（``/``）读取服务状态。例如，40 人各用独立凭据查看子树时，
 服务端保留 80 个查询身份。首次摘要和需要计算变更的 ``since`` 共用
 2 个构建线程，线程忙时后到的请求排队。无变化的轮询直接返回。
@@ -87,7 +91,7 @@ Task attempt，身份失效时拒绝旧详情。不要把摘要和详情解释�
 超过 120 秒没有成功轮询或详情读取、服务重启或
 凭据改变时，``since`` 返回 reset，详情返回 ``snapshot_expired``。
 Python/Go 客户端会将过期详情的当前视图标为陈旧；调用方应重新读取
-所选范围。两端 ``sync`` 和 TUI 遇到 reset 会重建；TUI 收到过期详情
+所选范围。两端 ``sync`` 和 TUI 兼容视图遇到 reset 会重建。兼容视图收到过期详情
 也会刷新所选范围。重建可能读取整棵所选子树，应缩小范围并计入查询
 等待预算。断线期间缓存仍在进程内；恢复时先继续 ``since``，若租约或
 变更历史已过期则重建。详情依然独立实时采样，不与摘要构成同一时点。
@@ -97,8 +101,8 @@ Python/Go 客户端会将过期详情的当前视图标为陈旧；调用方应�
 
 ``resource_exhausted`` 表示查询保留、worker、页或客户端组装预算不足，
 或固定版本暂不可用；可以缩小 ``--scope`` 或稍后重试完整读取。CLI
-不自动重试这类业务响应。TUI 失败时保留上次完整视图并标记
-``stale``。``snapshot_expired``
+不自动重试这类业务响应。兼容视图遇到暂时性连接故障会将上次结果标
+为 ``stale``。失权时须清空旧数据。``snapshot_expired``
 意味着续页、范围详情租约或 blob 已过期；``stale_identity`` 意味着所选详情身份已改变；
 ``field_too_large`` 意味着请求字段超过预算。遇到这些错误，应重新取得
 快照、缩小范围或选择更少字段。``unsupported_version`` 与
@@ -106,7 +110,7 @@ Python/Go 客户端会将过期详情的当前视图标为陈旧；调用方应�
 版本，不能把版本错误当成空结果。操作查询需要相应 operator 凭据。
 
 升级时应将服务端与 Python/Go 客户端换成同一 QueryDocument v1 配对；
-旧服务端没有 QueryDocument 路由；旧全量 ``RunRequestShow`` RPC 和
+早于 QueryDocument v1 的服务没有该路由。旧全量 ``RunRequestShow`` RPC 和
 HTTP ``show`` 命令端点已移除。现行 CLI ``show`` 与 ``sync`` 只使用
 QueryDocument v1；需要将服务端与客户端配套升级。旧 ``ShowResponse``
 JSON 不能作为新客户端缓存或恢复输入。升级查询接口不改变既有 checkpoint
@@ -123,7 +127,7 @@ Go 客户端可用 ``ReadQuerySince(snapshot)``；
 ``query_sync`` / ``SyncQuery`` 和两端 CLI ``sync`` 会在失效或 reset 后重取所选范围，
 CLI 只输出最终完整视图。``--polls`` 决定初始快照后的增量读取次数，
 ``--interval`` 决定后续读取间隔；Python 接受秒数，Go 接受 ``1s`` 等时长。
-TUI 首次读取完整摘要，后续定时或手动刷新拉取同一范围的增量；无变化时保留
+兼容模式下 TUI 首次读取完整摘要，后续定时或手动刷新拉取同一范围的增量。无变化时保留
 当前树与详情，稀疏变化只更新受影响的可见行。节点删除移除对应行，
 结构失效或 reset 重取所选范围。连接失败时保留上次视图并标记 ``stale``；
 恢复后按水位继续拉取或重建。子树视图的根服务状态使用独立查询身份读取。
