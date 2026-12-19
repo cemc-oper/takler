@@ -2,7 +2,7 @@
 
 Legacy widget tests use an in-memory :class:`~takler.core.Bunch` serialized
 as the old ``show`` payload. Compact-query tests use QuerySnapshot and live
-detail projections instead; the production TUI service follows that path.
+detail projections. Live sessions use the production monitor connection.
 
 :class:`FakeTuiService` is the test double for
 :class:`~takler.tui.service.TaklerTuiService`: it returns the canned
@@ -24,7 +24,14 @@ from takler.client.query_client import QueryNode, QuerySnapshot
 from takler.core import Bunch, Flow
 from takler.core.repeat import RepeatDate
 from takler.serialization.query_projection import iter_query_summaries
+from takler.tui.service import TaklerTuiService
 from takler.tui.show_parser import ShowSnapshot, parse_show
+
+
+class QueryOnlyTuiService(TaklerTuiService):
+    """Exercise the v1 summary and detail reader against a real query server."""
+
+    open_monitor = None
 
 
 def build_rich_bunch() -> Bunch:

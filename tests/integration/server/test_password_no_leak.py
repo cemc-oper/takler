@@ -42,7 +42,9 @@ Validates: Requirements 12.1, 12.2, 12.3, 12.4, 16.8
 from __future__ import annotations
 
 import asyncio
+from contextlib import redirect_stderr
 import dataclasses
+from io import StringIO
 import json
 import socket
 import threading
@@ -210,12 +212,14 @@ class Harness:
         client: TaklerServiceClient,
         log_file: Path,
         audit_file: Path,
+        server_console: StringIO,
         capfd,
     ) -> None:
         self.served = served
         self.client = client
         self.log_file = log_file
         self.audit_file = audit_file
+        self._server_console = server_console
         self._capfd = capfd
         self.messages: List[str] = []
         self._console = ""
@@ -257,15 +261,14 @@ class Harness:
         """Read every destination back.
 
         Both file sinks flush per record, so they can be read while the server
-        keeps running; the console is drained through pytest's capture, which
-        also holds what the client itself printed.
+        keeps running. Read the server sink and the client console separately.
         """
         captured = self._capfd.readouterr()
         self._console += captured.out + captured.err
         return Surfaces(
             log_file=_read(self.log_file),
             audit_file=_read(self.audit_file),
-            console=self._console,
+            console=self._server_console.getvalue() + self._console,
             messages=list(self.messages),
             show_output=show_output,
         )
@@ -319,7 +322,11 @@ def harness(monkeypatch, tmp_path: Path, capfd) -> Iterator[Harness]:
     )
     server.bunch.add_flow(build_flow())
 
-    served = ServedServer(server).start()
+    # Pytest closes its setup-phase capfd stream before the test body.
+    # Both logging backends keep the stream they saw at server startup.
+    server_console = StringIO()
+    with redirect_stderr(server_console):
+        served = ServedServer(server).start()
     client = TaklerServiceClient(
         host=LOCALHOST,
         port=server.grpc_transport.port,
@@ -329,7 +336,7 @@ def harness(monkeypatch, tmp_path: Path, capfd) -> Iterator[Harness]:
     )
     client.start()
     try:
-        yield Harness(served, client, log_file, audit_file, capfd)
+        yield Harness(served, client, log_file, audit_file, server_console, capfd)
     finally:
         client.close_channel()
         served.stop()
@@ -379,6 +386,7 @@ def test_a_full_child_command_sequence_leaks_no_password(monkeypatch, harness) -
     assert TASK_PATH in surfaces.log_file
     assert [record["command"] for record in surfaces.audit_records] == ["suspend"]
     assert "sentinel-value" in surfaces.show_output
+    assert TASK_PATH in surfaces.console
     assert "received: success" in surfaces.console
 
     assert_absent(surfaces, password)

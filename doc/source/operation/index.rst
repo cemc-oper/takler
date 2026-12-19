@@ -8,7 +8,8 @@
 ``connect.yaml`` 的全量字段参考与取值优先级链。
 
 服务何时检查依赖、自动提交名额如何分配以及升级和回退步骤见
-:doc:`scheduling`。
+:doc:`scheduling`。客户端兼容性、关闭监控和在途作业的切换检查见
+:doc:`monitor-upgrade`。
 
 **状态持久化** ：:doc:`checkpoint` 说明快照内容、原子写与备份、
 启动恢复流程与排查； :doc:`zombie` 说明三个判定条件、三种处置策略
@@ -31,6 +32,7 @@
 
    deployment
    scheduling
+   monitor-upgrade
    connect-config
    checkpoint
    zombie

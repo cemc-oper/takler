@@ -302,6 +302,9 @@ def test_a_hostile_method_name_is_bounded_in_the_record(
     Validates: Requirements 6.10, 6.12
     """
     interceptor = AuthInterceptor(auth_mode=AuthMode.ENABLED, credential_store=store)
+    # Keep unrelated credential reload paths out of the measured RPC log.
+    store.read_secret_set()
+    store.read_whitelist()
     method = SERVICE_METHOD_PREFIX + "A" * 5000
 
     _, details, log = _refuse(

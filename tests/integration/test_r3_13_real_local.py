@@ -1,6 +1,7 @@
 """Paired takflow -> takler -> real orvix local -> Go child exercise."""
 
 import asyncio
+from importlib.util import find_spec
 import json
 import os
 import shlex
@@ -17,10 +18,18 @@ pytest.importorskip("takflow")
 from takler.core import NodeStatus, ServerStatus  # noqa: E402
 from takler.tasks.shell import shell_runner  # noqa: E402
 from takflow.flow import WorkflowEngine  # noqa: E402
-from takflow.flow.backend import script_cmd_value, script_cmd_var_name  # noqa: E402
-from takflow.flow.backends.takler import TaklerBackend  # noqa: E402
-from takflow.jobs.submission.orvix import orvix_job  # noqa: E402
 from takflow.jobspec import ResourceSpec, render_resource_block  # noqa: E402
+
+# The paired suite pins the standalone backends package. The previous
+# release used the flow and jobs packages for these same integrations.
+if find_spec("takflow.backends") is not None:
+    from takflow.backends.runtime import script_cmd_value, script_cmd_var_name
+    from takflow.backends.runtime.orvix import orvix_job
+    from takflow.backends.takler import TaklerBackend
+else:
+    from takflow.flow.backend import script_cmd_value, script_cmd_var_name
+    from takflow.flow.backends.takler import TaklerBackend
+    from takflow.jobs.submission.orvix import orvix_job
 
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX shell")
@@ -405,6 +414,39 @@ def test_real_submit_lost_ack_keeps_limit_until_child_report(
             ).stdout.strip()
             == "RUNNING"
         )
+        # Retiring a monitor and falling back to a v1 query must leave the
+        # in-flight reservation untouched. Only the job can confirm its ID.
+        with client.open_monitor(scope_path="/paired") as reader:
+            view = reader.refresh(5)
+            row = view.get(first.node_path)
+            assert row.attempt_id == first.attempt_id and row.submission_unknown
+            assert row.groups["runtime"]["task_id"] is None
+            assert view.get(second.node_path).attempt_id is None
+            assert view.get("/paired").groups["runtime"]["limit_usage"]["slots"] == {
+                "value": 1,
+                "node_paths": [first.node_path],
+            }
+        monitors = takler_server.server.scheduler.query_service.monitors
+        assert not monitors.readers and monitors.budget.retained == 0
+        snapshot = subprocess.check_output(
+            [
+                str(child_cli),
+                "snapshot",
+                "--scope",
+                "/paired",
+                "--host",
+                takler_server.host,
+                "--port",
+                str(takler_server.port),
+            ],
+            timeout=10,
+        )
+        fixed = json.loads(snapshot)["nodes_by_path"][first.node_path]
+        assert fixed["summary"]["attempt_id"] == row.attempt_id
+        assert "submission_unknown" not in fixed["summary"]
+        runtime = fixed["groups"]["runtime"]
+        assert runtime["submission_unknown_reason"] and runtime["task_id"] is None
+        assert limit.value == 1 and calls == 1
         unknown_record = {
             "starts_at_unknown": ledger.read_text().splitlines(),
             "first_info": first.orvix_info_path,
@@ -424,6 +466,15 @@ def test_real_submit_lost_ack_keeps_limit_until_child_report(
         _wait_until(
             lambda: second.state.node_status is NodeStatus.active, "second starts"
         )
+        with client.open_monitor(scope_path="/paired") as renewed:
+            current = renewed.refresh(5)
+            assert current.session_id == view.session_id
+            assert current.monitor_id != view.monitor_id
+            confirmed = current.get(first.node_path)
+            assert confirmed.attempt_id == row.attempt_id
+            assert confirmed.status == "complete" and not confirmed.submission_unknown
+            assert confirmed.groups["runtime"]["task_id"] == info["job_id"]
+            assert row.submission_unknown  # The old immutable view did not change.
         (tmp_path / "release-second").touch()
         _wait_until(
             lambda: second.state.node_status is NodeStatus.complete, "second completes"

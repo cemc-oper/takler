@@ -6,7 +6,12 @@ from takler.protocol.query_v1 import ResetReply, SinceRequest
 from takler.server.connect_config import Address, ConnectConfig, HttpSettings, Server
 from takler.tui.app import TaklerTuiApp
 from takler.tui.service import TaklerTuiService
-from tests.tui_fixtures import move_tree_cursor, text_of, wait_until
+from tests.tui_fixtures import (
+    QueryOnlyTuiService,
+    move_tree_cursor,
+    text_of,
+    wait_until,
+)
 from textual.widgets import Static
 
 
@@ -69,8 +74,9 @@ def test_query_snapshot_detail_blob_and_show(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("transport", ["grpc", "http"])
-async def test_tui_reads_compact_query_and_selected_detail(
-    transport, server_runner_factory, free_port_fixture
+@pytest.mark.parametrize("service_class", [QueryOnlyTuiService, TaklerTuiService])
+async def test_tui_reads_wide_detail_and_changes_scope(
+    transport, server_runner_factory, free_port_fixture, service_class
 ):
     grpc_port, http_port = free_port_fixture(), free_port_fixture()
     runner = server_runner_factory(
@@ -88,7 +94,7 @@ async def test_tui_reads_compact_query_and_selected_detail(
     flow = runner.server.bunch.add_flow("flow")
     task = flow.add_task("task")
     task.add_parameter("WIDE", "x" * 300000)
-    service = TaklerTuiService(
+    service = service_class(
         "127.0.0.1",
         http_port if transport == "http" else grpc_port,
         transport_name=transport,
@@ -98,6 +104,11 @@ async def test_tui_reads_compact_query_and_selected_detail(
         await wait_until(lambda: "/flow" in app._tree._path_nodes, pilot)
         assert app._snapshot.service.status in {"running", "halted"}
         assert "/flow/task" not in app._tree._path_nodes
+        if service_class is TaklerTuiService:
+            # The whole selection, including collapsed detail, is already local.
+            assert (
+                app._snapshot.get("/flow/task").user_parameters["WIDE"] == "x" * 300000
+            )
         app._tree._path_nodes["/flow"].expand()
         await move_tree_cursor(pilot, app._tree, "/flow/task")
         await pilot.press("enter")
@@ -110,28 +121,25 @@ async def test_tui_reads_compact_query_and_selected_detail(
             timeout=15,
         )
         assert app._snapshot.query.get("/flow/task") is not None
-        app.action_scope_selected()
-        await wait_until(
-            lambda: (
-                app._snapshot.query.scope_path == "/flow/task"
-                or "refresh failed"
-                in text_of(app._status_bar.query_one("#status-right", Static))
-            ),
-            pilot,
-        )
-        assert app._snapshot.query.scope_path == "/flow/task", text_of(
-            app._status_bar.query_one("#status-right", Static)
-        )
-        assert app._snapshot.service.status in {"running", "halted"}
-        app.action_scope_parent()
-        await wait_until(
-            lambda: (
-                app._snapshot.query.scope_path == "/flow"
-                or "refresh failed"
-                in text_of(app._status_bar.query_one("#status-right", Static))
-            ),
-            pilot,
-        )
-        assert app._snapshot.query.scope_path == "/flow", text_of(
-            app._status_bar.query_one("#status-right", Static)
-        )
+        status = app._status_bar.query_one("#status-right", Static)
+        for change_scope, expected in (
+            (app.action_scope_selected, "/flow/task"),
+            (app.action_scope_parent, "/flow"),
+        ):
+            change_scope()
+            if service_class is TaklerTuiService:
+                # The old installation must disappear before the new one arrives.
+                assert app._snapshot is None
+            await wait_until(
+                lambda: (
+                    (
+                        app._snapshot is not None
+                        and app._snapshot.query.scope_path == expected
+                    )
+                    or "refresh failed" in text_of(status)
+                ),
+                pilot,
+            )
+            assert app._snapshot is not None, text_of(status)
+            assert app._snapshot.query.scope_path == expected, text_of(status)
+            assert app._snapshot.service.status in {"running", "halted"}

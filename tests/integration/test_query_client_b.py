@@ -11,7 +11,7 @@ from takler.server.connect_config import Address, ConnectConfig, HttpSettings, S
 from takler.tui.app import TaklerTuiApp
 from takler.tui.service import TaklerTuiService
 from tests.integration.test_query_a_matrix import _environment
-from tests.tui_fixtures import wait_until
+from tests.tui_fixtures import QueryOnlyTuiService, wait_until
 
 
 @pytest.fixture(scope="module")
@@ -127,8 +127,9 @@ def test_go_sync_cli_reads_real_since_route(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("transport", ["grpc", "http"])
+@pytest.mark.parametrize("service_class", [QueryOnlyTuiService, TaklerTuiService])
 async def test_tui_merges_real_delta_then_rebuilds_structure(
-    transport, server_runner_factory, free_port_fixture
+    transport, server_runner_factory, free_port_fixture, service_class
 ):
     grpc_port, http_port = free_port_fixture(), free_port_fixture()
     runner = server_runner_factory(
@@ -145,7 +146,7 @@ async def test_tui_merges_real_delta_then_rebuilds_structure(
     )
     flow = runner.server.bunch.add_flow("flow")
     task = flow.add_task("task")
-    service = TaklerTuiService(
+    service = service_class(
         "127.0.0.1",
         http_port if transport == "http" else grpc_port,
         transport_name=transport,
@@ -156,7 +157,11 @@ async def test_tui_merges_real_delta_then_rebuilds_structure(
             await wait_until(lambda: "/flow" in app._tree._path_nodes, pilot)
             view = app._snapshot
             row = app._tree._path_nodes["/flow"]
-            assert view.query.revision is not None
+            initial = view.query
+            if service_class is TaklerTuiService:
+                assert initial.position.tree > 0
+            else:
+                assert initial.revision is not None
             task.set_node_status(NodeStatus.queued)
             app.action_refresh()
             await wait_until(
@@ -164,6 +169,9 @@ async def test_tui_merges_real_delta_then_rebuilds_structure(
                 pilot,
             )
             assert app._snapshot is view
+            if service_class is TaklerTuiService:
+                assert view.query.position.tree > initial.position.tree
+                assert initial.get("/flow/task").status != "queued"
             assert app._tree._path_nodes["/flow"] is row
             flow.add_task("new")
             app.action_refresh()
