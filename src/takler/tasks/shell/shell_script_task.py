@@ -164,14 +164,22 @@ class ShellScriptTask(Task):
             be spawned.
         """
         self._require_running()
-        token = self._submission_token = object()
         flow, bunch, node_path = self.get_flow(), self.get_bunch(), self.node_path
+        if bunch is not None and node_path in bunch._cancellations:
+            raise JobSubmissionError("cancellation pending")
+        token = self._submission_token = object()
         if bunch is not None:
             bunch._skip_pending_commands = partial(skip_pending_commands, bunch)
         attempt_id, generation = self.attempt_id, self.definition_generation
         ref = vars(self).get("_native_ref")
         slot = ref.take_reservation(generation, attempt_id) if ref is not None else None
         external_submit = self._uses_orvix()
+
+        def cancelling():
+            return bunch is not None and bunch._cancellations.get(node_path) == (
+                generation,
+                attempt_id,
+            )
 
         def is_current_submission() -> bool:
             current = self._submission_token is token
@@ -209,8 +217,10 @@ class ShellScriptTask(Task):
                 outcome(reason)
 
         def before_start() -> bool:
-            current = is_current_submission() and (
-                bunch is None or not bunch.recovery_held
+            current = (
+                is_current_submission()
+                and not cancelling()
+                and (bunch is None or not bunch.recovery_held)
             )
             if current and slot is not None:
                 # A manual Run can explicitly override suspension. An automatic
@@ -246,7 +256,7 @@ class ShellScriptTask(Task):
         def on_failure(exc: BaseException) -> None:
             # All checks and abort run synchronously on the same event loop.
             # A detached flow can still retain its old bunch back-reference.
-            if not is_current_submission():
+            if not is_current_submission() or cancelling():
                 logger.info(f"skip stale job failure: {node_path}")
                 return
             # A saturated pre-start queue has a definite non-start result.
@@ -265,6 +275,7 @@ class ShellScriptTask(Task):
             # definite non-start result. Old work must not abort a new attempt.
             if (
                 is_current_submission()
+                and not cancelling()
                 and self.state.node_status is NodeStatus.submitted
                 and self.submission_unknown_reason is None
             ):
@@ -283,12 +294,13 @@ class ShellScriptTask(Task):
         self._require_running()
         shell_runner = ShellRunner(job_password=self.job_password)
         shell_runner._owner = bunch
+        shell_runner._source = self
+        shell_runner._identity = (attempt_id, generation)
         shell_runner._observe = observe
         if slot is not None:
             shell_runner._reservation = slot
         if ref is not None and ref.tree.timing is not None:
             shell_runner._timing = ref.tree.timing
-            shell_runner._identity = (attempt_id, generation)
         shell_runner.spawn(
             command=run_command,
             node_path=node_path,

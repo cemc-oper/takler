@@ -52,9 +52,16 @@ class _Reservation:
         self.owner = None
         self.registered = False
         self.started = False
+        self.source = None
+        self.identity = (None, None)
+        self.gate = None
         self.on_skipped = None
 
     def skip(self):
+        if self.gate is not None:
+            # The cancellation writer owns the decision until it commits or
+            # returns this reservation. Keep the callback for the latter case.
+            return
         notify, self.on_skipped = self.on_skipped, None
         if notify is not None:
             notify()
@@ -106,6 +113,60 @@ def command_budget() -> _CommandBudget:
     if budget is None:
         budget = loop._takler_command_budget = _CommandBudget()
     return budget
+
+
+class StartDecision:
+    """Pause one command before launch while its intent is made durable."""
+
+    def __init__(self, task, slot):
+        self._task, self._slot = task, slot
+        self._gate = slot.gate = asyncio.get_running_loop().create_future()
+
+    def release(self) -> None:
+        """Leave the original command eligible after a rejected request."""
+        slot = self._slot
+        if slot.gate is not self._gate:
+            return
+        slot.gate = None
+        if not self._gate.done():
+            self._gate.set_result(None)
+        if slot.released:
+            slot.skip()
+
+    async def withdraw(self) -> bool:
+        """Prove removal only after the runner has returned the local slot."""
+        task, slot = self._task, self._slot
+        if slot.gate is not self._gate or slot.started:
+            return False
+        slot.on_skipped = None
+        slot.budget.waiting.pop(task, None)
+        task.cancel()
+        await asyncio.wait({task})
+        return slot.released and not slot.started and task not in slot.budget.waiting
+
+
+def hold_start(owner, node, generation: str, attempt: str) -> StartDecision | None:
+    """Run synchronously on the owner loop. Absence never proves non-start."""
+    if (
+        not generation
+        or not attempt
+        or owner.find_node(node.node_path) is not node
+        or (node.definition_generation, node.attempt_id) != (generation, attempt)
+    ):
+        return None
+    matches = [
+        (task, slot)
+        for task, slot in command_budget().waiting.items()
+        if slot.owner is owner
+        and slot.source is node
+        and slot.identity == (attempt, generation)
+    ]
+    if len(matches) != 1:
+        return None
+    task, slot = matches[0]
+    if task.done() or slot.started or not slot.registered or slot.gate is not None:
+        return None
+    return StartDecision(task, slot)
 
 
 def skip_pending_commands(owner=None) -> None:
@@ -164,6 +225,7 @@ class ShellRunner:
     def __init__(self, job_password: Optional[str] = None):
         self._timing = None
         self._owner = None
+        self._source = None
         self._identity = (None, None)
         self._observe = None
         self._job_password = job_password
@@ -237,6 +299,8 @@ class ShellRunner:
                 )
             slot.handoff()
             slot.owner = self._owner
+            slot.identity = self._identity
+            slot.source = self._source
             slot.on_skipped = on_skipped
 
             async def run_shell_command():
@@ -246,6 +310,8 @@ class ShellRunner:
                     await asyncio.sleep(0)
                 current_task = asyncio.current_task()
                 try:
+                    if slot.gate is not None:
+                        await slot.gate
                     if before_start is not None and before_start() is False:
                         slot.skip()
                         return
@@ -258,6 +324,8 @@ class ShellRunner:
                 finally:
                     budget.waiting.pop(current_task, None)
                 try:
+                    if slot.gate is not None:
+                        await slot.gate
                     if before_start is not None and before_start() is False:
                         slot.skip()
                         return
@@ -379,6 +447,10 @@ class ShellRunner:
         try:
             if slot is not None:
                 slot.budget.waiting.pop(task, None)
+                if slot.gate is not None and not slot.started:
+                    if not task.cancelled():
+                        task.exception()
+                    return
                 if task.cancelled():
                     if not slot.started:
                         slot.skip()
