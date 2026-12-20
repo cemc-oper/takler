@@ -37,6 +37,7 @@ from .storage import (
     encode,
     private_parent,
     private_read,
+    read_at,
     replace_at,
     require,
 )
@@ -182,8 +183,22 @@ class ManagedJob:
         self._fd = fd
 
     def request(self) -> Notice | None:
-        data = _document(self.root, self.key, "request")
-        return _notice(data, self.key) if data is not None else None
+        import fcntl
+
+        path = self.root / (self.key + ".request")
+        with private_parent(path) as directory:
+            # Poll without competing with an initial post. Once the immutable
+            # request appears, wait for its publisher to finish the directory
+            # sync before attempting an immediate reply or signal.
+            try:
+                data = read_at(directory, path.name, 4096)
+            except FileNotFoundError:
+                return None
+            try:
+                fcntl.flock(directory, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return None
+        return _notice(decode(data), self.key)
 
     def reply(self, notice: Notice, verdict: str):
         require(

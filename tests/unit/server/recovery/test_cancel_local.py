@@ -306,3 +306,39 @@ def test_unrelated_process_does_not_receive_another_jobs_request(lab):
                 unrelated.terminate(notice, reply_lost=True)
             assert other.poll() is None and lab.process.poll() is None
             assert not list(backend.root.glob("*.signal"))
+
+
+def test_visible_request_waits_for_directory_sync_before_immediate_reply(
+    lab, monkeypatch
+):
+    config, ledger, op, backend = setup(lab)
+    visible = threading.Event()
+    release = threading.Event()
+    fsync = os.fsync
+
+    def slow_sync(fd):
+        if os.path.samestat(os.fstat(fd), backend.root.stat()) and list(
+            backend.root.glob("*.request")
+        ):
+            visible.set()
+            assert release.wait(5)
+        fsync(fd)
+
+    async def run(job):
+        delivery = asyncio.create_task(send(config, ledger, op, backend))
+        try:
+            assert await asyncio.to_thread(visible.wait, 5)
+            assert job.request() is None
+            assert not list(backend.root.glob("*.reply"))
+        finally:
+            release.set()
+        await delivery
+        notice = job.request()
+        assert notice.operation == op.id
+        job.reply(notice, "accepted")
+        assert len(list(backend.root.glob("*.request"))) == 1
+        assert lab.process.poll() is None
+
+    with manage(config, state.Target.of(op), lab.ticket, lab.process) as job:
+        monkeypatch.setattr(os, "fsync", slow_sync)
+        asyncio.run(run(job))

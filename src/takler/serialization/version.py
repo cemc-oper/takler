@@ -333,7 +333,10 @@ class StateVersion:
         """Validate and emit v3 incrementally without a full document copy."""
         from takler.schema.definition import parse_definition
 
+        from .checkpoint_trace import mark
+
         if not self.index:
+            mark("index")
             indexed = replace(
                 self,
                 index=MappingProxyType(
@@ -351,6 +354,7 @@ class StateVersion:
         saved_at = saved_at or self.as_of
         if datetime.fromisoformat(saved_at).tzinfo is None:
             raise VersionUnavailable("invalid_saved_at")
+        mark("definitions")
         RuntimeServerState.model_validate_json(self.server_state)
         SourceAddress.model_validate_json(self.source_address)
 
@@ -425,6 +429,7 @@ class StateVersion:
         runtime = {}
         passwords = {}
         checked_entries = {}
+        mark("runtime")
         for row in self.iter_nodes():
             item = NodeRuntime.model_validate_json(row.runtime)
             type_id = definitions[row.path].type_id
@@ -462,9 +467,11 @@ class StateVersion:
             runtime=SimpleNamespace(nodes=runtime),
             secrets=SimpleNamespace(job_passwords=passwords),
         )
+        mark("cross_check")
         _validate_checkpoint_nodes(
             view, definitions, registry, native=self._native_checkpoint
         )
+        mark("validated")
         del view, runtime, passwords, definitions
 
         def compact(value):
@@ -472,6 +479,7 @@ class StateVersion:
                 value, ensure_ascii=False, separators=(",", ":"), allow_nan=False
             )
 
+        mark("encode_definitions")
         write('{"format_version":3,"saved_at":')
         write(compact(saved_at))
         write(',"definition":{"kind":"takler.definition","schema_version":1,"root":')
@@ -528,12 +536,14 @@ class StateVersion:
         write('},"runtime":{"server_state":')
         write(self.server_state.decode("utf-8"))
         write(',"nodes":{')
+        mark("encode_runtime")
         for position, row in enumerate(self.iter_nodes()):
             if position:
                 write(",")
             write(compact(row.path))
             write(":")
             write(row.runtime.decode("utf-8"))
+        mark("encode_secrets")
         write('}},"secrets":{"job_passwords":{')
         first = True
         for row in self.iter_nodes():

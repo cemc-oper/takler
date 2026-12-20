@@ -229,3 +229,48 @@ checkpoint 恢复保留当前 ``server_config`` 对象及部署配置，从快�
   of K task(s)`` ：恢复成功，把数字与预期对比即可确认完整性
 * ``checkpoint server address differs ...`` ：地址不一致的分级记录，
   出现 ERROR 说明有在途任务的上报会失败，需决定是否以旧地址重启
+
+测量一次保存与读回
+------------------
+
+嵌入式服务可以在启动前给管理器设置 ``CheckpointTrace``。默认关闭。
+每个管理器和每次进程启动使用不同的非敏感运行编号。例中 ``manager``
+是宿主已有的 ``CheckpointManager`` 实例。在事件循环内执行保存，等后台
+写入结束后再从内存导出观测记录。
+
+.. code-block:: python
+
+    from takler.server.checkpoint import CheckpointTrace
+
+    trace = CheckpointTrace("local-save-01")
+    manager.trace = trace
+    ok = await manager.write_checkpoint_async()
+    sample = trace.snapshot()
+
+构造时传 ``trace=trace`` 也能测量 ``restore()``。观测器不改文件格式，
+不采集节点值、文件路径或口令。默认最多保留 100,000 个时间点。
+``dropped`` 非零或缺少结束点时不能把记录当作完整测量。主动中断和
+工作进程异常退出可能只留下部分记录。主机被强制终止前需要由独立
+观察者取走已完成的记录。
+
+* 以 ``run`` 和 ``sequence`` 关联时间点。还未预留序号的拒绝与启动读回
+  用序号 0。``entry`` 为同步、异步、处置保存或启动读回，最终停机保存的
+  ``request.final`` 为真。``pin`` 到 ``pinned`` 包含索引刷新与版本固定。
+  同时记录原生树提交序号、公开修订、私有版本与取样时间。无调度器
+  的兼容入口改为在调用线程 ``capture`` 和 ``encode_document``。
+* 同机跨进程相减使用 ``monotonic_ns``。Linux 另采 ``raw_ns``（``CLOCK_MONOTONIC_RAW``）和 ``boot_ns``（``CLOCK_BOOTTIME``），与投放记录比较时须选同一时钟。``process_cpu_ns`` 仅在同一
+  PID 内比较，``thread_cpu_ns`` 还要求相同 TID。内存是进程累计峰值
+  字节数。``input_blocks`` 和 ``output_blocks`` 为系统资源计数，
+  包含同进程其他活动。文件输出字节另取 ``flush.output_bytes``。
+* ``process_pool.cold`` 表示新建进程池，结合 ``prepare.pid`` 核实复用。
+  ``pack`` 到 ``packed`` 包含压缩。``packed`` 到 ``unpack`` 包含传输和
+  可能重叠的启动、排队开销，不能再次累加启动时长。扩展注册表走
+  ``thread_submit``，同步写入走 ``inline``。流式编码包含缓冲写入。
+  文件同步、备份、主文件替换、目录同步单列。
+* ``loop`` 和 ``loop_done`` 记录后台任务期间事件循环回调实际间隔，
+  定时目标为 50 毫秒，最后一段可短于该目标。``caller_cancelled`` 只表示
+  调用方离开。核对 ``outcome.published`` 以及文件实际内容，旧序号
+  返回成功也可能只有新序号完成发布。
+* 启动按候选文件分别检查 ``read_candidate``、``decode`` 和
+  ``reconstruct``，以 ``selected`` 确认来源。回环端口可查、外部事实
+  核实和显式恢复还需独立计时，见 :doc:`reconciliation`。

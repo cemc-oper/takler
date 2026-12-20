@@ -42,6 +42,8 @@ from takler.core.bunch import Bunch, ServerState
 from takler.core.node import Node
 from takler.core.state import HaltCause, NodeStatus
 from takler.core.task_node import Task
+from takler.serialization import checkpoint_trace as measurement
+from takler.serialization.checkpoint_trace import CheckpointTrace, mark
 from takler.serialization.checkpoint import (
     FORMAT_VERSION,
     capture_checkpoint,
@@ -73,6 +75,7 @@ __all__ = [
     "JOB_PASSWORDS_KEY",
     "UNKNOWN_VERSION",
     "CheckpointManager",
+    "CheckpointTrace",
     "RecoverySource",
     "CheckpointRestoreError",
 ]
@@ -127,6 +130,7 @@ def _prepare_fixed_version(
     registry=None,
 ) -> str:
     """Validate and fsync a private temporary file from fixed records only."""
+    mark("prepare")
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, CHECKPOINT_FILE_MODE)
@@ -143,15 +147,33 @@ def _prepare_fixed_version(
                     raise CheckpointResourceError("checkpoint output limit")
                 stream.write(encoded)
 
+            mark("stream")
             version.checkpoint_stream(
                 bounded_write, saved_at=saved_at, registry=registry
             )
+            mark("flush", output_bytes=written)
             stream.flush()
+            mark("file_sync")
             os.fsync(stream.fileno())
+            mark("file_synced")
     except BaseException:
         target.unlink(missing_ok=True)
         raise
+    mark("prepared")
     return path
+
+
+def _prepare_observed(bundle, saved_at, path):
+    # Return a bounded set of points on the existing result channel. A dead
+    # worker yields no fabricated timing for its incomplete preparation.
+    worker, version = bundle
+    with measurement.recording(worker):
+        try:
+            _prepare_fixed_version(version, saved_at, path)
+        except Exception as exc:
+            mark("prepare_failed")
+            return worker.trace.events, exc
+    return worker.trace.events, None
 
 
 def _snapshot_path_present(path: Path) -> bool:
@@ -364,6 +386,7 @@ class CheckpointManager:
         *,
         expect_recovery: Optional[bool] = None,
         expected_sha256: Optional[str] = None,
+        trace: CheckpointTrace | None = None,
     ):
         """Resolve the snapshot configuration for ``bunch``.
 
@@ -388,10 +411,12 @@ class CheckpointManager:
                 argument is not provided.
             expect_recovery: Require a valid file even on an empty mount.
             expected_sha256: Exact file identity supplied by the operator.
+            trace: Optional bounded host-clock measurements for this manager.
             auth_mode: Explicit Auth_Mode, highest precedence. ``None`` lets
                 ``TAKLER_AUTH_MODE``, then ``connect_config``, then the
                 built-in default decide.
         """
+        self.trace = trace
         self.bunch: Bunch = bunch
         self._checkpoint_file: Path = _resolve_path(checkpoint_file, connect_config)
         self.interval: float = _resolve_interval(interval, connect_config)
@@ -492,6 +517,7 @@ class CheckpointManager:
                 that into an ERROR log and a ``False`` result.
         """
         document = capture_checkpoint(self.bunch)
+        mark("encode_document")
         self._captured_at = document.saved_at
         return document.model_dump_json(exclude_unset=True)
 
@@ -500,6 +526,8 @@ class CheckpointManager:
         with self._capture_lock:
             self._next_sequence += 1
             sequence = self._next_sequence
+            measurement.reserve(sequence)
+            mark("capture")
             self._captured_at = None
             try:
                 payload = self.build_payload()
@@ -512,6 +540,7 @@ class CheckpointManager:
                         self._last_attempt_succeeded = False
                 return sequence, None, "", exc
             saved_at = self._captured_at or datetime.now().astimezone().isoformat()
+            mark("captured")
             return sequence, payload, saved_at, None
 
     def _pin_fixed_for_write(self) -> tuple[int, StateVersion | None, str]:
@@ -519,18 +548,34 @@ class CheckpointManager:
         with self._capture_lock:
             self._next_sequence += 1
             sequence = self._next_sequence
+        measurement.reserve(sequence)
         scheduler = self.query_scheduler
         try:
+            mark("pin")
             version = scheduler.version_store.pin()
         except VersionUnavailable as exc:
             if str(exc) == "state_changing":
+                mark("state_changing")
                 return sequence, None, ""
             self._fixed_failure(sequence, exc)
             return sequence, None, ""
         except Exception as exc:
             self._fixed_failure(sequence, exc)
             return sequence, None, ""
-        return sequence, version, datetime.now(timezone.utc).isoformat()
+        saved_at = datetime.now(timezone.utc).isoformat()
+        if measurement.current():
+            tree = getattr(self.bunch, "_native_tree", None)
+            mark(
+                "pinned",
+                state_version=version.state_version,
+                saved_at=saved_at,
+                retained_bytes=version.retained_bytes,
+                core_serial=getattr(tree, "serial", None),
+                public_revision=getattr(
+                    getattr(scheduler, "query_changes", None), "revision", None
+                ),
+            )
+        return sequence, version, saved_at
 
     def _fixed_failure(self, sequence: int, exc: Exception) -> None:
         self._newer_failed_sequence = max(self._newer_failed_sequence, sequence)
@@ -589,6 +634,13 @@ class CheckpointManager:
                     if not scheduler.version_store.transaction_open():
                         scheduler.version_store.flush()
                 scheduler.query_revision += 1
+            mark(
+                "outcome",
+                success=success,
+                published=published,
+                last_success=self._last_success_sequence,
+                last_outcome=self._last_outcome_sequence,
+            )
 
     def _apply_outcome(
         self,
@@ -623,7 +675,9 @@ class CheckpointManager:
         self, sequence: int, payload: str
     ) -> tuple[bool, bool, Optional[str]]:
         """Serialize disk publication and discard a view older than disk."""
+        mark("publish_wait")
         with self._publish_lock:
+            mark("publish_locked")
             if (
                 sequence <= self._newer_failed_sequence
                 and self._newer_failed_sequence > self._last_attempted_sequence
@@ -656,7 +710,9 @@ class CheckpointManager:
     ) -> tuple[bool, bool, Optional[str]]:
         """Rotate a validated, fsynced temp file under publication order."""
         backup_temp = self._temp_path(self.backup_file)
+        mark("publish_wait")
         with self._publish_lock:
+            mark("publish_locked")
             if (
                 sequence <= self._newer_failed_sequence
                 and self._newer_failed_sequence > self._last_attempted_sequence
@@ -670,9 +726,13 @@ class CheckpointManager:
             self._write_error_kind = None
             try:
                 self._ensure_parent_directory()
+                mark("backup")
                 self._copy_to_backup_temp(backup_temp)
+                mark("backup_replace")
                 self._replace_backup(backup_temp)
+                mark("primary_replace")
                 self._replace_checkpoint(prepared)
+                mark("directory_sync")
                 directory_fd = os.open(
                     self.checkpoint_file.parent,
                     os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
@@ -681,6 +741,7 @@ class CheckpointManager:
                     os.fsync(directory_fd)
                 finally:
                     os.close(directory_fd)
+                mark("published")
             except Exception as exc:
                 self._write_error_kind = self._failure_category(exc)
                 logger.error(
@@ -722,28 +783,43 @@ class CheckpointManager:
     ) -> tuple[bool, bool, Optional[str]]:
         """Validate and encode away from the loop, then publish in order."""
         assert self._background_slots is not None
+        mark("queue")
         async with self._background_slots:
+            mark("slot")
             prepared = self._prepared_path(sequence)
             try:
                 registry = self.query_scheduler.version_store.registry
                 if all(type_id.startswith("takler.") for type_id in registry._ids):
+                    mark("process_pool", cold=self._background_pool is None)
                     if self._background_pool is None:
                         self._background_pool = ProcessPoolExecutor(
                             max_workers=1,
                             mp_context=multiprocessing.get_context("spawn"),
                             initializer=_watch_checkpoint_owner,
                         )
+                    transfer = CheckpointTransfer(version)
+                    observation = measurement.current()
+                    if observation:
+                        transfer = measurement.MeasuredTransfer(transfer, observation)
+                    mark("process_submit")
                     preparation = asyncio.get_running_loop().run_in_executor(
                         self._background_pool,
-                        _prepare_fixed_version,
-                        CheckpointTransfer(version),
+                        _prepare_observed if observation else _prepare_fixed_version,
+                        transfer,
                         saved_at,
                         str(prepared),
                     )
                     try:
-                        await asyncio.wait_for(
+                        result = await asyncio.wait_for(
                             preparation, timeout=MAX_BACKGROUND_SECONDS
                         )
+                        if observation:
+                            mark("process_result")
+                            events, failure = result
+                            for event in events:
+                                observation.trace.append(event)
+                            if failure is not None:
+                                raise failure
                     except TimeoutError:
                         pool = self._background_pool
                         self._background_pool = None
@@ -753,6 +829,7 @@ class CheckpointManager:
                     # Trusted plugin codecs can be local classes and cannot be
                     # imported in a spawn worker. Keep the same fixed-root
                     # semantics, with a single bounded thread worker.
+                    mark("thread_submit")
                     await asyncio.to_thread(
                         _prepare_fixed_version,
                         version,
@@ -760,6 +837,7 @@ class CheckpointManager:
                         str(prepared),
                         registry,
                     )
+                mark("ready_to_publish")
                 if witness is not None:
                     return await asyncio.to_thread(
                         self._publish_verified, sequence, prepared, witness
@@ -788,6 +866,7 @@ class CheckpointManager:
                 witness.append(checksum)
             return result
 
+    @measurement.observed("reconcile")
     async def publish_reconciled(self) -> str:
         """Return the SHA-256 of this durable write or no decision witness."""
         witness = []
@@ -809,6 +888,11 @@ class CheckpointManager:
             self._fixed_failure(sequence, CheckpointResourceError())
             return False
         self._background_reserved += reservation
+        mark(
+            "admitted",
+            reserved_bytes=reservation,
+            total_reserved_bytes=self._background_reserved,
+        )
         if self._background_slots is None:
             self._background_slots = asyncio.Semaphore(1)
         args = (sequence, version, saved_at)
@@ -823,6 +907,7 @@ class CheckpointManager:
             self._finish_async_write(task, sequence, saved_at)
 
         worker.add_done_callback(finish)
+        measurement.sample_loop(worker)
         try:
             success, _, _ = await asyncio.shield(worker)
         except asyncio.CancelledError:
@@ -870,6 +955,7 @@ class CheckpointManager:
 
         return result
 
+    @measurement.observed("sync")
     def write_checkpoint(self) -> bool:
         """Write one snapshot synchronously.
 
@@ -887,6 +973,7 @@ class CheckpointManager:
                 return False
             prepared = self._prepared_path(sequence)
             try:
+                mark("inline")
                 _prepare_fixed_version(
                     version,
                     saved_at,
@@ -914,6 +1001,7 @@ class CheckpointManager:
         self._record_outcome(sequence, success, published, saved_at, reason)
         return success
 
+    @measurement.observed("async")
     async def write_checkpoint_async(self) -> bool:
         """Write a fixed state version with background validation and encoding.
 
@@ -940,6 +1028,7 @@ class CheckpointManager:
         worker = asyncio.create_task(
             asyncio.to_thread(self._publish_captured, sequence, payload)
         )
+        measurement.sample_loop(worker)
         worker.add_done_callback(
             lambda task: self._finish_async_write(task, sequence, saved_at)
         )
@@ -1026,7 +1115,10 @@ class CheckpointManager:
         with self._open_restricted(path, "w", encoding="utf-8") as f:
             f.write(payload)
             f.flush()
+            if measurement.current():
+                mark("file_sync", output_bytes=f.tell())
             os.fsync(f.fileno())
+            mark("file_synced")
 
     def _copy_to_backup_temp(self, backup_temp: Path) -> None:
         """Copy the current Checkpoint_File aside as the next backup.
@@ -1059,6 +1151,7 @@ class CheckpointManager:
                     # modified in place. The link becomes the previous version
                     # after the new primary is atomically installed.
                     os.link(self.checkpoint_file, backup_temp, follow_symlinks=False)
+                    mark("backup_linked")
                     return
             except (OSError, NotImplementedError):
                 # Filesystems without hard links retain the copy path.
@@ -1068,6 +1161,7 @@ class CheckpointManager:
             with self._open_restricted(backup_temp, "wb") as target:
                 shutil.copyfileobj(source, target)
                 target.flush()
+                mark("backup_file_sync")
                 os.fsync(target.fileno())
 
     def _replace_backup(self, backup_temp: Path) -> None:
@@ -1158,6 +1252,7 @@ class CheckpointManager:
             self._write_steps(payload, main_temp, backup_temp)
         ):
             try:
+                mark(name)
                 action()
                 self._after_write_step(index, name)
             except Exception as exc:
@@ -1170,6 +1265,7 @@ class CheckpointManager:
                 return False
 
         self._preserve_recovered_backup = False
+        mark("published")
         return True
 
     # Periodic snapshot task ------------------------------
@@ -1395,6 +1491,7 @@ class CheckpointManager:
         self.ledger.begin(history, self._manifest(history))
         self.cancellations.restore()
 
+    @measurement.observed("restore")
     def restore(self) -> bool:
         """Restore one complete snapshot or refuse to start in recovery mode.
 
@@ -1420,6 +1517,10 @@ class CheckpointManager:
                 continue
 
             recovery_mode = True
+            mark(
+                "read_candidate",
+                source="primary" if path == self.checkpoint_file else "backup",
+            )
             candidate = self._read_candidate(path)
             if candidate is None:
                 reason = "primary_invalid"
@@ -1433,7 +1534,9 @@ class CheckpointManager:
                 continue
 
             try:
+                mark("reconstruct")
                 flow_count, node_count = self._restore_into_bunch(snapshot)
+                mark("reconstructed", nodes=node_count)
             except Exception as exc:  # noqa: BLE001 - boundary is intentional
                 reason = "primary_invalid"
                 # DefinitionError carries a safe rule and document path. Other
@@ -1470,6 +1573,10 @@ class CheckpointManager:
             self.last_checkpoint_at = saved_at
             self.instance = str(uuid4())
             self.recovery = RecoveryControl(self)
+            mark(
+                "selected",
+                source="primary" if path == self.checkpoint_file else "backup",
+            )
             self.recovery_source = RecoverySource(
                 session=self.instance,
                 source="primary" if path == self.checkpoint_file else "backup",
@@ -1571,10 +1678,13 @@ class CheckpointManager:
                 if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                     raise ValueError("not a regular checkpoint")
                 raw = stream.read()
+            mark("read", input_bytes=len(raw))
             digest = sha256(raw).hexdigest()
+            mark("decode")
             content = raw.decode("utf-8")
             del raw
             snapshot = _decode_json(content)
+            mark("decoded")
         except Exception as exc:  # noqa: BLE001 - boundary is intentional
             logger.error(
                 f"failed to parse checkpoint file {path}: {type(exc).__name__}"
@@ -1628,6 +1738,7 @@ class CheckpointManager:
         # the first post-recovery submission must not scan the full tree.
         from takler.serialization.artifact_path_index import ArtifactPathIndex
 
+        mark("restore_index")
         candidate._artifact_path_index = ArtifactPathIndex(candidate)
         mapping = snapshot["secrets"][JOB_PASSWORDS_KEY]
         candidate.server_config = self.bunch.server_config

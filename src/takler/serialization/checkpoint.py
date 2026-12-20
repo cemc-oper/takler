@@ -775,6 +775,9 @@ def restore_checkpoint(
 
 
 def _restore_checkpoint(document, *, registry=None, native=False) -> Bunch:
+    from .checkpoint_trace import mark
+
+    mark("restore_schema")
     registry = registry or get_registry()
     with using_registry(registry):
         try:
@@ -785,6 +788,7 @@ def _restore_checkpoint(document, *, registry=None, native=False) -> Bunch:
             root_runtime = document.runtime.nodes.get("/")
             if root_runtime is None or root_runtime.kind != "bunch":
                 raise DefinitionError("invalid_runtime")
+            mark("restore_definition")
             root = build_definition(
                 document.definition,
                 registry=registry,
@@ -792,10 +796,12 @@ def _restore_checkpoint(document, *, registry=None, native=False) -> Bunch:
             )
             if not isinstance(root, Bunch):
                 raise DefinitionError("invalid_structure")
+            mark("restore_validate")
             definition = parse_definition(
                 document.definition, model=registry.document_model()
             )
             _validate_checkpoint_view(document, definition, registry, native=native)
+            mark("restore_runtime")
             nodes = {_path(node): node for node in walk(root)}
             _same_names(nodes, document.runtime.nodes)
             for path, node in nodes.items():
@@ -803,6 +809,7 @@ def _restore_checkpoint(document, *, registry=None, native=False) -> Bunch:
             root.server_state = ServerState.from_dict(
                 document.runtime.server_state.model_dump()
             )
+            mark("restore_references")
             validate_references(root)
             bind_expressions(root)
             validate_occupancy(root)
@@ -814,6 +821,7 @@ def _restore_checkpoint(document, *, registry=None, native=False) -> Bunch:
                 for path, node in tasks.items()
                 if node.state.node_status in _IN_FLIGHT
             }
+            mark("restore_bindings")
             _same_names(in_flight, document.secrets.job_passwords)
             for path in in_flight:
                 secret = document.secrets.job_passwords[path]
