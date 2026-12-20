@@ -145,6 +145,8 @@ CheckpointManager时仍有兼容捕获路径，不应套用在线后台路径的
 ``job_passwords`` 必须存在；未知路径、非 task 路径、终态口令条目或
 缺失 submitted/active 口令使快照失败，不回显口令值。
 
+恢复放行的前提、证据来源和缺项处置见 :doc:`reconciliation`。
+
 人工核实与继续调度
 ~~~~~~~~~~~~~~~~~~
 

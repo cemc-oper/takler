@@ -35,6 +35,7 @@
    monitor-upgrade
    connect-config
    checkpoint
+   reconciliation
    zombie
    安全部署 <security>
    logging
