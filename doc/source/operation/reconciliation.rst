@@ -95,3 +95,40 @@
 * **持久性评估 F2** 若需恢复每笔已确认写入，或主文件及备份实测的最早
   未覆盖确认年龄超过业务上限，评估逐笔持久化。业务上限未定时单列实测与
   未知项。默认等待 120 秒只决定周期调度，不能据此承诺丢失上限或恢复时限。
+
+受信本地收据
+------------
+
+Linux 隔离演练由服务所有者在 ``connect.yaml`` 指定唯一提交方、整个业务
+时次与迭代，以及只受该用户控制的绝对路径。例如
+
+.. code-block:: yaml
+
+   recovery:
+     receipt_file: /srv/takler/receipts/window.json
+     submitter: local-executor
+     scope: forecast-20261220T00Z/iteration-1
+
+配置独立于管理请求。提交方在该用户的 0700 目录内原子发布 0600 文件。
+同一用户的其他进程必须可信，摘要仅用于核对内容。没有配置、文件缺失、
+权限过宽或来源超时，均保留暂停。不要自行用空文件代替历史。
+
+格式 1 覆盖当前 Linux 启动周期，``source`` 为 ``local``，``submitter``、
+``scope`` 要与预配置相符。``boot_id`` 与 CLOCK_BOOTTIME 纳秒
+``observed_ns`` 一起用于校验，时效上限 300 秒。``utc_ns`` 供排查。
+只有唯一提交方已停止提交才能声明 ``fenced``。``first`` 必须为 1，
+``through`` 为完整历史的最后序号。``pages`` 从 1 连续编号
+（``number``），最后一页标记 ``last`` 为真，空历史也需要该页。
+单页 ``rows`` 最多 256 条，总计最多 32768 条，页面紧凑编码上限
+256 KiB，文件上限 16 MiB。
+
+每行以连续 ``seq`` 编号，``path``、``generation``、``attempt`` 和
+``ticket`` 绑定提交，``proof`` 引用提交方独立保全的证据摘要。
+``event`` 依次为 ``intent``、``accepted``、``started`` 和
+``completed``、``failed`` 或 ``terminated`` 之一。仅在所有渠道均
+证实未受理且无迟到派生时，允许 ``intent`` 后直接给出
+``not_started``。受理起 ``job`` 是十进制 PID，``unit`` 用冒号连接
+启动周期 UUID、PID 和启动刻度。此前两字段为空字符串。普通行的
+``operation`` 为空字符串。完成证据须包含退出和业务要求的产物验证。
+``revision`` 是去掉自身及两个观测时间后按键排序、ASCII 转义、无
+多余空白的 JSON 的 SHA-256 小写十六进制值。提交方应保全原历史供复核。

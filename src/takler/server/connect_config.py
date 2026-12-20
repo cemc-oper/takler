@@ -402,6 +402,14 @@ class SecuritySettings(BaseModel):
     audit_file: Optional[str] = None
 
 
+class RecoverySettings(BaseModel, extra="forbid", frozen=True):
+    """Only the server may select the local submitter and its entire window."""
+
+    receipt_file: str = _Field(min_length=1, max_length=4096)
+    submitter: str = _Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$")
+    scope: str = _Field(min_length=1, max_length=256, pattern=r"^[^\x00-\x20\x7f]+$")
+
+
 class ConnectConfig(BaseModel):
     """Content of the ``connect.yaml`` file shared by server and clients.
 
@@ -414,6 +422,7 @@ class ConnectConfig(BaseModel):
 
     server: Server
     checkpoint: CheckpointSettings = CheckpointSettings()
+    recovery: Optional[RecoverySettings] = None
     security: SecuritySettings = SecuritySettings()
 
 

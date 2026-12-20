@@ -90,6 +90,17 @@ Z1/Z2/Z3 僵尸判定。语义见 :doc:`/operation/security` 与
 .. automodule:: takler.server.checkpoint
    :members:
 
+.. py:class:: takler.server.recovery.evidence.History
+
+   单次读取的受信历史。``issue`` 非空时禁止据此放行。原始作业绑定和
+   前缀摘要留在服务内，不能透传给监控或客户端。
+
+.. py:class:: takler.server.recovery.reconcile.Manifest
+
+   当前会话的核对结果，包含来源、修订、覆盖上界、整体阻断原因和逐项差异。
+   ``unresolved`` 为整体问题和未决条目的总数。核对步骤见
+   :doc:`/operation/reconciliation`。
+
 .. automodule:: takler.server.tls
    :members:
 

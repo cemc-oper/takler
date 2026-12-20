@@ -55,6 +55,8 @@ from takler.serialization.version import (
 from takler.schema.definition import DefinitionError, _decode_json
 from takler.logging import get_logger
 from takler.server.connect_config import AuthMode, ConnectConfig, resolve_auth_mode
+from takler.server.recovery.evidence import History, read_history
+from takler.server.recovery.reconcile import Manifest, Reconciliation
 
 __all__ = [
     "CHECKPOINT_FORMAT_VERSION",
@@ -405,6 +407,9 @@ class CheckpointManager:
         self.expected_sha256 = expected_sha256
         self.expect_recovery = bool(expect_recovery or expected_sha256)
         self.recovery_source: RecoverySource | None = None
+        self.recovery_config = connect_config.recovery if connect_config else None
+        self.reconciliation: Reconciliation | None = None
+        self._receipt_read: asyncio.Task | None = None
         self._auth_mode: AuthMode = resolve_auth_mode(
             auth_mode, connect_config=connect_config
         )
@@ -1293,6 +1298,33 @@ class CheckpointManager:
 
     # Restoring -------------------------------------------
 
+    async def receipt_history(self, *, require_fence=True) -> History:
+        """Bound reads, including a worker left behind after a timeout."""
+        if self._receipt_read is not None and not self._receipt_read.done():
+            return History(issue="source_busy")
+        self._receipt_read = asyncio.create_task(
+            asyncio.to_thread(
+                read_history, self.recovery_config, require_fence=require_fence
+            )
+        )
+        try:
+            return await asyncio.wait_for(asyncio.shield(self._receipt_read), timeout=5)
+        except TimeoutError:
+            return History(issue="source_timeout")
+
+    async def inspect_recovery(self) -> Manifest:
+        """Compare fresh independent observations on the scheduler's writer."""
+        session = self.reconciliation
+        if session is None:
+            raise RuntimeError("no recovery session")
+        history = await self.receipt_history()
+        if session is not self.reconciliation:
+            raise RuntimeError("recovery session changed")
+        scheduler = getattr(self, "query_scheduler", None)
+        return session.compare(
+            history, revision=scheduler.query_changes.revision if scheduler else 0
+        )
+
     def restore(self) -> bool:
         """Restore one complete snapshot or refuse to start in recovery mode.
 
@@ -1304,6 +1336,7 @@ class CheckpointManager:
         self.last_checkpoint_at = None
         self.checkpoint_failure_reason = None
         self.recovery_source = None
+        self.reconciliation = None
         recovery_mode = self.expect_recovery or any(
             _snapshot_path_present(path)
             for path in (self.operations_file, Path(f"{self.operations_file}.pending"))
@@ -1370,6 +1403,9 @@ class CheckpointManager:
                 reason=reason,
                 sha256=digest,
                 saved_at=saved_at,
+            )
+            self.reconciliation = Reconciliation(
+                self.bunch, self.recovery_source, snapshot["secrets"][JOB_PASSWORDS_KEY]
             )
             self.restore_summary = {
                 "source": self.recovery_source.source,
