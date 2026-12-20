@@ -333,6 +333,8 @@ class Task(Node):
         bunch = self.get_bunch()
         if bunch is not None:
             bunch.require_running()
+            if bunch._cancellations and self.node_path in bunch._cancellations:
+                raise FlowStateError("cancellation pending")
         elif getattr(self.get_flow(), "_recovery_displaced", False):
             raise FlowStateError("detached by service recovery")
 

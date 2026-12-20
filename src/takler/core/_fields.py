@@ -89,6 +89,8 @@ class Field:
             return
         if self.name != "suspended" or value is not True:
             ref.tree.bunch._require_control()
+            if ref.tree.bunch._cancellations and ref.index < len(ref.tree.nodes):
+                ref.tree.nodes[ref.index]._require_control()
         if self.name == "begun":
             if type(value) is not bool:
                 values["_begun_hook"] = value
@@ -156,6 +158,10 @@ def _watch_serializers(cls):
                 ref = values.get("_native_ref", values.get("_serializer_ref"))
                 if ref is not None:
                     ref.tree.bunch._require_control()
+                    if ref.tree.bunch._cancellations and ref.index < len(
+                        ref.tree.nodes
+                    ):
+                        ref.tree.nodes[ref.index]._require_control()
             if name in ("to_dict", "__class__"):
                 values = vars(obj)
                 ref = values.get("_native_ref", values.get("_serializer_ref"))

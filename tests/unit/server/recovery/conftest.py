@@ -42,19 +42,35 @@ class Fixture:
             },
         )
 
+    def enable_cancellation(self):
+        directory = self.root / "controlled"
+        directory.mkdir(mode=0o700)
+        self.config.recovery = self.config.recovery.model_copy(
+            update=dict(cancel_directory=str(directory))
+        )
+        return self.config.recovery
+
     def new(self):
         server = TaklerServer(checkpoint_file=self.path, connect_config=self.config)
         self.servers.append(server)
         return server
 
-    def seed(self, state="active", *, with_task=True):
+    def seed(self, state="active", *, with_task=True, live=False, shell=False):
         server = self.new()
+        if live:
+            assert not server.checkpoint_manager.restore()
         owner = server.add_flow("f")
         owner.add_limit("work", 1)
         other = server.add_flow("other")
         other.add_task("wait").add_in_limit("work", node_path="/f")
         if with_task:
-            a = owner.add_task("a")
+            if shell:
+                from takler.tasks.shell import ShellScriptTask
+
+                owner.add_parameter("TAKLER_HOME", str(self.root))
+                a = owner.add_task(ShellScriptTask("a"))
+            else:
+                a = owner.add_task("a")
             a.add_in_limit("work")
             a.add_event("ready")
             a.add_meter("level", 0, 10)
@@ -62,6 +78,9 @@ class Fixture:
         other.begin()
         owner.begin()
         self.gen = owner.definition_generation
+        if live:
+            assert server.checkpoint_manager.write_checkpoint()
+            self.queued = self.path.read_bytes()
         self.attempt = str(uuid4())
         if with_task and state != "queued":
             a.run()
@@ -75,12 +94,19 @@ class Fixture:
                     a.complete()
         assert server.checkpoint_manager.write_checkpoint()
         self.raw = self.path.read_bytes()
+        if live:
+            self.server = server
+            self.manager = server.checkpoint_manager
+            return self.attach()
         return self.restart()
 
     def restart(self):
         self.server = self.new()
         self.manager = self.server.checkpoint_manager
         assert self.manager.restore()
+        return self.attach()
+
+    def attach(self):
         self.server.bunch._native_tree.flush()
         scheduler = self.server.scheduler
         scheduler.version_store.rebuild(state_version=scheduler.query_changes.revision)
@@ -88,11 +114,16 @@ class Fixture:
         self.limit = self.server.bunch.find_flow("f").find_limit("work")
         return self.server
 
-    def spawn(self, *, managed=False):
+    def spawn(self, *, managed=False, code=0):
         if self.process is not None:
             return
         self.process = subprocess.Popen(
-            [sys.executable, "-IB", "-c", "import sys; sys.stdin.read()"],
+            [
+                sys.executable,
+                "-IB",
+                "-c",
+                f"import sys; sys.stdin.read(); sys.exit({code})",
+            ],
             stdin=subprocess.PIPE,
             start_new_session=managed,
         )

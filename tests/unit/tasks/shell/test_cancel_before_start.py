@@ -8,7 +8,7 @@ import shlex
 import pytest
 
 from takler.core import Bunch, NodeStatus
-from takler.exceptions import JobSubmissionError
+from takler.exceptions import FlowStateError
 from takler.server.scheduler import Scheduler
 from takler.tasks.shell import ShellScriptTask, shell_runner as runner
 
@@ -88,7 +88,7 @@ def test_c02_cancellation_controls_the_final_launch_check(
             assert hold(owner, job) is None
             if position == "acquired":
                 assert not budget.processes.locked()
-            with pytest.raises(JobSubmissionError, match="pending"):
+            with pytest.raises(FlowStateError, match="pending"):
                 job.submit()
             owner._cancellations.clear()
             job.abort("verified non-start")

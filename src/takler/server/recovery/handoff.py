@@ -93,7 +93,7 @@ def check(
         ledger = Ledger(manager.operations_file, source, manager.instance)
         ledger.load()
         manager.ledger = ledger
-        history = read_history(source)
+        history = read_history(source, settled=ledger.settled())
         view = manager._manifest(history)
         problems = set(view.issues)
         if source_stopped is not True:

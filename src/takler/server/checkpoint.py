@@ -59,6 +59,7 @@ from takler.server.recovery.evidence import History, read_history
 from takler.server.recovery.reconcile import Manifest, Reconciliation
 from takler.server.recovery.ledger import Ledger
 from takler.server.recovery.control import RecoveryControl
+from takler.server.recovery.execution import Cancellations
 
 __all__ = [
     "CHECKPOINT_FORMAT_VERSION",
@@ -416,6 +417,7 @@ class CheckpointManager:
         self._permit: int | None = None
         self.ledger: Ledger | None = None
         self.recovery = RecoveryControl(self)
+        self.cancellations = Cancellations(self)
         self._auth_mode: AuthMode = resolve_auth_mode(
             auth_mode, connect_config=connect_config
         )
@@ -1335,7 +1337,11 @@ class CheckpointManager:
     # Restoring -------------------------------------------
 
     def _read_history(self, require_fence: bool) -> History:
-        history = read_history(self.recovery_config, require_fence=require_fence)
+        history = read_history(
+            self.recovery_config,
+            require_fence=require_fence,
+            settled=self.ledger.settled() if self.ledger else (),
+        )
         if self.ledger and (issue := self.ledger.verify()):
             return replace(history, issue=issue)
         return history
@@ -1372,7 +1378,8 @@ class CheckpointManager:
             history,
             revision=self.recovery.revision if scheduler else 0,
             issues=ledger.issues(history) if ledger else (),
-            resolved=ledger.resolved().union(verified) if ledger else (),
+            resolved=ledger.resolved(history).union(verified) if ledger else (),
+            withdrawals=ledger.withdrawals() if ledger else None,
             intents=ledger.resolution_intents() if ledger else (),
             pending=ledger.record.pending if ledger else (),
         )
@@ -1384,8 +1391,9 @@ class CheckpointManager:
         self.ledger.load()
         # Rebuild facts from the entire independent history. A record from
         # another service lifetime never authorizes this one to run.
-        history = read_history(self.recovery_config)
+        history = read_history(self.recovery_config, settled=self.ledger.settled())
         self.ledger.begin(history, self._manifest(history))
+        self.cancellations.restore()
 
     def restore(self) -> bool:
         """Restore one complete snapshot or refuse to start in recovery mode.

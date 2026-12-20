@@ -180,6 +180,7 @@ class Reconciliation:
         resolved: Collection[tuple[str, str]] = (),
         intents: Collection[tuple[str, str, str]] = (),
         pending: Collection[Pending] = (),
+        withdrawals=None,
     ) -> Manifest:
         problems = list(issues)
         if history.issue:
@@ -221,6 +222,18 @@ class Reconciliation:
             ):
                 problems.append("credential_conflict")
             if (path, attempt) not in seen:
+                proof = (
+                    (withdrawals or {}).get((path, task.definition_generation, attempt))
+                    if task
+                    else None
+                )
+                withdrawn = proof and task.state.node_status == NodeStatus.aborted
+                can_resolve = (
+                    proof
+                    and task.state.node_status == NodeStatus.submitted
+                    and not task.task_id
+                    and task.attempt_id == attempt
+                )
                 entries.append(
                     Difference(
                         digest([path, attempt]),
@@ -228,11 +241,17 @@ class Reconciliation:
                         task.definition_generation if task else "",
                         attempt,
                         task.state.node_status.name if task else "absent",
-                        "no_receipt",
-                        "",
+                        "never_started"
+                        if withdrawn
+                        else "not_started"
+                        if can_resolve
+                        else "no_receipt",
+                        proof or "",
+                        "not_started" if can_resolve else "",
                     )
                 )
         known = {(x.path, x.generation, x.attempt) for x in entries}
+        known.update((e.path, e.generation, e.attempt) for e in history.retired)
         for old in pending:
             identity = old.path, old.generation, old.attempt
             if identity not in known:

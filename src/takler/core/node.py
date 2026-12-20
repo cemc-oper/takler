@@ -521,17 +521,28 @@ class Node(ABC):
         else:
             return None
 
+    def _cancel_pending(self) -> bool:
+        owner = self.get_bunch()
+        if owner is None or owner is self or not owner._cancellations:
+            return False
+        path = self.node_path
+        return any(p == path or p.startswith(path + "/") for p in owner._cancellations)
+
     def _control_held(self) -> bool:
         root = self.get_root()
         if getattr(root, "_recovery_displaced", False):
             return True
         owner = getattr(root, "bunch", root)
-        return getattr(owner, "_recovery_permit", None) is not None
+        return getattr(owner, "_recovery_permit", None) is not None or bool(
+            getattr(owner, "_cancellations", None) and self._cancel_pending()
+        )
 
     def _require_control(self) -> None:
         """Reject before a hook, an index update or the first recursive edit."""
         if self._control_held():
-            raise FlowStateError("recovery pending")
+            raise FlowStateError(
+                "cancellation pending" if self._cancel_pending() else "recovery pending"
+            )
 
     def _native(self):
         """Resolve the current registration after a chain of builder edits."""

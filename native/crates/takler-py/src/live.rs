@@ -3,7 +3,7 @@
 use crate::exception;
 use pyo3::prelude::*;
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 type Changes = Vec<(String, Vec<&'static str>, bool)>;
 use std::sync::{Mutex, MutexGuard};
 use takler_core::{
@@ -59,6 +59,7 @@ impl LiveCore {
 pub(super) struct LiveState {
     pub(super) engine: Engine,
     hooks: HashSet<NodeKey>,
+    cancelling: HashMap<usize, u128>,
     settled: Vec<(usize, u64, takler_core::HostSettlement)>,
     pools: Vec<String>,
     pub(super) keys: Vec<NodeKey>,
@@ -121,6 +122,7 @@ impl LiveState {
         Ok(Self {
             engine,
             hooks,
+            cancelling: HashMap::new(),
             settled: Vec::new(),
             keys,
             pools,
@@ -128,6 +130,34 @@ impl LiveState {
             input_bytes: bytes as u64,
             output_bytes: 0,
         })
+    }
+
+    // The volatile permit guards the target and every recursive control on its
+    // ancestors. Unrelated scheduler work and authenticated attributes continue.
+    fn check_control(&self, index: usize) -> PyResult<()> {
+        if self.cancelling.is_empty() {
+            return Ok(());
+        }
+        let owner = self
+            .engine
+            .lookup(self.key(index)?)
+            .map_err(exception)?
+            .path();
+        for &target in self.cancelling.keys() {
+            let path = self
+                .engine
+                .lookup(self.key(target)?)
+                .map_err(exception)?
+                .path();
+            if path == owner
+                || path
+                    .strip_prefix(owner)
+                    .is_some_and(|tail| tail.starts_with('/'))
+            {
+                return Err(exception(Error::State("cancellation pending")));
+            }
+        }
+        Ok(())
     }
 
     fn limit(&self, index: usize, pos: usize) -> PyResult<(Option<NodeKey>, String)> {
@@ -281,6 +311,14 @@ impl LiveCore {
         let v = crate::fields::scalar(value)?;
         let s = &mut *self.state()?;
         s.calls += 1;
+        if !s.cancelling.is_empty()
+            && !(name == "suspended" && matches!(&v, takler_core::Value::Bool(true)))
+        {
+            if matches!(name, "value" | "limit") {
+                return Err(exception(Error::State("cancellation pending")));
+            }
+            s.check_control(index)?;
+        }
         if name == "value" || name == "limit" && index == s.keys.len() {
             let (owner, pool) = s.limit(index, pos)?;
             let tokens = match v {
@@ -316,6 +354,9 @@ impl LiveCore {
     ) -> PyResult<()> {
         let s = &mut *self.state()?;
         s.calls += 1;
+        if !s.cancelling.is_empty() {
+            return Err(exception(Error::State("cancellation pending")));
+        }
         let (owner, pool) = s.limit(index, pos)?;
         s.engine
             .edit_usage(owner, &pool, op, path, tokens)
@@ -394,6 +435,9 @@ impl LiveCore {
             use takler_core::{Control, Dependency};
             s.calls += 1;
             let key = s.key(index)?;
+            if !matches!(operation, "suspend" | "tick" | "dependencies") {
+                s.check_control(index)?;
+            }
             let path = s.engine.lookup(key).map_err(exception)?.path().to_owned();
             let e = &mut s.engine;
             let status = (status != 0)
@@ -439,6 +483,40 @@ impl LiveCore {
 
     fn service(&self) -> PyResult<(Vec<&'static str>, bool, bool)> {
         Ok(crate::fixed::service(self.state()?.engine.service()))
+    }
+
+    fn protect_attempt(
+        &self,
+        index: usize,
+        generation: &str,
+        attempt: &str,
+        permit: u128,
+    ) -> PyResult<()> {
+        let mut s = self.state()?;
+        let node = s.engine.lookup(s.key(index)?).map_err(exception)?;
+        let expected = node
+            .execution()
+            .details
+            .as_deref()
+            .and_then(|d| d.attempt_id.as_deref());
+        if permit == 0
+            || s.cancelling.contains_key(&index)
+            || node.runtime().task_generation.as_deref() != Some(generation)
+            || !takler_core::accepts_report(node.status(), true, expected, attempt)
+        {
+            return Err(exception(Error::AttemptMismatch));
+        }
+        s.cancelling.insert(index, permit);
+        Ok(())
+    }
+
+    fn release_attempt(&self, index: usize, permit: u128) -> PyResult<()> {
+        let mut s = self.state()?;
+        if s.cancelling.get(&index) != Some(&permit) {
+            return Err(exception(Error::State("cancellation pending")));
+        }
+        s.cancelling.remove(&index);
+        Ok(())
     }
 
     fn protect_recovery(&self, permit: u128) -> PyResult<()> {
@@ -561,6 +639,7 @@ impl LiveCore {
     fn prepare_candidate(&self, index: usize) -> PyResult<()> {
         let s = &mut *self.state()?;
         s.calls += 1;
+        s.check_control(index)?;
         s.engine
             .prepare_run(s.key(index)?, false)
             .map(drop)
@@ -578,6 +657,7 @@ impl LiveCore {
         s.calls += 1;
         s.input_bytes += (generation.len() + attempt.len() + password.len()) as u64;
         let key = s.key(index)?;
+        s.check_control(index)?;
         let ticket = s.engine.prepare_host_action(key).map_err(exception)?;
         let details = takler_core::AttemptDetails {
             attempt_id: Some(attempt),
@@ -600,7 +680,8 @@ impl LiveCore {
     fn can_launch(&self, index: usize, generation: &str, attempt: &str) -> PyResult<bool> {
         let s = &mut *self.state()?;
         s.calls += 1;
-        Ok(s.engine.can_launch(s.key(index)?, generation, attempt))
+        Ok(!s.cancelling.contains_key(&index)
+            && s.engine.can_launch(s.key(index)?, generation, attempt))
     }
     fn pending(&self) -> PyResult<bool> {
         let s = &mut *self.state()?;
@@ -662,6 +743,8 @@ impl LiveCore {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature=(index, generation, attempt, kind, detail, when, permit=None))]
     fn report(
         &self,
         index: usize,
@@ -670,9 +753,13 @@ impl LiveCore {
         kind: &str,
         detail: String,
         when: String,
+        permit: Option<u128>,
     ) -> PyResult<()> {
         let s = &mut *self.state()?;
         s.calls += 1;
+        if kind != "init" && s.cancelling.get(&index).copied() != permit {
+            return Err(exception(Error::State("cancellation pending")));
+        }
         let task = s.key(index)?;
         let report = match kind {
             "init" => Report::Init { task_id: detail },

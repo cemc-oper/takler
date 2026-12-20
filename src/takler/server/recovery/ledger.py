@@ -11,8 +11,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from ..connect_config import RecoverySettings
-from .evidence import History
-from .reconcile import Manifest
+from .evidence import History, TERMINAL
+from .reconcile import Manifest, _item
 from .storage import (
     EvidenceError,
     decode,
@@ -253,12 +253,47 @@ class Ledger:
             if op.kind == "resolve" and not op.snapshot
         }
 
-    def resolved(self):
+    def settled(self):
         return {
+            (op.path, op.generation, op.attempt, op.proof, op.action)
+            for op in self.record.operations.values()
+            if op.snapshot
+            and (op.kind, op.phase) in {("cancel", "settled"), ("resolve", "resolved")}
+            and op.action in ("complete", "terminate", "abort", "not_started")
+        }
+
+    def withdrawals(self):
+        return {
+            (op.path, op.generation, op.attempt): op.proof
+            for op in self.record.operations.values()
+            if op.kind == "cancel"
+            and op.phase == "settled"
+            and op.snapshot
+            and op.action == "not_started"
+            and op.proof == digest(["runner-withdrawal", op.session, op.request])
+        }
+
+    def resolved(self, history=None):
+        resolved = {
             (op.item, op.proof)
             for op in self.record.operations.values()
             if op.kind == "resolve" and op.phase == "resolved" and op.snapshot
         }
+        if history:
+            settled = self.settled()
+            resolved.update(
+                (_item(r), r.proof)
+                for r in history.executions
+                if (
+                    r.path,
+                    r.generation,
+                    r.attempt,
+                    r.proof,
+                    TERMINAL.get(r.event, r.event),
+                )
+                in settled
+            )
+        return resolved
 
     def _updated(
         self,

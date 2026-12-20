@@ -330,7 +330,7 @@ class LocalBackend:
         sent = state.claim(op, ledger.session, observation.binding)
         await ledger.persist(sent, history=history)
         latest = await asyncio.to_thread(
-            read_history, self.settings, require_fence=False
+            read_history, self.settings, require_fence=False, settled=ledger.settled()
         )
         require(
             latest.includes(history.through, history.hashes[-1]), "history_rollback"

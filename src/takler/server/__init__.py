@@ -779,6 +779,7 @@ class TaklerServer:
             if self.http_transport is not None:
                 await self.http_transport.start()
             await self.checkpoint_manager.start()
+            self.checkpoint_manager.cancellations.start()
         except BaseException:
             # A failed start cannot publish a final checkpoint. Unwind
             # listeners already opened, even if this coroutine was cancelled.
@@ -885,6 +886,7 @@ class TaklerServer:
             await asyncio.gather(*self._network_tasks, return_exceptions=True)
             self._network_tasks.clear()
         await self.recovery.drain()
+        await self.checkpoint_manager.cancellations.stop()
         await self.scheduler.stop()
         self.scheduler.query_service.close()
         # Cancels the periodic task and reports the final write outcome.

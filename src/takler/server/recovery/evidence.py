@@ -48,6 +48,7 @@ class History:
     # Prefix commitments are local and private. Page boundaries may move.
     hashes: tuple[str, ...] = ()
     observed_ns: int = 0
+    retired: tuple[Execution, ...] = ()
 
     def includes(self, through: int, prefix: str) -> bool:
         return 0 <= through < len(self.hashes) and self.hashes[through] == prefix
@@ -158,7 +159,45 @@ def _check_executions(executions):
         yield replace(entry, issue=problem)
 
 
-def _history(config: RecoverySettings, data: dict, *, require_fence: bool) -> History:
+def _separate_retries(executions, first, last, settled):
+    """Keep every overlapping, repeated or unverified acceptance visible.
+
+    A durable resolution can explain an earlier attempt only when the
+    receipt window also proves the next intent followed its terminal row.
+    Retired rows stay in the prefix commitments and are never deleted.
+    """
+    previous = {}
+    retired = set()
+    duplicates = Counter(e.attempt for e in executions.values())
+    jobs = Counter(e.job for e in executions.values() if e.job)
+    for item in executions.values():
+        old = previous.get(item.path)
+        previous[item.path] = item
+        if (
+            old
+            and old.generation == item.generation
+            and last[old.ticket] < first[item.ticket]
+            and duplicates[old.attempt] == 1
+            and jobs[old.job] <= 1
+            and (
+                old.path,
+                old.generation,
+                old.attempt,
+                old.proof,
+                TERMINAL.get(old.event, old.event),
+            )
+            in settled
+        ):
+            retired.add(old.ticket)
+    return (
+        tuple(e for e in executions.values() if e.ticket not in retired),
+        tuple(e for e in executions.values() if e.ticket in retired),
+    )
+
+
+def _history(
+    config: RecoverySettings, data: dict, *, require_fence: bool, settled=()
+) -> History:
     require(data.keys() == FIELDS, "incomplete")
     require(
         type(data["format"]) is int
@@ -180,6 +219,7 @@ def _history(config: RecoverySettings, data: dict, *, require_fence: bool) -> Hi
     pages = data["pages"]
     require(type(pages) is list and 1 <= len(pages) <= MAX_ROWS, "missing_page")
     executions = {}
+    first, last = {}, {}
     hashes = [digest(["local", config.scope, config.submitter, boot])]
     for i, page in enumerate(pages, 1):
         require(
@@ -207,27 +247,31 @@ def _history(config: RecoverySettings, data: dict, *, require_fence: bool) -> Hi
             item = _receipt(row, boot)
             _advance(executions.get(item.ticket), item)
             executions[item.ticket] = item
+            first.setdefault(item.ticket, row["seq"])
+            last[item.ticket] = row["seq"]
             hashes.append(digest([hashes[-1], row]))
     require(len(hashes) == data["through"] + 1, "sequence_gap")
+    visible, retired = _separate_retries(executions, first, last, settled)
     return History(
         revision,
         data["through"],
-        tuple(_check_executions(executions.values())),
+        tuple(_check_executions(visible)),
         "submitter_unfenced" if require_fence and not data["fenced"] else "",
         tuple(hashes),
         observed,
+        retired,
     )
 
 
 def read_history(
-    config: RecoverySettings | None, *, require_fence: bool = True
+    config: RecoverySettings | None, *, require_fence: bool = True, settled=()
 ) -> History:
     """Read the configured history outside the writer. Never expose parser details."""
     if config is None:
         return History(issue="not_configured")
     try:
         data = decode(private_read(Path(config.receipt_file), MAX_BYTES))
-        return _history(config, data, require_fence=require_fence)
+        return _history(config, data, require_fence=require_fence, settled=settled)
     except EvidenceError as exc:
         return History(issue=exc.code)
     except FileNotFoundError:

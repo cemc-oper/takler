@@ -181,9 +181,16 @@ class Reference:
                 tree.bunch._artifact_path_index = None
             tree.publish()
 
-    def report(self, kind, detail=""):
+    def report(self, kind, detail="", *, permit=None):
         task = self.resolve()
         tree = self.tree
+        if (
+            kind != "init"
+            and permit is None
+            and tree.bunch._cancellations
+            and task.node_path in tree.bunch._cancellations
+        ):
+            raise FlowStateError("cancellation pending")
         now = hooks.datetime.now(hooks.timezone.utc).isoformat()
         if kind == "abort" and tree.core.pending():
             task.ended_at = now
@@ -197,7 +204,13 @@ class Reference:
         ):
             return False
         tree.core.report(
-            self.index, task.definition_generation, task.attempt_id, kind, detail, now
+            self.index,
+            task.definition_generation,
+            task.attempt_id,
+            kind,
+            detail,
+            now,
+            permit,
         )
         if tree.timing is not None:
             tree.timing.mark(
@@ -338,6 +351,14 @@ class LiveTree:
         if self.core is not plan.prior or self.serial != plan.serial or self.closed:
             raise FlowStateError("registration changed during preparation")
         layout, staged, seen = plan.layout, plan.components, plan.seen
+        if self.bunch._cancellation_permits:
+            indexes = {id(n): i for i, n in enumerate(layout.nodes)}
+            for path, (task, permit) in self.bunch._cancellation_permits.items():
+                if id(task) not in indexes or task.node_path != path:
+                    raise FlowStateError("cancellation pending")
+                plan.core.protect_attempt(
+                    indexes[id(task)], *self.bunch._cancellations[path], permit
+                )
         for obj, fields, _ in self.components:
             if id(obj) not in seen:
                 detach(obj, fields)

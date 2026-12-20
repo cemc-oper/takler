@@ -25,17 +25,8 @@ from takler.server.recovery.storage import EvidenceError
 AUTH = Authority("operator/local", lambda: True)
 
 
-def configure(lab):
-    directory = lab.root / "controlled"
-    directory.mkdir(mode=0o700)
-    lab.config.recovery = lab.config.recovery.model_copy(
-        update=dict(cancel_directory=str(directory))
-    )
-    return lab.config.recovery
-
-
 def setup(lab, *, accepted=True):
-    config = configure(lab)
+    config = lab.enable_cancellation()
     lab.seed("submitted")
     if accepted:
         lab.spawn(managed=True)
@@ -148,7 +139,7 @@ def test_c05_to_c09_acceptance_is_not_exit(lab, reply):
 
 
 def test_c06_owned_handle_exit_does_not_prove_group_exit(lab):
-    config = configure(lab)
+    config = lab.enable_cancellation()
     # Reap the orphan here, even under a PID 1 that does not collect zombies.
     libc = ctypes.CDLL(None)
     old = ctypes.c_int()

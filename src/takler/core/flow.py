@@ -140,7 +140,13 @@ class Flow(NodeContainer):
         ----------
         time
         """
-        self._require_control()
+        # Ticking the scheduler calendar does not replace a protected attempt.
+        if (
+            self.bunch is None
+            or self.bunch.recovery_held
+            or not self.bunch._cancellations
+        ):
+            self._require_control()
         if (ref := self._native()) is not None:
             ref.command("tick", at=time.isoformat())
             if self.name in ref.tree.calendar_hooks:

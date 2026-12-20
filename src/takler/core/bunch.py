@@ -31,6 +31,7 @@ class Bunch(NodeContainer):
         self._recovery_revision = 0
         # Pending attempts are rebuilt from the private operation store, never v3.
         self._cancellations: dict[str, tuple[str, str]] = {}
+        self._cancellation_permits: dict[str, tuple[Node, int]] = {}
         self.server_state: ServerState = ServerState()
         # Process-local gate. Shutdown must stop deferred starts before its
         # first await; this flag is deliberately absent from checkpoints.

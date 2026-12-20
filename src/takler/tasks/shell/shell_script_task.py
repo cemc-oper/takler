@@ -165,8 +165,6 @@ class ShellScriptTask(Task):
         """
         self._require_running()
         flow, bunch, node_path = self.get_flow(), self.get_bunch(), self.node_path
-        if bunch is not None and node_path in bunch._cancellations:
-            raise JobSubmissionError("cancellation pending")
         token = self._submission_token = object()
         if bunch is not None:
             bunch._skip_pending_commands = partial(skip_pending_commands, bunch)

@@ -323,6 +323,17 @@ class CommandHandlers:
             scheduler = self.scheduler
             staged = None
             if (
+                command in (Command.COMPLETE, Command.ABORT)
+                and isinstance(scheduler, Scheduler)
+                and scheduler.checkpoint_manager is not None
+                and request.node_path in scheduler.bunch._cancellations
+            ):
+                kind = "complete" if command is Command.COMPLETE else "abort"
+                if await scheduler.checkpoint_manager.cancellations.child(
+                    request, kind
+                ):
+                    return ServiceResponse()
+            if (
                 command is Command.SERVER_RESUME
                 and isinstance(scheduler, Scheduler)
                 and scheduler.bunch.recovery_held

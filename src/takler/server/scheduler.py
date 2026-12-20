@@ -801,7 +801,7 @@ class Scheduler:
         if self._guard_child_command(source, "event") is ChildAction.SKIP:
             return
 
-        if self.bunch.recovery_held:
+        if self.bunch.recovery_held or self.bunch._cancellations:
             if node.find_event(command.event_name) is not None:
                 self._child_attribute(source, node, command.event_name)
             return
@@ -848,7 +848,7 @@ class Scheduler:
         if self._guard_child_command(source, "meter") is ChildAction.SKIP:
             return
 
-        if self.bunch.recovery_held:
+        if self.bunch.recovery_held or self.bunch._cancellations:
             if node.find_meter(command.meter_name) is not None:
                 self._child_attribute(
                     source, node, command.meter_name, command.meter_value
