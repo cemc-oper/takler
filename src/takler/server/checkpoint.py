@@ -52,6 +52,7 @@ from takler.serialization.checkpoint import (
 )
 from takler.serialization.version import (
     CheckpointTransfer,
+    CheckpointValidation,
     StateVersion,
     VersionUnavailable,
 )
@@ -129,6 +130,7 @@ class _Destination:
     path: Path
     identity: os.stat_result
     limit: int
+    validation: CheckpointValidation = CheckpointValidation.PYTHON
 
 
 def _prepare_fixed_version(
@@ -163,7 +165,12 @@ def _prepare_fixed_version(
                 raise OSError("short checkpoint write")
 
         mark("stream")
-        version.checkpoint_stream(bounded_write, saved_at=saved_at, registry=registry)
+        version.checkpoint_stream(
+            bounded_write,
+            saved_at=saved_at,
+            registry=registry,
+            validation=target.validation,
+        )
         mark("flush", output_bytes=written)
         stream.flush()
         mark("file_sync")
@@ -408,6 +415,7 @@ class CheckpointManager:
         expect_recovery: Optional[bool] = None,
         expected_sha256: Optional[str] = None,
         trace: CheckpointTrace | None = None,
+        validation: str = "python",
     ):
         """Resolve the snapshot configuration for ``bunch``.
 
@@ -433,11 +441,15 @@ class CheckpointManager:
             expect_recovery: Require a valid file even on an empty mount.
             expected_sha256: Exact file identity supplied by the operator.
             trace: Optional bounded host-clock measurements for this manager.
+            validation: Use full Python validation or request within-snapshot
+                reuse for builtin-only scheduler versions. Standalone captures
+                always use the full document codec.
             auth_mode: Explicit Auth_Mode, highest precedence. ``None`` lets
                 ``TAKLER_AUTH_MODE``, then ``connect_config``, then the
                 built-in default decide.
         """
         self.trace = trace
+        self.validation = CheckpointValidation(validation)
         self.bunch: Bunch = bunch
         self._checkpoint_file: Path = _resolve_path(checkpoint_file, connect_config)
         self.interval: float = _resolve_interval(interval, connect_config)
@@ -806,7 +818,7 @@ class CheckpointManager:
                 destination = await asyncio.to_thread(
                     self._reserve_destination, prepared
                 )
-                if all(type_id.startswith("takler.") for type_id in registry._ids):
+                if registry.builtin_only:
                     mark("process_pool", cold=self._background_pool is None)
                     if self._background_pool is None:
                         self._background_pool = ProcessPoolExecutor(
@@ -1108,7 +1120,10 @@ class CheckpointManager:
     def _reserve_destination(self, path: Path) -> _Destination:
         self._ensure_parent_directory()
         return _Destination(
-            path, os.fstat(self._create_temp(path)), MAX_CHECKPOINT_OUTPUT_BYTES
+            path,
+            os.fstat(self._create_temp(path)),
+            MAX_CHECKPOINT_OUTPUT_BYTES,
+            self.validation,
         )
 
     def _open_restricted(self, path: Path, mode: str, encoding: Optional[str] = None):

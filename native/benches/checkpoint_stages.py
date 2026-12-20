@@ -28,7 +28,7 @@ HOST = "127.0.0.1"
 PREPARE = checkpoint._prepare_fixed_version
 
 
-def timed_prepare(version, saved_at, path):
+def timed_prepare(version, saved_at, target):
     """Run in the actual spawned worker. Send only timings to the observer."""
     encoding = 0
 
@@ -48,12 +48,12 @@ def timed_prepare(version, saved_at, path):
             encoding = now() - t - output
 
     start = now()
-    result = PREPARE(TimedVersion(), saved_at, path)
+    result = PREPARE(TimedVersion(), saved_at, target)
     end = now()
     metrics = dict(
         start=start, end=end, encoding=encoding, version=version.state_version
     )
-    Path(path).with_name("worker.json").write_text(json.dumps(metrics))
+    target.path.with_name("worker.json").write_text(json.dumps(metrics))
     return result
 
 
@@ -203,11 +203,12 @@ async def save(manager):
     )
 
 
-async def source(size, path, retained):
+async def source(size, path, retained, validation):
     server = make_service(path, 0)
     jobs = server.add_flows(definitions(size))[-1]
     jobs.begin()
     manager = server.checkpoint_manager
+    manager.validation = checkpoint.CheckpointValidation(validation)
     output = path.with_name("ping.json")
     async with server:
         sent, active = jobs.children
@@ -374,21 +375,28 @@ async def restore(size, path, port, identities):
     return costs
 
 
-async def measure(size, folder):
+async def measure(size, folder, *, validation="python"):
     retained = folder / "online.check"
-    port, identities, results = await source(size, folder / "source.check", retained)
+    port, identities, results = await source(
+        size, folder / "source.check", retained, validation
+    )
     results["recovery"] = await restore(size, retained, port, identities)
     assert not list(folder.glob("*.tmp.*"))
-    return dict(size=size, **results)
+    return dict(size=size, validation=validation, **results)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--size", type=int, default=10_000)
+    parser.add_argument("--validation", choices=("python", "reuse"), default="python")
     args = parser.parse_args()
     if not __debug__ or not 1 <= args.size <= 100_000:
         parser.error("enable assertions and choose 1 to 100000 tasks")
     configure(level="WARNING")
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as tmp:
-        print(json.dumps(asyncio.run(measure(args.size, Path(tmp)))))
+        print(
+            json.dumps(
+                asyncio.run(measure(args.size, Path(tmp), validation=args.validation))
+            )
+        )

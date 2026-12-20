@@ -13,6 +13,8 @@ import json
 import os
 import pickle
 import zlib
+from collections import OrderedDict
+from enum import StrEnum
 from types import SimpleNamespace
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -66,6 +68,17 @@ MAX_FIELD_BYTES = 16 * 1024 * 1024
 MAX_RECORD_BYTES = 64 * 1024 * 1024
 MAX_PENDING_BYTES = 32 * 1024 * 1024
 _IN_FLIGHT = (NodeStatus.submitted, NodeStatus.active)
+
+
+_RUNTIME_REUSE_SLOTS = 128
+_RUNTIME_REUSE_BYTES = 4096
+
+
+class CheckpointValidation(StrEnum):
+    """Preparation policy for immutable private records only."""
+
+    PYTHON = "python"
+    REUSE = "reuse"
 
 
 class VersionUnavailable(RuntimeError):
@@ -329,6 +342,7 @@ class StateVersion:
         *,
         saved_at: str | None = None,
         registry: TypeRegistry | None = None,
+        validation: str = "python",
     ) -> None:
         """Validate and emit v3 incrementally without a full document copy."""
         from takler.schema.definition import parse_definition
@@ -348,9 +362,12 @@ class StateVersion:
                 ),
             )
             return indexed.checkpoint_stream(
-                write, saved_at=saved_at, registry=registry
+                write, saved_at=saved_at, registry=registry, validation=validation
             )
         registry = registry or get_registry()
+        policy = CheckpointValidation(validation)
+        if not registry.builtin_only:
+            policy = CheckpointValidation.PYTHON
         saved_at = saved_at or self.as_of
         if datetime.fromisoformat(saved_at).tzinfo is None:
             raise VersionUnavailable("invalid_saved_at")
@@ -429,13 +446,32 @@ class StateVersion:
         runtime = {}
         passwords = {}
         checked_entries = {}
+        # A hit reuses only the read-only projection of a validated builtin
+        # record. Never share a table across saves, registries or workers.
+        recent: OrderedDict[bytes, SimpleNamespace] = OrderedDict()
+        reused = validated = 0
         mark("runtime")
         for row in self.iter_nodes():
-            item = NodeRuntime.model_validate_json(row.runtime)
+            shard, offset = self.index[row.path]
+            secret = self.secrets[shard][offset]
             type_id = definitions[row.path].type_id
             if type_id not in checked_entries:
                 checked_entries[type_id] = registry.by_id(type_id)
             entry = checked_entries[type_id]
+            eligible = (
+                policy is CheckpointValidation.REUSE
+                and secret is None
+                and type(row.runtime) is bytes
+                and len(row.runtime) <= _RUNTIME_REUSE_BYTES
+            )
+            if eligible and row.runtime in recent:
+                runtime[row.path] = recent[row.runtime]
+                recent.move_to_end(row.runtime)
+                reused += 1
+                continue
+
+            item = NodeRuntime.model_validate_json(row.runtime)
+            validated += 1
             if entry.type_id.startswith("takler."):
                 if item.runtime_data:
                     raise DefinitionError("invalid_runtime")
@@ -459,10 +495,15 @@ class StateVersion:
                 attempt_id=item.attempt_id,
                 try_no=item.try_no,
             )
-            shard, offset = self.index[row.path]
-            secret = self.secrets[shard][offset]
+            if eligible and item.attempt_id is None:
+                recent[row.runtime] = runtime[row.path]
+                if len(recent) > _RUNTIME_REUSE_SLOTS:
+                    recent.popitem(last=False)
             if secret is not None:
                 passwords[row.path] = JobSecret.model_validate_json(secret)
+        del recent
+        # All paths, including hits, must still match this version's complete
+        # definitions, references, generations, credentials and Limit usage.
         view = SimpleNamespace(
             runtime=SimpleNamespace(nodes=runtime),
             secrets=SimpleNamespace(job_passwords=passwords),
@@ -471,7 +512,12 @@ class StateVersion:
         _validate_checkpoint_nodes(
             view, definitions, registry, native=self._native_checkpoint
         )
-        mark("validated")
+        mark(
+            "validated",
+            validation=policy.value,
+            validated_rows=validated,
+            reused_rows=reused,
+        )
         del view, runtime, passwords, definitions
 
         def compact(value):

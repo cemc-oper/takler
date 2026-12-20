@@ -9,8 +9,10 @@ from native.benches.checkpoint_stages import measure, pings
 
 
 @pytest.mark.skipif(os.name != "posix", reason="checks POSIX checkpoint file modes")
-def test_background_save_restarts_once_at_the_same_address(tmp_path):
-    results = asyncio.run(measure(8, tmp_path))
+@pytest.mark.parametrize("validation", ["python", "reuse"])
+def test_background_save_restarts_once_at_the_same_address(tmp_path, validation):
+    results = asyncio.run(measure(8, tmp_path, validation=validation))
+    assert results["validation"] == validation
     assert results["rest"]["n"] >= 25
     assert results["workers_reaped"] == 1
     assert len(results["recovery"]["schema_ms"]) == 1

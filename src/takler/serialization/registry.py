@@ -166,6 +166,11 @@ class TypeRegistry:
             else:
                 checks.pop(Task, None)
 
+    @property
+    def builtin_only(self) -> bool:
+        """Only reserved registrations can be reconstructed in a fresh worker."""
+        return all(key.startswith("takler.") for key in self._ids)
+
     def document_model(self):
         """Create a data-only schema from trusted registration descriptors."""
         if self._document_model is not None:
@@ -182,7 +187,7 @@ class TypeRegistry:
             DefinitionDocument,
         )
 
-        if all(key.startswith("takler.") for key in self._ids):
+        if self.builtin_only:
             self._document_model = DefinitionDocument
             return self._document_model
         bases = {
