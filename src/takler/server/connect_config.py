@@ -326,7 +326,7 @@ class Server(BaseModel):
 class CheckpointSettings(BaseModel):
     """Checkpoint related settings of the :class:`ConnectConfig` file.
 
-    Both fields are optional and default to ``None``, which means "not
+    Fields are optional and default to ``None``, which means "not
     configured": the ``Checkpoint_Manager`` then falls back to its built-in
     defaults (120 seconds and ``takler.check`` in the current working
     directory). Keeping ``None`` as the "absent" marker -- instead of baking
@@ -337,10 +337,14 @@ class CheckpointSettings(BaseModel):
     Attributes:
         interval: Snapshot period in seconds.
         file: Checkpoint_File path.
+        expect_recovery: Require a valid primary or backup before startup.
+        expected_sha256: Optional digest of the exact bytes allowed for restore.
     """
 
     interval: Optional[float] = None
     file: Optional[str] = None
+    expect_recovery: Optional[bool] = _Field(default=None, strict=True)
+    expected_sha256: Optional[str] = _Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class SecuritySettings(BaseModel):

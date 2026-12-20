@@ -22,9 +22,12 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 import errno
+from hashlib import sha256
 import multiprocessing
 import os
+import re
 import shutil
 import stat
 import threading
@@ -65,14 +68,26 @@ __all__ = [
     "JOB_PASSWORDS_KEY",
     "UNKNOWN_VERSION",
     "CheckpointManager",
+    "RecoverySource",
     "CheckpointRestoreError",
 ]
 
 logger = get_logger("server.checkpoint")
 
 
+@dataclass(frozen=True, slots=True)
+class RecoverySource:
+    """Private startup identity. A later rotation never changes this selection."""
+
+    session: str
+    source: str
+    reason: str
+    sha256: str
+    saved_at: str
+
+
 class CheckpointRestoreError(RuntimeError):
-    """A snapshot exists, but neither primary nor backup is usable."""
+    """A checkpoint is required, but no acceptable candidate exists."""
 
 
 class CheckpointResourceError(RuntimeError):
@@ -341,6 +356,9 @@ class CheckpointManager:
         interval: Optional[float] = None,
         connect_config: Optional[ConnectConfig] = None,
         auth_mode: Optional[Union[str, AuthMode]] = None,
+        *,
+        expect_recovery: Optional[bool] = None,
+        expected_sha256: Optional[str] = None,
     ):
         """Resolve the snapshot configuration for ``bunch``.
 
@@ -363,6 +381,8 @@ class CheckpointManager:
             interval: Explicit snapshot period in seconds, highest precedence.
             connect_config: Loaded ``connect.yaml``, consulted when an explicit
                 argument is not provided.
+            expect_recovery: Require a valid file even on an empty mount.
+            expected_sha256: Exact file identity supplied by the operator.
             auth_mode: Explicit Auth_Mode, highest precedence. ``None`` lets
                 ``TAKLER_AUTH_MODE``, then ``connect_config``, then the
                 built-in default decide.
@@ -370,6 +390,21 @@ class CheckpointManager:
         self.bunch: Bunch = bunch
         self._checkpoint_file: Path = _resolve_path(checkpoint_file, connect_config)
         self.interval: float = _resolve_interval(interval, connect_config)
+        if connect_config is not None:
+            if expect_recovery is None:
+                expect_recovery = connect_config.checkpoint.expect_recovery
+            if expected_sha256 is None:
+                expected_sha256 = connect_config.checkpoint.expected_sha256
+        if expect_recovery is not None and type(expect_recovery) is not bool:
+            raise ValueError("expect_recovery must be a boolean")
+        if expected_sha256 is not None and (
+            not isinstance(expected_sha256, str)
+            or not re.fullmatch("[a-f0-9]{64}", expected_sha256)
+        ):
+            raise ValueError("expected_sha256 must be a lowercase SHA-256 digest")
+        self.expected_sha256 = expected_sha256
+        self.expect_recovery = bool(expect_recovery or expected_sha256)
+        self.recovery_source: RecoverySource | None = None
         self._auth_mode: AuthMode = resolve_auth_mode(
             auth_mode, connect_config=connect_config
         )
@@ -408,6 +443,11 @@ class CheckpointManager:
     def checkpoint_file(self) -> Path:
         """The Checkpoint_File path (requirements 7.3, 7.5)."""
         return self._checkpoint_file
+
+    @property
+    def operations_file(self) -> Path:
+        """Private operation records are separate from the v3 document."""
+        return Path(f"{self._checkpoint_file}.ops")
 
     @property
     def backup_file(self) -> Path:
@@ -1256,30 +1296,42 @@ class CheckpointManager:
     def restore(self) -> bool:
         """Restore one complete snapshot or refuse to start in recovery mode.
 
-        With neither file present this is a fresh service and returns ``False``.
+        Only a fresh deployment with no recovery traces can return ``False``.
         Once either file exists, failure of both candidates raises before any
         scheduler or transport starts. Only a validated candidate is published.
         """
         self.restore_summary = None
         self.last_checkpoint_at = None
         self.checkpoint_failure_reason = None
-        recovery_mode = any(
+        self.recovery_source = None
+        recovery_mode = self.expect_recovery or any(
             _snapshot_path_present(path)
-            for path in (self.checkpoint_file, self.backup_file)
+            for path in (self.operations_file, Path(f"{self.operations_file}.pending"))
         )
+        reason = "primary"
         for path in (self.checkpoint_file, self.backup_file):
             if not _snapshot_path_present(path):
+                reason = "primary_absent"
                 logger.info(f"checkpoint file does not exist: {path}.")
                 continue
 
-            snapshot = self._load_snapshot(path)
-            if snapshot is None:
-                # _load_snapshot already logged the path and the reason.
+            recovery_mode = True
+            candidate = self._read_candidate(path)
+            if candidate is None:
+                reason = "primary_invalid"
+                continue
+            snapshot, digest = candidate
+            if self.expected_sha256 and self.expected_sha256 != digest:
+                reason = "primary_mismatch"
+                logger.error(
+                    f"checkpoint file {path} differs from the expected digest."
+                )
                 continue
 
             try:
                 flow_count, node_count = self._restore_into_bunch(snapshot)
             except Exception as exc:  # noqa: BLE001 - boundary is intentional
+                reason = "primary_invalid"
                 # DefinitionError carries a safe rule and document path. Other
                 # exceptions may include raw checkpoint data or codec input.
                 if (
@@ -1312,8 +1364,15 @@ class CheckpointManager:
             )
             saved_at = datetime.fromisoformat(snapshot["saved_at"]).isoformat()
             self.last_checkpoint_at = saved_at
+            self.recovery_source = RecoverySource(
+                session=str(uuid4()),
+                source="primary" if path == self.checkpoint_file else "backup",
+                reason=reason,
+                sha256=digest,
+                saved_at=saved_at,
+            )
             self.restore_summary = {
-                "source": "primary" if path == self.checkpoint_file else "backup",
+                "source": self.recovery_source.source,
                 "saved_at": saved_at,
                 "fallback": path == self.backup_file,
                 "flow_count": flow_count,
@@ -1357,6 +1416,11 @@ class CheckpointManager:
         return False
 
     def _load_snapshot(self, path: Path) -> Optional[dict]:
+        """Read the parsed v3 envelope for offline inspection."""
+        candidate = self._read_candidate(path)
+        return candidate[0] if candidate else None
+
+    def _read_candidate(self, path: Path) -> tuple[dict, str] | None:
         """Decode one file and check its envelope before restoring the tree.
 
         Read, JSON and envelope failures log the path and return ``None``.
@@ -1372,11 +1436,24 @@ class CheckpointManager:
                 Checkpoint_Backup_File.
 
         Returns:
-            The parsed snapshot dictionary, or ``None`` when the file cannot be
-            used.
+            The parsed envelope and digest of those same bytes, or ``None``.
         """
         try:
-            snapshot = _decode_json(path.read_text(encoding="utf-8"))
+            # A wrong mount can expose a directory, pipe or broken link. Never
+            # block waiting for a writer or follow a substituted final link.
+            flags = (
+                os.O_RDONLY
+                | getattr(os, "O_NONBLOCK", 0)
+                | getattr(os, "O_NOFOLLOW", 0)
+            )
+            with os.fdopen(os.open(path, flags), "rb") as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    raise ValueError("not a regular checkpoint")
+                raw = stream.read()
+            digest = sha256(raw).hexdigest()
+            content = raw.decode("utf-8")
+            del raw
+            snapshot = _decode_json(content)
         except Exception as exc:  # noqa: BLE001 - boundary is intentional
             logger.error(
                 f"failed to parse checkpoint file {path}: {type(exc).__name__}"
@@ -1408,7 +1485,7 @@ class CheckpointManager:
 
         # The recovery codec validates the complete v3 schema before building
         # any node. Avoid constructing and discarding a second runtime model.
-        return snapshot
+        return snapshot, digest
 
     def _restore_into_bunch(self, snapshot: dict) -> Tuple[int, int]:
         """Validate an entire temporary tree and credentials, then publish once.

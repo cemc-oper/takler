@@ -233,6 +233,16 @@ def serve(
     checkpoint_file: Optional[Path] = typer.Option(
         None, "--checkpoint-file", help=CHECKPOINT_FILE_HELP
     ),
+    expect_recovery: Optional[bool] = typer.Option(
+        None,
+        "--expect-recovery",
+        help="Refuse to start without a valid primary or backup.",
+    ),
+    expected_sha256: Optional[str] = typer.Option(
+        None,
+        "--checkpoint-sha256",
+        help="Require a matching checkpoint (64 lowercase hex digits).",
+    ),
     checkpoint_interval: Optional[float] = typer.Option(
         None, "--checkpoint-interval", help=CHECKPOINT_INTERVAL_HELP
     ),
@@ -263,6 +273,8 @@ def serve(
             connect_config=connect_config,
             checkpoint_file=checkpoint_file,
             checkpoint_interval=checkpoint_interval,
+            expect_recovery=expect_recovery,
+            expected_sha256=expected_sha256,
             # Highest precedence source of the TLS pair: handed over as explicit
             # values, so the Connect_Config ``security`` section only fills in what
             # the command line left out (requirement 1.10).

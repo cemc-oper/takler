@@ -147,7 +147,12 @@ def test_save_connect_config_writes_checkpoint_section(tmp_path):
         written = yaml.safe_load(f)
 
     assert "checkpoint" in written
-    assert written["checkpoint"] == {"interval": None, "file": None}
+    assert written["checkpoint"] == {
+        "interval": None,
+        "file": None,
+        "expect_recovery": None,
+        "expected_sha256": None,
+    }
     assert written["server"] == _server_section()
 
 

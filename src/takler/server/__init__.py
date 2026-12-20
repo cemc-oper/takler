@@ -142,6 +142,8 @@ class TaklerServer:
         *,
         bind_host: Optional[str] = None,
         scheduler_interval: Optional[float] = None,
+        expect_recovery: Optional[bool] = None,
+        expected_sha256: Optional[str] = None,
     ):
         """Build the bunch and the three services that operate on it.
 
@@ -157,6 +159,8 @@ class TaklerServer:
                 ``None`` leaves the resolution to ``CheckpointManager``, which
                 falls back to ``connect_config`` and then to ``takler.check``
                 relative to the current working directory (Requirement 7.3).
+            expect_recovery: Refuse an empty start when restoring a deployment.
+            expected_sha256: Require this checkpoint digest and fail closed if absent.
             checkpoint_interval: Explicit snapshot period in seconds, highest
                 precedence (Requirement 7.2).
             tls_cert_file: Explicit server certificate path, highest precedence
@@ -340,6 +344,8 @@ class TaklerServer:
             bunch=self.bunch,
             checkpoint_file=checkpoint_file,
             interval=checkpoint_interval,
+            expect_recovery=expect_recovery,
+            expected_sha256=expected_sha256,
             connect_config=connect_config,
         )
         self.scheduler.checkpoint_manager = self.checkpoint_manager

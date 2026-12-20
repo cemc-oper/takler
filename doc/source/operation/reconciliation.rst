@@ -21,6 +21,23 @@
   首次启动，须在启动前拦截。旧版本的恢复命令即使返回 33 也可能已经
   消耗人工和恢复暂停，禁止用它试探能否放行。
 
+在 ``connect.yaml`` 的 ``checkpoint`` 节中设置 ``expect_recovery: true``，
+或在启动时传入 ``--expect-recovery``。嵌入式服务使用
+``TaklerServer(expect_recovery=True)``。只在本次交接需要锁定某一份
+文件时，另传 ``--checkpoint-sha256`` 或 ``expected_sha256``，值为
+保全副本的 64 位小写十六进制 SHA-256。摘要本身也要求恢复。下一次
+重启前按实际选定的文件更新摘要，避免误选更早的备份。
+
+.. code-block:: console
+
+   $ takler-server --checkpoint-file /srv/takler/state.check --expect-recovery
+
+未指定启动意图时，只有主备与私有处置记录都缺失才按新建处理。
+启动只读取普通文件。Linux 上不要用指向其他位置的符号链接充当
+主备文件。恢复时先查主文件，再查备份。文件与指定摘要不符时跳过
+该候选，两份都不合格则在开启监听之前退出。即使文件中没有在途作业，
+恢复后服务也处于 ``halted``，需核实文件固定之后的外部事实。
+
 用哪份证据
 ----------
 
