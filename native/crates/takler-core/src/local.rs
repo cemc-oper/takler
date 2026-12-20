@@ -48,6 +48,7 @@ impl Engine {
     /// Transfer retained objects into an unpublished new layout. Old numeric
     /// indices, child counts, reservations and handles never cross layouts.
     pub fn inherit_local(&mut self, key: NodeKey, old: &Self, other: NodeKey) -> Result<(), Error> {
+        self.require_control()?;
         let id = self.slot(key)?;
         let src = old.lookup(other)?;
         let dst = &mut self.nodes[id];
@@ -88,6 +89,9 @@ impl Engine {
         value: Value,
     ) -> Result<(), Error> {
         let id = self.slot(key)?;
+        if name != "suspended" || !matches!(value, Value::Bool(true)) {
+            self.require_control()?;
+        }
         let n = &mut self.nodes[id];
         let r = &mut n.runtime;
         let e = &mut r.execution;

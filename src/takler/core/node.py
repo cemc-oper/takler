@@ -257,6 +257,7 @@ class Node(ABC):
         -------
         Node
         """
+        node._require_control()
         name = d["name"]
         node.name = name
         if method == SerializationType.Status:
@@ -334,6 +335,7 @@ class Node(ABC):
     #   These methods are for inner usage, and should not be used by Users.
 
     def append_child(self, child: Union[str, Node]) -> Node:
+        self._require_control()
         if isinstance(child, str):
             child_node = Node(child)
         elif isinstance(child, Node):
@@ -343,6 +345,7 @@ class Node(ABC):
 
         if "_native_ref" in vars(child_node):
             raise FlowStateError("node already belongs to a Bunch")
+        child_node._require_control()
         child_node.parent = self
         self.children.append(child_node)
         if hasattr(self, "_status_counts"):
@@ -372,6 +375,7 @@ class Node(ABC):
         return -1
 
     def update_child(self, child: Union[str, Node], new_child_node: Node) -> Node:
+        self._require_control()
         if not isinstance(new_child_node, Node):
             raise TypeError("new_child_node must be a Node")
 
@@ -388,6 +392,7 @@ class Node(ABC):
         flow = self.get_flow()
         if flow is not None:
             flow._calendar_nodes = None
+        new_child_node._require_control()
         prior_parent = new_child_node.parent
         new_child_node.parent = self
         self.children[child_index] = new_child_node
@@ -412,6 +417,7 @@ class Node(ABC):
         return old_child
 
     def delete_child(self, child: Union[str, Node]) -> Node:
+        self._require_control()
         child_node_index = self.find_child_index(child)
         if child_node_index == -1:
             raise NodeNotFoundError(
@@ -440,6 +446,7 @@ class Node(ABC):
         return child_node
 
     def delete_children(self):
+        self._require_control()
         flow = self.get_flow()
         if flow is not None:
             flow._calendar_nodes = None
@@ -513,6 +520,18 @@ class Node(ABC):
             return self.parent.get_bunch()
         else:
             return None
+
+    def _control_held(self) -> bool:
+        root = self.get_root()
+        if getattr(root, "_recovery_displaced", False):
+            return True
+        owner = getattr(root, "bunch", root)
+        return getattr(owner, "_recovery_permit", None) is not None
+
+    def _require_control(self) -> None:
+        """Reject before a hook, an index update or the first recursive edit."""
+        if self._control_held():
+            raise FlowStateError("recovery pending")
 
     def _native(self):
         """Resolve the current registration after a chain of builder edits."""
@@ -670,6 +689,7 @@ class Node(ABC):
         node_status
             Node status, just an enum without any additional data.
         """
+        self._require_control()
         if (ref := self._native()) is not None:
             return ref.command("status_only", status=node_status.value)
         old_state = self.state.node_status
@@ -690,6 +710,7 @@ class Node(ABC):
         node_status
             Node status, just an enum without any additional data.
         """
+        self._require_control()
         if (ref := self._native()) is not None:
             return ref.command("status", flag=True, status=node_status.value)
         if self.state.node_status == node_status:
@@ -714,6 +735,7 @@ class Node(ABC):
         node_status
             Default node status used by ``requeue``.
         """
+        self._require_control()
         allowed = (NodeStatus.queued, NodeStatus.complete)
         if node_status not in allowed:
             raise UnsupportedValueError(
@@ -744,6 +766,7 @@ class Node(ABC):
 
         Swim current status up. This method can only be called in handle_status_change and itself.
         """
+        self._require_control()
         node_status = self.computed_status(immediate=True)
 
         if node_status == NodeStatus.complete:
@@ -764,6 +787,7 @@ class Node(ABC):
         return
 
     def swim_status_change_only(self):
+        self._require_control()
         node_status = self.computed_status(immediate=True)
 
         if node_status != self.state.node_status:
@@ -807,6 +831,7 @@ class Node(ABC):
         When an ``Expression`` instance is passed in, that very instance is stored on
         the node (identity is preserved), which keeps the existing behaviour.
         """
+        self._require_control()
         if isinstance(trigger, str):
             expression = Expression(trigger)
         elif isinstance(trigger, Expression):
@@ -875,6 +900,7 @@ class Node(ABC):
         When an ``Expression`` instance is passed in, that very instance is stored on
         the node (identity is preserved), which keeps the existing behaviour.
         """
+        self._require_control()
         if isinstance(trigger, str):
             expression = Expression(trigger)
         elif isinstance(trigger, Expression):
@@ -901,6 +927,8 @@ class Node(ABC):
     def check_dependencies(self) -> bool:
         if (ref := self._native()) is not None:
             return ref.command("dependencies")
+        if self._control_held():
+            return False
         # check suspend
         if self.is_suspended():
             return False
@@ -933,6 +961,8 @@ class Node(ABC):
         bool
             True if node should be run, or False.
         """
+        if self._control_held():
+            return False
         return self.check_dependencies()
 
     # Variable (Parameter, Event, Meter) -----------------------------
@@ -981,6 +1011,7 @@ class Node(ABC):
 
         TODO: add_parameter([dict])
         """
+        self._require_control()
         if isinstance(param, dict):
             if value is not None:
                 raise TypeError("value must be None if param is dict.")
@@ -1149,6 +1180,7 @@ class Node(ABC):
         -------
         Event
         """
+        self._require_control()
         if check:
             if self.find_event(name):
                 raise RuntimeError(f"add event failed: event name is duplicate: {name}")
@@ -1159,6 +1191,7 @@ class Node(ABC):
         return event
 
     def set_event(self, name: str, value: bool) -> bool:
+        self._require_control()
         event = self.find_event(name)
         if event is not None:
             old_value = event.value
@@ -1179,6 +1212,7 @@ class Node(ABC):
         return None
 
     def reset_event(self, name: str) -> bool:
+        self._require_control()
         event = self.find_event(name)
         if event is not None:
             old_value = event.value
@@ -1208,12 +1242,14 @@ class Node(ABC):
         -------
         Meter
         """
+        self._require_control()
         meter = Meter(name, min_value=min_value, max_value=max_value)
         self.meters.append(meter)
         self.notify_query_change("definition", "runtime")
         return meter
 
     def set_meter(self, name: str, value: int) -> bool:
+        self._require_control()
         meter = self.find_meter(name)
         if meter is not None:
             old_value = meter.value
@@ -1231,6 +1267,7 @@ class Node(ABC):
         return None
 
     def reset_meter(self, name: str) -> bool:
+        self._require_control()
         meter = self.find_meter(name)
         if meter is not None:
             old_value = meter.value
@@ -1262,6 +1299,7 @@ class Node(ABC):
         -------
         InLimit
         """
+        self._require_control()
         in_limit = InLimit(limit_name, node_path=node_path, tokens=tokens)
         self.in_limit_manager.add_in_limit(in_limit)
         self.notify_query_change("definition")
@@ -1281,6 +1319,7 @@ class Node(ABC):
         -------
         Limit
         """
+        self._require_control()
         if self.find_limit(name) is not None:
             raise RuntimeError(
                 f"add_limit failed: duplicate limit {name} for node {self.node_path}"
@@ -1314,6 +1353,7 @@ class Node(ABC):
         RuntimeError
             If this node already has a ``Limit`` with the same name.
         """
+        self._require_control()
         if self.find_limit(limit.name) is not None:
             raise RuntimeError(
                 f"add_limit_object failed: duplicate limit {limit.name} for node {self.node_path}"
@@ -1431,6 +1471,7 @@ class Node(ABC):
             A set to save changed ``Limit``, to make sure one Limit is incremented only once.
         """
         # Preflight the entire ancestry before changing any token counter.
+        self._require_control()
         if self.unresolved_limits_up():
             return
         node_path = self.node_path
@@ -1450,6 +1491,7 @@ class Node(ABC):
         limit_set
             A set to save changed ``Limit``, to make sure one Limit is decremented only once.
         """
+        self._require_control()
         node_path = self.node_path
         self.in_limit_manager.decrement_in_limit(limit_set, node_path)
 
@@ -1481,6 +1523,7 @@ class Node(ABC):
         RepeatBase
             The ``r`` passed in.
         """
+        self._require_control()
         self.repeat = Repeat(r)
         self.notify_query_change("definition", "runtime")
         return r
@@ -1500,6 +1543,7 @@ class Node(ABC):
         -------
         TimeAttribute
         """
+        self._require_control()
         time_attr = TimeAttribute(time)
         self.times.append(time_attr)
         flow = self.get_flow()
@@ -1527,6 +1571,7 @@ class Node(ABC):
         TimeAttribute
             The ``time_attr`` passed in.
         """
+        self._require_control()
         self.times.append(time_attr)
         flow = self.get_flow()
         if flow is not None:
@@ -1565,6 +1610,7 @@ class Node(ABC):
         calendar
             The calendar of a Flow.
         """
+        self._require_control()
         before = tuple(item.free for item in self.times)
         for time_attr in self.times:
             time_attr.calendar_changed(calendar)
@@ -1579,6 +1625,7 @@ class Node(ABC):
 
         Requeue operation sets node's status to ``self.default_node_status`` (``NodeStatus.queued`` by default)
         """
+        self._require_control()
         changed = (
             any(event.value != event.initial_value for event in self.events)
             or any(meter.value != meter.min_value for meter in self.meters)
@@ -1636,6 +1683,7 @@ class Node(ABC):
         """
         Resume the node.
         """
+        self._require_control()
         if (ref := self._native()) is not None:
             return ref.command("resume")
         if self.state.suspended:
@@ -1660,6 +1708,7 @@ class Node(ABC):
             * time
             * trigger
         """
+        self._require_control()
         if dep_type is None:
             dep_type = "all"
 

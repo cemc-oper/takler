@@ -60,6 +60,7 @@ class NodeContainer(Node):
 
         Sink status down. This method can only be called in set_state and itself.
         """
+        self._require_control()
         self.set_node_status_only(node_status)
         for a_node in self.children:
             a_node.sink_status_change_only(node_status)
@@ -71,6 +72,7 @@ class NodeContainer(Node):
         # if self.state.node_status == node_status:
         #     return
 
+        self._require_control()
         self.sink_status_change_only(node_status)
         # Recursive force changes all statuses first; update task accounting
         # before computing aggregate state (which may advance repeats).
@@ -141,6 +143,8 @@ class NodeContainer(Node):
     # Trigger ------------------------------------------------
 
     def resolve_dependencies(self) -> bool:
+        if self._control_held():
+            return False
         if not self.check_dependencies():
             return False
 
@@ -152,6 +156,7 @@ class NodeContainer(Node):
     # Time Attribute --------------------------------------------
 
     def calendar_changed(self, calendar: Calendar):
+        self._require_control()
         super(NodeContainer, self).calendar_changed(calendar)
         for node in self.children:
             node.calendar_changed(calendar)
@@ -168,6 +173,7 @@ class NodeContainer(Node):
         -------
 
         """
+        self._require_control()
         if (ref := self._native()) is not None and not any(
             "requeue" in vars(child)
             or type(child).requeue not in (Task.requeue, NodeContainer.requeue)

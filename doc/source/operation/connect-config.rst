@@ -114,6 +114,23 @@ checkpoint 段
       - ``takler.check``
       - 检查点文件路径；相对路径按服务进程的工作目录解析。备份文件
         为其加 ``.b`` 后缀
+    * - ``checkpoint.expect_recovery``
+      - 未指定
+      - 故障重启时设为 ``true``，也可传入 ``--expect-recovery``。
+        两份文件都不可用时拒绝启动。
+    * - ``checkpoint.expected_sha256``
+      - 未指定
+      - 交接时指定原件的 64 位小写十六进制摘要，同时要求恢复。
+        ``--checkpoint-sha256`` 可覆盖此值。
+
+recovery 段
+------------
+
+使用受信本地收据时在服务端配置该段。``recovery.receipt_file`` 是
+私有收据的绝对路径，``recovery.scope`` 选定唯一的业务范围，
+``recovery.submitter`` 指定唯一获准的提交方。三项缺一不可。
+不配置时仍可读取 v3 并接收原作业上报，缺少独立依据会阻止恢复调度。
+详见 :doc:`reconciliation`。
 
 security 段
 -----------

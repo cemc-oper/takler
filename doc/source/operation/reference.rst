@@ -188,6 +188,15 @@ connect.yaml 配置项
     * - ``checkpoint.file``
       - ``takler.check``
       - ``--checkpoint-file`` > 本字段
+    * - ``checkpoint.expect_recovery``
+      - 未指定
+      - ``--expect-recovery`` 要求恢复，文件不可用时停止启动
+    * - ``checkpoint.expected_sha256``
+      - 未指定
+      - ``--checkpoint-sha256`` > 本字段，同时要求恢复
+    * - ``recovery.receipt_file`` / ``recovery.submitter`` / ``recovery.scope``
+      - 未配置
+      - 配套设置私有收据绝对路径、提交方和业务范围，见 :doc:`reconciliation`
     * - ``security.server_cert_file`` / ``security.server_key_file``
       - 未配置（明文）
       - ``--tls-cert`` / ``--tls-key`` > 本字段；两者必须成对

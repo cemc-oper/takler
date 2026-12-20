@@ -682,6 +682,37 @@ impl LiveCore {
             .map_err(exception)
     }
 
+    #[pyo3(signature=(index, generation, attempt, target, name, meter=None))]
+    fn child_attribute(
+        &self,
+        index: usize,
+        generation: &str,
+        attempt: &str,
+        target: usize,
+        name: &str,
+        meter: Option<i64>,
+    ) -> PyResult<()> {
+        let s = &mut *self.state()?;
+        s.calls += 1;
+        let task = s.key(index)?;
+        let target = s.key(target)?;
+        let value = match meter {
+            Some(n) => takler_core::Update::Meter(name, n),
+            None => takler_core::Update::Event(name, true),
+        };
+        s.engine
+            .apply_child(
+                ChildIdentity {
+                    task,
+                    generation,
+                    attempt_id: attempt,
+                    credential: ChildCredential::HostAccepted,
+                },
+                ChildMessage::Attribute { target, value },
+            )
+            .map_err(exception)
+    }
+
     fn paths(&self) -> PyResult<Vec<String>> {
         let s = &mut *self.state()?;
         s.calls += 1;

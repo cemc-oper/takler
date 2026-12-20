@@ -62,6 +62,13 @@ impl Engine {
     pub fn service(&self) -> &ServiceState {
         &self.service
     }
+    pub(crate) fn require_control(&self) -> Result<(), crate::Error> {
+        if self.service.recovering() {
+            return Err(crate::Error::State("recovery pending"));
+        }
+        Ok(())
+    }
+
     /// Install before publication. Neither a public state assignment nor a
     /// legacy resume command can consume this guard.
     pub fn protect_recovery(&mut self, permit: u128) -> Result<(), crate::Error> {

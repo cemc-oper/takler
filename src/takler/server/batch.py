@@ -3,7 +3,7 @@
 from functools import wraps
 from copy import deepcopy
 
-from takler.exceptions import InvalidNodePathError
+from takler.exceptions import InvalidNodePathError, NodeNotFoundError
 from takler.protocol.commands import BatchItemResult, BatchResponse
 from takler.protocol.error_code import error_code_for_exception, error_name_for_code
 from takler.serialization.registry import _snapshot_type_checks
@@ -67,6 +67,15 @@ def batch_targets(field):
                         raise InvalidNodePathError(
                             "invalid target path", node_path=target
                         )
+                    if (
+                        scheduler.bunch.recovery_held
+                        and operation.__name__ != "run_command_suspend"
+                    ):
+                        if scheduler.bunch.find_path(target) is None:
+                            raise NodeNotFoundError(
+                                "target not found", node_path=target
+                            )
+                        scheduler.bunch._require_control()
                     run = operation.__name__ == "run_command_run"
                     requeue = operation.__name__ == "run_command_requeue"
                     if run or requeue or attribute:

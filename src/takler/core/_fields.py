@@ -87,6 +87,8 @@ class Field:
         if ref is None:
             values[self.attr] = value
             return
+        if self.name != "suspended" or value is not True:
+            ref.tree.bunch._require_control()
         if self.name == "begun":
             if type(value) is not bool:
                 values["_begun_hook"] = value
@@ -111,12 +113,49 @@ class Field:
         ref.tree.publish()
 
 
+# Replacing a bound component bypasses the component's scalar descriptors.
+_STRUCTURAL = frozenset(
+    {
+        "name",
+        "parent",
+        "bunch",
+        "state",
+        "children",
+        "events",
+        "meters",
+        "limits",
+        "calendar",
+        "in_limit_manager",
+        "in_limit_list",
+        "trigger_expression",
+        "complete_trigger_expression",
+        "user_parameters",
+        "repeat",
+        "r",
+        "times",
+        "tokens",
+        "limit_name",
+        "limit",
+        "node_path",
+        "node",
+        "initial_value",
+        "min_value",
+        "max_value",
+    }
+)
+
+
 def _watch_serializers(cls):
     if cls.__setattr__ is object.__setattr__ and hasattr(cls, "to_dict"):
         # A serializer on *any* registered object can fail or run a callback
         # during a full batch snapshot, even when lookup never visits it.
         # Install this once per base, alongside its scalar descriptors.
         def assign(obj, name, value):
+            if name in _STRUCTURAL:
+                values = vars(obj)
+                ref = values.get("_native_ref", values.get("_serializer_ref"))
+                if ref is not None:
+                    ref.tree.bunch._require_control()
             if name in ("to_dict", "__class__"):
                 values = vars(obj)
                 ref = values.get("_native_ref", values.get("_serializer_ref"))

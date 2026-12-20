@@ -85,6 +85,7 @@ class Flow(NodeContainer):
 
     def ensure_definition_generation(self, subtree=None):
         """Give a newly attached definition one identity, shared by its tasks."""
+        self._require_control()
         if self.definition_generation is None:
             self.definition_generation = str(uuid4())
             self.notify_query_change("runtime")
@@ -122,6 +123,7 @@ class Flow(NodeContainer):
         """
         Requeue calendar with current time.
         """
+        self._require_control()
         before = self.calendar.to_dict()
         suite_time = datetime.datetime.now()
         self.calendar.begin(suite_time)
@@ -138,6 +140,7 @@ class Flow(NodeContainer):
         ----------
         time
         """
+        self._require_control()
         if (ref := self._native()) is not None:
             ref.command("tick", at=time.isoformat())
             if self.name in ref.tree.calendar_hooks:
@@ -209,6 +212,7 @@ class Flow(NodeContainer):
         FlowStateError
             The flow has already begun and ``force`` is not set.
         """
+        self._require_control()
         if self.begun and not force:
             raise FlowStateError(
                 f"flow is already begun: {self.name}", flow_name=self.name

@@ -74,6 +74,7 @@ class Task(Node):
             flow = self.get_flow()
             bunch = None if flow is None else flow.bunch
             if bunch is not None and bunch.find_flow(flow.name) is flow:
+                bunch._require_control()
                 index = getattr(bunch, "_artifact_path_index", None)
                 if index is not None:
                     index.update(self, name, value, previous)
@@ -203,6 +204,7 @@ class Task(Node):
         self.set_node_status(node_status)
 
     def set_node_status_only(self, node_status: NodeStatus):
+        self._require_control()
         if node_status not in (NodeStatus.submitted, NodeStatus.active):
             if self.submission_unknown_reason is not None:
                 self.submission_unknown_reason = None
@@ -210,6 +212,7 @@ class Task(Node):
         super().set_node_status_only(node_status)
 
     def mark_submission_unknown(self, reason: str):
+        self._require_control()
         if self.state.node_status is not NodeStatus.submitted or not self.attempt_id:
             raise FlowStateError("unknown submission requires a submitted attempt")
         if self.submission_unknown_reason is None:
@@ -231,6 +234,7 @@ class Task(Node):
         """
         Update limits according task status, only used when task status is changed.
         """
+        self._require_control()
         if (ref := self._native()) is not None:
             return ref.command("reconcile_limits")
         status = self.state.node_status
@@ -248,6 +252,8 @@ class Task(Node):
     def check_dependencies(self) -> bool:
         if (ref := self._native()) is not None:
             return ref.command("dependencies")
+        if self._control_held():
+            return False
         # check node status
         node_status = self.state.node_status
         if node_status in (
@@ -284,6 +290,8 @@ class Task(Node):
         bool
             True if all dependencies are met and the task is run, False otherwise.
         """
+        if self._control_held():
+            return False
         ensure_synchronous_task(self)
         if self.check_dependencies():
             # run jobs
@@ -340,6 +348,7 @@ class Task(Node):
         """
         If task has been successfully run, change node status to ``NodeStatus.submitted`` and handle status change.
         """
+        self._require_control()
         self.submitted_at = datetime.now(timezone.utc).isoformat()
         if (ref := self._native()) is not None and ref.tree.core.settled(
             ref.index, None
@@ -432,6 +441,7 @@ class Task(Node):
             raise
 
     def requeue(self, reset_repeat: bool = True):
+        self._require_control()
         if (ref := self._native()) is not None:
             return ref.command("reset", flag=reset_repeat)
         if self.submission_unknown_reason is not None:
@@ -449,6 +459,7 @@ class Task(Node):
 
     def clear_current_attempt(self):
         """Discard the current run association before a future execution."""
+        self._require_control()
         if any(
             getattr(self, field) is not None
             for field in (
@@ -489,6 +500,7 @@ class Task(Node):
         if (ref := self._native()) is not None and ref.report("init", task_id):
             logger.info(f"init: {self.node_path}")
             return
+        self._require_control()
         self.submission_unknown_reason = None
         self.task_id = task_id
         self.notify_query_change("runtime", "artifacts")
@@ -502,6 +514,7 @@ class Task(Node):
         if (ref := self._native()) is not None and ref.report("complete"):
             logger.info(f"complete: {self.node_path}")
             return
+        self._require_control()
         self.submission_unknown_reason = None
         self.notify_query_change("runtime")
         if self.attempt_id is not None:
@@ -514,6 +527,7 @@ class Task(Node):
         if (ref := self._native()) is not None and ref.report("abort", reason):
             logger.info(f"abort: {self.node_path} {reason}")
             return
+        self._require_control()
         self.submission_unknown_reason = None
         self.notify_query_change("runtime")
         if self.attempt_id is not None:

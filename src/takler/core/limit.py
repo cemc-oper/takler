@@ -51,6 +51,8 @@ class Limit:
         """
         set reference node for Limit.
         """
+        if self.node is not None:
+            self.node._require_control()
         self.node = node
 
     def in_limit(self, tokens: int) -> bool:
@@ -71,6 +73,8 @@ class Limit:
             full node path. See ``Node.node_path``
 
         """
+        if self.node is not None:
+            self.node._require_control()
         if (ref := vars(self).get("_native_ref")) is not None:
             ref.tree.core.edit_limit(ref.index, ref.pos, "acquire", node_path, tokens)
             ref.tree.publish()
@@ -94,6 +98,8 @@ class Limit:
             full node path. See ``Node.node_path``
 
         """
+        if self.node is not None:
+            self.node._require_control()
         if (ref := vars(self).get("_native_ref")) is not None:
             ref.tree.core.edit_limit(ref.index, ref.pos, "release", node_path, tokens)
             ref.tree.publish()
@@ -112,6 +118,8 @@ class Limit:
         """
         reset the limit. Clear node path list and set current value to 0.
         """
+        if self.node is not None:
+            self.node._require_control()
         if (ref := vars(self).get("_native_ref")) is not None:
             ref.tree.core.edit_limit(ref.index, ref.pos, "reset", "", 0)
             ref.tree.publish()
@@ -235,6 +243,8 @@ class InLimitManager:
     # Access ----------------------------------------
 
     def add_in_limit(self, in_limit: InLimit):
+        if self.node is not None:
+            self.node._require_control()
         if self.has_in_limit(in_limit):
             raise RuntimeError(
                 f"add_in_limit failed: duplicate InLimit in node: {self.node.node_path}"
@@ -262,6 +272,8 @@ class InLimitManager:
             tokens of the ``Limit``. ``False`` if there is no such ``InLimit``, and in that case
             ``in_limit_list`` is left unchanged.
         """
+        if self.node is not None:
+            self.node._require_control()
         from .state import NodeStatus
         from .task_node import Task
 

@@ -144,6 +144,7 @@ fn minute(t: NaiveDateTime) -> u16 {
 
 impl Engine {
     pub fn set_repeat(&mut self, key: crate::NodeKey, number: i64) -> Result<(), Error> {
+        self.require_control()?;
         let id = self.slot(key)?;
         let repeat = self.nodes[id]
             .runtime
@@ -201,6 +202,7 @@ impl Engine {
     /// Advance by the observed wall-clock delta. Missing minutes are not
     /// replayed. An operator pause suppresses ticks, a suspended node can latch.
     pub fn tick(&mut self, flow: &str, now: &str) -> Result<(), Error> {
+        self.require_control()?;
         let id = self.id(flow)?;
         let c = self.clock(flow)?;
         if !self.started(id) || !self.service.running() {
@@ -317,6 +319,7 @@ impl Engine {
 
     /// Latch only a minute actually observed on the calendar, including suspended nodes.
     pub fn update_calendar(&mut self, flow: &str, hour: u16, minute: u16) -> Result<(), Error> {
+        self.require_control()?;
         let root = self.id(flow)?;
         if self.nodes[root].kind() != Kind::Flow || hour >= 24 || minute >= 60 {
             return Err(Error::State("invalid flow time"));

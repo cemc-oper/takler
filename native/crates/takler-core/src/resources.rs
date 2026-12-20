@@ -30,6 +30,7 @@ impl Engine {
         }
     }
     pub fn set_bunch_limits(&mut self, pools: Vec<(String, u32)>) -> Result<(), Error> {
+        self.require_control()?;
         for (name, capacity) in pools {
             if self
                 .bunch
@@ -59,6 +60,7 @@ impl Engine {
         holder: &str,
         tokens: u32,
     ) -> Result<(), Error> {
+        self.require_control()?;
         let id = owner.map(|key| self.slot(key)).transpose()?;
         let task = self
             .id(holder)
@@ -120,6 +122,7 @@ impl Engine {
         used: u32,
         paths: Vec<String>,
     ) -> Result<(), Error> {
+        self.require_control()?;
         let id = owner.map(|key| self.slot(key)).transpose()?;
         let path = id.map_or("/", |i| self.nodes[i].path());
         let (current, holders) = self.usage(path, name)?;
@@ -200,6 +203,7 @@ impl Engine {
     }
 
     pub fn set_capacity(&mut self, path: &str, name: &str, value: u32) -> Result<(), Error> {
+        self.require_control()?;
         let id = if path == "/" {
             None
         } else {
@@ -258,6 +262,7 @@ impl Engine {
 
     /// Reconcile a status-only edit without exposing a partial acquisition.
     pub fn reconcile_limits(&mut self, key: NodeKey) -> Result<(), Error> {
+        self.require_control()?;
         let id = self.slot(key)?;
         if !self.nodes[id].kind().is_task() {
             return Err(Error::State("expected task"));

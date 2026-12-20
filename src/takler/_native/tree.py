@@ -361,6 +361,7 @@ class LiveTree:
 
     def adopt_initial(self, candidate):
         """Publish one detached, fully bound registry into an empty server."""
+        self.bunch._require_control()
         if self.closed or self.components or self.bunch.flows or self.dirty:
             raise FlowStateError("initial registration is stale")
         self.core, self.owner = candidate.core, candidate.owner
@@ -580,6 +581,7 @@ class LiveTree:
 
     def attach(self, additions, *, complete=False):
         """Register the joint candidate before moving any builder-owned Flow."""
+        self.bunch._require_control()
         flows = self.bunch.flows.copy()
         sources = {}
         for flow in additions:
@@ -652,6 +654,7 @@ class LiveTree:
             item.limit = target
 
     def detach(self, name):
+        self.bunch._require_control()
         flows = self.bunch.flows.copy()
         del flows[name]
         self.install(flows)

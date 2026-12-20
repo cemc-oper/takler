@@ -42,6 +42,7 @@ class InitialLoad:
         )
 
     def publish(self, scheduler):
+        scheduler.bunch._require_control()
         # Called synchronously under the normal writer lock and transaction.
         tree = scheduler.core_backend.tree
         bunch = scheduler.bunch
@@ -81,6 +82,7 @@ class Addition:
         )
 
     def publish(self, scheduler):
+        scheduler.bunch._require_control()
         tree = scheduler.core_backend.tree
         bunch = scheduler.bunch
         flow = self.flow
@@ -202,6 +204,7 @@ def _build(stage, document, native, registry, redacted, max_bytes):
 async def prepare(scheduler, request):
     if request.flow_type != "json":
         return None
+    scheduler.bunch._require_control()
     async with scheduler._initial_load:
         tree = scheduler.core_backend.tree
         store = scheduler.version_store
@@ -276,6 +279,7 @@ async def prepare_replacement(scheduler, request):
     Only detached values are sent to the worker. The original path handles
     definitions which need external bindings during construction.
     """
+    scheduler.bunch._require_control()
     from takler.server import flow_replace
 
     tree = scheduler.core_backend.tree
@@ -312,6 +316,7 @@ async def prepare_replacement(scheduler, request):
 
 
 def apply(scheduler, stage, request):
+    scheduler.bunch._require_control()
     if scheduler.bunch._service_stopping:
         raise FlowStateError("service is stopping")
     if stage is not None and stage.current(scheduler):

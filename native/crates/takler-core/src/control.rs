@@ -32,6 +32,9 @@ impl Engine {
     }
 
     pub fn control(&mut self, path: &str, action: Control) -> Result<(), Error> {
+        if !matches!(action, Control::Suspend) {
+            self.require_control()?;
+        }
         if let Control::ForceEvent(value) = action {
             let (owner, name) = path
                 .rsplit_once(':')

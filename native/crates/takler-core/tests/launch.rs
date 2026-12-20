@@ -144,3 +144,53 @@ fn recovery_hold_survives_public_state_changes_and_revokes_an_unlaunched_action(
     e.begin_shutdown();
     assert!(e.release_recovery(100).is_err());
 }
+
+#[test]
+fn recovery_rejects_each_control_and_local_edit_without_a_journal_entry() {
+    use takler_core::{Control, Dependency, HaltCause, Value};
+    let mut e = ready();
+    let t = prepare(&mut e, false);
+    e.authorize(&t).unwrap();
+    e.settle(&t, Outcome::Submitted).unwrap();
+    let key = e.key(X).unwrap();
+    let prior = e.node(X).unwrap().runtime().clone();
+    e.set_halt(HaltCause::Recovery, true);
+    e.protect_recovery(100).unwrap();
+    e.commit();
+    for action in [
+        Control::Begin { force: true },
+        Control::Force {
+            status: Status::Complete,
+            recursive: true,
+        },
+        Control::Free(Dependency::All),
+        Control::Requeue,
+        Control::Resume,
+        Control::Run { force: true },
+        Control::ForceEvent(true),
+    ] {
+        let results = e.batch(&[X, "/chain", Y], action);
+        assert_eq!(results.len(), 3);
+        for result in results {
+            assert_eq!(result, Err(Error::State("recovery pending")));
+        }
+    }
+    assert!(e.begin().is_err());
+    assert!(e.check_dependencies(key).is_ok_and(|ok| !ok));
+    assert!(e.set_capacity("/chain", "work", 20).is_err());
+    assert!(e.set_raw_status(key, Status::Queued).is_err());
+    assert!(
+        e.set_local_field(key, "attempt_id", 0, Value::Null)
+            .is_err()
+    );
+    assert!(e.reset_node(key, true).is_err());
+    assert!(e.delete_child(e.key(Y).unwrap()).is_err());
+    assert!(e.load_many(vec![]).is_err());
+    assert!(!e.submission_failure(&t, true, "late".into()).unwrap());
+    assert_eq!(e.node(X).unwrap().runtime(), &prior);
+    assert!(e.commit().is_none());
+    assert_eq!(e.usage("/chain", "work").unwrap().0, 1);
+    e.control("/chain", Control::Suspend).unwrap();
+    assert!(e.node("/chain").unwrap().suspended());
+    e.audit_resources().unwrap();
+}

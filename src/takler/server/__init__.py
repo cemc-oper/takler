@@ -616,6 +616,7 @@ class TaklerServer:
         return self.bunch.add_flow(flow)
 
     def _check_new_flow(self, name: str) -> None:
+        self.bunch._require_control()
         if self._stopped or self._startup_failed or self._shutdown_task is not None:
             raise FlowStateError("Cannot add a Flow to a stopped server", name)
         if self.bunch.find_flow(name) is not None:
@@ -632,6 +633,7 @@ class TaklerServer:
         the service. Like :meth:`add_flow`, this does not begin the workflows.
         Build large sets before serving to keep the event loop responsive.
         """
+        self.bunch._require_control()
         from takler.core import Flow
 
         additions = tuple(flows)

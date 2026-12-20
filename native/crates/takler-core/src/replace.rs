@@ -74,6 +74,7 @@ impl Engine {
     /// Stage construction first so later flows can satisfy earlier references.
     /// The caller holds the only mutable borrow. On error discard the whole tail.
     pub fn load_many(&mut self, flows: Vec<Spec>) -> Result<(), Error> {
+        self.require_control()?;
         if self.pending.is_some() {
             return Err(Error::State("pending submission"));
         }
@@ -194,6 +195,7 @@ impl Engine {
         old: Option<Id>,
         child: Option<Spec>,
     ) -> Result<(), Error> {
+        self.require_control()?;
         if self.pending.is_some() {
             return Err(Error::State("pending submission"));
         }
@@ -263,6 +265,7 @@ impl Engine {
         replace: Id,
         mode: Installation<'_>,
     ) -> Result<(), Error> {
+        self.require_control()?;
         if self.pending.is_some() {
             return Err(Error::State("pending submission"));
         }

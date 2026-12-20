@@ -133,10 +133,12 @@ class ShellScriptTask(Task):
         return True
 
     def requeue(self, reset_repeat: bool = True):
+        self._require_control()
         self._submission_token = None
         super().requeue(reset_repeat=reset_repeat)
 
     def clear_current_attempt(self):
+        self._require_control()
         super().clear_current_attempt()
         self._submission_token = None
         self.shell_generated_parameters.takler_job.value = None
@@ -144,6 +146,7 @@ class ShellScriptTask(Task):
 
     def set_node_status_only(self, node_status: NodeStatus):
         # Includes child completion/abort and forced terminal/queued states.
+        self._require_control()
         if node_status not in (NodeStatus.submitted, NodeStatus.active):
             self._submission_token = None
         super().set_node_status_only(node_status)
@@ -371,6 +374,7 @@ class ShellScriptTask(Task):
         exc
             The exception the job task ended with.
         """
+        self._require_control()
         if self.state.node_status not in (NodeStatus.submitted, NodeStatus.active):
             logger.info(
                 f"skip abort on job failure, task is {self.state.node_status.name}: "

@@ -35,6 +35,7 @@ def _target(bunch, path):
         raise NodeNotFoundError("replace target not found", node_path=path)
     if not isinstance(node, Flow):
         raise NodeTypeError("replace target must be a Flow", node_path=path)
+    bunch._require_control()
     return node
 
 
@@ -175,6 +176,7 @@ def _candidate(command, name, bunch):
 
 def _prepare(bunch, old, candidate):
     """Stage all fallible work and return the writer's final synchronous gate."""
+    bunch._require_control()
     updates = _reference_updates(bunch, old, candidate)
     candidate.ensure_definition_generation()
     name = old.name
@@ -198,6 +200,7 @@ def _prepare(bunch, old, candidate):
     def commit():
         # All extension initialization and reference preparation precede the final
         # gate. These checks and backing-dict writes run on the same single writer.
+        bunch._require_control()
         if bunch.flows.get(name) is not old:
             raise FlowStateError(
                 "replace target changed during preparation", flow_name=name

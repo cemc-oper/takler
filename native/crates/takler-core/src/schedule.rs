@@ -23,8 +23,15 @@ impl Engine {
     /// Local dependency checks may complete a node but never start a job.
     pub fn check_dependencies(&mut self, key: crate::NodeKey) -> Result<bool, Error> {
         let id = self.slot(key)?;
+        // Expose readiness to observers, suppress the automatic completion
+        // effect until reconciliation has explicitly released the registry.
+        let decision = if self.service.recovering() {
+            self.decision(id)?
+        } else {
+            self.check_node(id)?
+        };
         Ok(matches!(
-            self.check_node(id)?,
+            decision,
             crate::Decision::Descend | crate::Decision::Submit
         ))
     }
@@ -192,6 +199,7 @@ impl Engine {
     /// The public status-only setter leaves resource reconciliation to its
     /// caller. The regular scheduler always updates both together.
     pub fn set_raw_status(&mut self, key: crate::NodeKey, next: Status) -> Result<(), Error> {
+        self.require_control()?;
         let id = self.slot(key)?;
         self.assign_status(id, next, false);
         Ok(())
@@ -221,6 +229,7 @@ impl Engine {
     }
 
     pub fn requeue(&mut self, path: &str) -> Result<(), Error> {
+        self.require_control()?;
         let start = self.id(path)?;
         if !self.started(start) {
             return Err(Error::State("not begun"));
@@ -232,6 +241,7 @@ impl Engine {
     /// Unlike the remote requeue command, the local builder can reset nodes
     /// before Begin. The flow guard still prevents automatic submissions.
     pub fn reset_node(&mut self, key: crate::NodeKey, reset_repeat: bool) -> Result<(), Error> {
+        self.require_control()?;
         let start = self.slot(key)?;
         self.check_reset(start, self.nodes[start].end)?;
         self.reset_subtree(start, reset_repeat);
@@ -303,6 +313,7 @@ impl Engine {
         status: Status,
         propagate: bool,
     ) -> Result<(), Error> {
+        self.require_control()?;
         let id = self.slot(key)?;
         if self.nodes[id].kind().is_task()
             && status.holds_resources()

@@ -84,6 +84,11 @@ takler-server 选项
     * - ``--checkpoint-file``
       - 检查点文件路径，覆盖 ``connect.yaml`` 的 ``checkpoint.file``
         ；都未配置时为当前工作目录下的 ``takler.check``
+    * - ``--expect-recovery``
+      - 要求可用的主文件或备份。挂载或路径错误时在监听前停止启动。
+    * - ``--checkpoint-sha256``
+      - 仅允许使用原始字节的 SHA-256 与给定值相符的文件，同时要求恢复。
+        交接后按 :doc:`reconciliation` 重新核对作业和共享名额。
     * - ``--checkpoint-interval``
       - 两次快照之间的秒数，覆盖 ``connect.yaml`` 的
         ``checkpoint.interval`` ；都未配置时为 ``120`` 。小于 ``10``

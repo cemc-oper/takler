@@ -75,7 +75,7 @@ impl Engine {
                 if self.nodes[id].flow != self.nodes[dest].flow {
                     return Err(Error::AttemptMismatch);
                 }
-                self.write_attribute(target, value)
+                self.apply_attribute(target, value)
             }
         }
     }

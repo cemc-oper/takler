@@ -54,6 +54,7 @@ pub fn launch_allowed(
 impl Engine {
     /// Child reports are accepted only after authentication by the host.
     pub fn report(&mut self, path: &str, attempt: u64, report: Report) -> Result<(), Error> {
+        self.require_control()?;
         self.report_at(self.id(path)?, attempt, report, None)
     }
 

@@ -71,6 +71,7 @@ def _service_module():
         "settled",
         "release",
         "report",
+        "child_attribute",
         "accepts",
         "can_launch",
         "pending",

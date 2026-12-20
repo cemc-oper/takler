@@ -143,6 +143,7 @@ class Bunch(NodeContainer):
         root leaves the live bunch untouched. This only preserves storage; it
         does not give root scheduling attributes global scheduling semantics.
         """
+        self._require_control()
         root = NodeContainer(name=d["name"])
         Node.fill_from_dict(d, root, method=SerializationType.Status)
         # Only Node state is copied; the temporary container has no service
@@ -182,6 +183,7 @@ class Bunch(NodeContainer):
     # Flow ------------------------------------------------
 
     def add_flow(self, flow: Union[Flow, str]) -> Flow:
+        self._require_control()
         if isinstance(flow, str):
             flow = Flow(name=flow)
         tree = getattr(self, "_native_tree", None)
@@ -210,6 +212,7 @@ class Bunch(NodeContainer):
         return self.flows.get(name, None)
 
     def delete_flow(self, flow: Union[str, Flow]) -> Flow:
+        self._require_control()
         if isinstance(flow, Flow):
             flow_name = flow.name
         else:

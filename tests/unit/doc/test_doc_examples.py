@@ -2313,6 +2313,7 @@ def test_operation_connect_config_documents_every_field():
         Address,
         CheckpointSettings,
         HttpSettings,
+        RecoverySettings,
         SecuritySettings,
         Server,
     )
@@ -2322,6 +2323,7 @@ def test_operation_connect_config_documents_every_field():
         *(f"server.address.{f}" for f in Address.model_fields),
         *(f"server.http.{f}" for f in HttpSettings.model_fields),
         *(f"checkpoint.{f}" for f in CheckpointSettings.model_fields),
+        *(f"recovery.{f}" for f in RecoverySettings.model_fields),
         *(f"security.{f}" for f in SecuritySettings.model_fields),
     }
     text = _operation_page("connect-config.rst")
@@ -3062,12 +3064,14 @@ def test_operation_reference_documents_every_connect_config_field():
     from takler.server.connect_config import (
         Address,
         CheckpointSettings,
+        RecoverySettings,
         SecuritySettings,
     )
 
     expected = {
         *(f"server.address.{f}" for f in Address.model_fields),
         *(f"checkpoint.{f}" for f in CheckpointSettings.model_fields),
+        *(f"recovery.{f}" for f in RecoverySettings.model_fields),
         *(f"security.{f}" for f in SecuritySettings.model_fields),
     }
     text = _reference_page()

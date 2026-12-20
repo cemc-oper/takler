@@ -795,7 +795,24 @@ class Scheduler:
         if self._guard_child_command(source, "event") is ChildAction.SKIP:
             return
 
+        if self.bunch.recovery_held:
+            if node.find_event(command.event_name) is not None:
+                self._child_attribute(source, node, command.event_name)
+            return
         node.set_event(command.event_name, True)
+
+    def _child_attribute(self, source: Task, target: Node, name: str, value=None):
+        # Never open a general local write window for an authenticated report.
+        ref = source._native()
+        ref.tree.core.child_attribute(
+            ref.index,
+            source.definition_generation,
+            source.attempt_id,
+            target._native().index,
+            name,
+            value,
+        )
+        ref.tree.publish()
 
     def run_command_meter(self, command: MeterCommand):
         """
@@ -825,6 +842,12 @@ class Scheduler:
         if self._guard_child_command(source, "meter") is ChildAction.SKIP:
             return
 
+        if self.bunch.recovery_held:
+            if node.find_meter(command.meter_name) is not None:
+                self._child_attribute(
+                    source, node, command.meter_name, command.meter_value
+                )
+            return
         node.set_meter(command.meter_name, command.meter_value)
 
     # Control -------------------------------------------------
@@ -992,6 +1015,7 @@ class Scheduler:
             host_node = variable
         else:
             host_node = self.bunch.find_node(variable_path.split(":")[0])
+        self.bunch._require_control()
         self._require_begun(host_node)
 
         if isinstance(variable, Node):
@@ -1118,6 +1142,7 @@ class Scheduler:
                 "flow type is not supported for command load.",
                 value=command.flow_type,
             )
+        self.bunch._require_control()
         try:
             flow = build_definition(command.flow_bytes, existing_bunch=self.bunch)
         except DefinitionError as exc:

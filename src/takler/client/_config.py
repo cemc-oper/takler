@@ -75,7 +75,10 @@ def _plain_connection(data):
         checkpoint=SimpleNamespace(
             file=checkpoint.get("file"),
             interval=None if interval is None else float(interval),
+            expect_recovery=None,
+            expected_sha256=None,
         ),
+        recovery=None,
     )
 
 

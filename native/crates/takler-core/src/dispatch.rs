@@ -465,7 +465,8 @@ impl Engine {
     /// Restore the prior identity only while this exact submission is current.
     pub fn rollback_host(&mut self, receipt: HostSettlement) {
         let p = receipt.0;
-        if self.waiting(&p.ticket)
+        if !self.service.recovering()
+            && self.waiting(&p.ticket)
             && let Ok(id) = self.id(&p.ticket.path)
         {
             let status = p.status;
@@ -587,7 +588,7 @@ impl Engine {
         uncertain: bool,
         reason: String,
     ) -> Result<bool, Error> {
-        if !self.waiting(ticket) {
+        if self.service.recovering() || !self.waiting(ticket) {
             return Ok(false);
         }
         if uncertain {

@@ -277,6 +277,7 @@ impl Engine {
     /// The trusted builder may have deeper nesting than the public JSON
     /// schema. A flat preorder import avoids interpreter and parser recursion.
     pub fn append_preorder(&mut self, rows: Vec<(Option<usize>, Spec)>) -> Result<(), Error> {
+        self.require_control()?;
         if !self.nodes.is_empty() {
             return Err(Error::State("preorder import requires an empty candidate"));
         }
@@ -603,6 +604,7 @@ impl Engine {
     /// Begin validates the full selection before the first reset. Force
     /// permits previously begun flows, never an unresolved launch.
     pub fn begin_selected(&mut self, flow: Option<&str>, force: bool) -> Result<(), Error> {
+        self.require_control()?;
         let (start, end) = if let Some(path) = flow {
             let id = self.id(path)?;
             if self.nodes[id].kind() != Kind::Flow {

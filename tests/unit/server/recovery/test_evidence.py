@@ -182,7 +182,7 @@ def test_unknown_outcome_cannot_be_inferred_from_absence(lab):
         "path",
     ],
 )
-def test_conflicting_identity_or_receipt(lab, fault):
+def test_conflicting_identity_or_receipt(lab, fault, monkeypatch):
     lab.seed()
     lab.add("intent", "accepted", "started")
     if fault in ("attempt", "generation"):
@@ -190,7 +190,7 @@ def test_conflicting_identity_or_receipt(lab, fault):
         for row in lab.rows:
             row[fault] = different
     elif fault == "job":
-        lab.a.task_id = "other"
+        monkeypatch.setattr(type(lab.a), "task_id", property(lambda _: "other"))
     elif fault == "pid_reuse":
         for row in lab.rows[1:]:
             row["unit"] = row["unit"].rsplit(":", 1)[0] + ":1"
@@ -273,7 +273,7 @@ def test_original_init_changes_manifest_without_dropping_the_binding(lab):
     assert reason(lab.inspect()) == "settled" and lab.limit.value == 0
 
 
-def test_validate_original_credential_and_occupancy(lab):
+def test_validate_original_credential_and_occupancy(lab, monkeypatch):
     lab.seed()
     lab.add("intent", "accepted", "started")
     lab.publish()
@@ -282,7 +282,7 @@ def test_validate_original_credential_and_occupancy(lab):
     session._originals[owner] = (original[0], "changed")
     assert lab.inspect().issues == ("credential_conflict",)
     session._originals[owner] = original
-    lab.limit.reset()
+    monkeypatch.setattr(type(lab.limit), "value", property(lambda _: 0))
     assert lab.inspect().issues == ("resource_conflict",)
 
 

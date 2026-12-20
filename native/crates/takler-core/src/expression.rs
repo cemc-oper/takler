@@ -225,6 +225,7 @@ impl Engine {
         complete: bool,
         parse: bool,
     ) -> Result<(), Error> {
+        self.require_control()?;
         let id = self.slot(owner)?;
         let compiled = text
             .as_deref()
@@ -284,6 +285,7 @@ impl Engine {
         complete: bool,
         value: bool,
     ) -> Result<(), Error> {
+        self.require_control()?;
         let id = self.slot(key)?;
         let n = &mut self.nodes[id];
         let free = if complete && n.spec.complete_trigger.is_some() {
@@ -307,6 +309,7 @@ impl Engine {
         target: &str,
         value: Update<'_>,
     ) -> Result<(), Error> {
+        self.require_control()?;
         let s = self.node(source)?;
         let target_id = self.id(target)?;
         if self
@@ -322,6 +325,11 @@ impl Engine {
     }
 
     pub fn write_attribute(&mut self, key: NodeKey, value: Update<'_>) -> Result<(), Error> {
+        self.require_control()?;
+        self.apply_attribute(key, value)
+    }
+
+    pub(super) fn apply_attribute(&mut self, key: NodeKey, value: Update<'_>) -> Result<(), Error> {
         let target_id = self.slot(key)?;
         let node = &mut self.nodes[target_id];
         match value {
