@@ -129,7 +129,34 @@ def _load(directory, name) -> tuple[Record | None, str | None]:
         raise EvidenceError("record_corrupt") from None
 
 
-def _publish(path: Path, previous: str | None, record: Record) -> str:
+def _anchor(record):
+    """Commit cancellation state independently of the rotating checkpoint pair."""
+    cancellations = (
+        {
+            key: op.model_dump()
+            for key, op in record.operations.items()
+            if op.kind == "cancel"
+        }
+        if record
+        else {}
+    )
+    return digest(cancellations).encode("ascii") if cancellations else None
+
+
+def _check_anchor(path, record):
+    if path is None:
+        return
+    with private_parent(path) as directory:
+        try:
+            actual = read_at(directory, path.name, 64)
+        except FileNotFoundError:
+            actual = None
+        require(actual == _anchor(record), "cancel_record_mismatch")
+
+
+def _publish(
+    path: Path, previous: str | None, record: Record, anchor: Path | None = None
+) -> str:
     """Compare and replace under a directory lock. Both files must agree on restart."""
     data = encode(record.model_dump())
     require(
@@ -141,8 +168,18 @@ def _publish(path: Path, previous: str | None, record: Record) -> str:
         import fcntl
 
         fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        _, current = _load(directory, path.name)
+        old, current = _load(directory, path.name)
         require(previous == current, "record_changed")
+        _check_anchor(anchor, old)
+        if (
+            anchor is not None
+            and (next_anchor := _anchor(record))
+            and next_anchor != _anchor(old)
+        ):
+            # A crash anywhere after the independent witness changes leaves a
+            # detectable mismatch. Never repair it from a shorter record.
+            with private_parent(anchor) as out:
+                replace_at(out, anchor.name, next_anchor)
         # The marker goes first. An interrupted pair cannot look like a
         # completed operation or silently revert to the older record.
         replace_at(directory, path.name + ".pending", checksum.encode("ascii"))
@@ -155,6 +192,11 @@ class Ledger:
         self.path = path.absolute()
         self.scope = digest(["local", config.scope, config.submitter])
         self.session = session
+        self.anchor = (
+            Path(config.cancel_directory) / (self.scope + ".cancellations")
+            if config.cancel_directory
+            else None
+        )
         self.issue = ""
         self.record = Record(serial=1, session=session, scope=self.scope)
         self.checksum: str | None = None
@@ -167,6 +209,7 @@ class Ledger:
             if record is not None:
                 require(record.scope == self.scope, "scope_mismatch")
                 self.record = record
+            _check_anchor(self.anchor, record)
         except EvidenceError as exc:
             self.issue = exc.code
         except OSError:
@@ -180,6 +223,7 @@ class Ledger:
             with private_parent(self.path) as directory:
                 _, checksum = _load(directory, self.path.name)
             require(checksum == self.checksum, "record_changed")
+            _check_anchor(self.anchor, self.record)
         except EvidenceError as exc:
             return exc.code
         except OSError:
@@ -301,7 +345,7 @@ class Ledger:
                 # Never replace an independent witness with a shorter history.
                 return
             record = self._updated(history, manifest, None)
-            self.checksum = _publish(self.path, self.checksum, record)
+            self.checksum = _publish(self.path, self.checksum, record, self.anchor)
             self.record = record
         except EvidenceError as exc:
             self.issue = exc.code
@@ -321,7 +365,7 @@ class Ledger:
         self._writing = True
         try:
             self.checksum = await asyncio.to_thread(
-                _publish, self.path, self.checksum, record
+                _publish, self.path, self.checksum, record, self.anchor
             )
             self.record = record
         except asyncio.CancelledError:

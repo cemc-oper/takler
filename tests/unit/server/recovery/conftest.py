@@ -88,12 +88,13 @@ class Fixture:
         self.limit = self.server.bunch.find_flow("f").find_limit("work")
         return self.server
 
-    def spawn(self):
+    def spawn(self, *, managed=False):
         if self.process is not None:
             return
         self.process = subprocess.Popen(
             [sys.executable, "-IB", "-c", "import sys; sys.stdin.read()"],
             stdin=subprocess.PIPE,
+            start_new_session=managed,
         )
         self.job = str(self.process.pid)
         stat = Path(f"/proc/{self.job}/stat").read_text()

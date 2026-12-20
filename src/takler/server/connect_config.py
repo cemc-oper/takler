@@ -406,6 +406,9 @@ class RecoverySettings(BaseModel, extra="forbid", frozen=True):
     """Only the server may select the local submitter and its entire window."""
 
     receipt_file: str = _Field(min_length=1, max_length=4096)
+    cancel_directory: Optional[str] = _Field(
+        default=None, min_length=1, max_length=4096
+    )
     submitter: str = _Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$")
     scope: str = _Field(min_length=1, max_length=256, pattern=r"^[^\x00-\x20\x7f]+$")
 

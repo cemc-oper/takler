@@ -1500,6 +1500,17 @@ class CheckpointManager:
                 scheduler.notify_query_change("/", invalidate=True)
             return True
 
+        if (
+            not recovery_mode
+            and self.recovery_config
+            and self.recovery_config.cancel_directory
+        ):
+            self.ledger = Ledger(
+                self.operations_file, self.recovery_config, self.instance
+            )
+            self.ledger.load()
+            recovery_mode = bool(self.ledger.issue or self.ledger.checksum)
+
         if recovery_mode:
             logger.error(  # requirement 6.8
                 f"could not restore from the checkpoint file "
