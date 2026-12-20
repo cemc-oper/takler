@@ -1,4 +1,4 @@
-"""S4's 24 offline controls. A plain Task allocates identities, never OS jobs."""
+"""Use the 24 frozen S4 inputs against the protected service. Never submit OS jobs."""
 
 import asyncio
 import csv
@@ -161,7 +161,18 @@ def test_selected_recovery_boundary(tmp_path, case):
     server = restored(path)
     try:
         actual = asyncio.run(exercise(server, case, original))
-        assert actual == {k: case[k] for k in actual}
+        for name in ("saved_state", "restored_in_flight", "restored_tokens"):
+            assert actual[name] == case[name]
+        assert actual["resume_flag"] == (
+            "" if case["sequence"] == "no_resume" else "33"
+        )
+        fault = "" if case["sequence"] == "direct_resume" else "checkpoint_failure+"
+        assert actual["after_request_causes"] == fault + "manual+recovery"
+        assert actual["before_run_causes"] == "manual+recovery"
+        assert actual["before_run_state"] == "halted"
+        assert actual["run_accepted"] == ("0" if case["trigger"] == "command" else "")
+        assert actual["new_attempt"] == "0"
+        assert actual["try_no"] == actual["final_tokens"] == case["restored_tokens"]
     finally:
         server.scheduler.query_service.close()
 
@@ -185,7 +196,7 @@ def test_pause_and_restart_interleavings(source, events):
         try:
             for event in events:
                 before = identity(server)
-                blocked = bool(causes(server))
+                assert "recovery" in causes(server)
                 manager = server.checkpoint_manager
                 scheduler = server.scheduler
                 if event == "restart":
@@ -207,7 +218,10 @@ def test_pause_and_restart_interleavings(source, events):
                 elif event == "halt":
                     scheduler.run_command_server_halt(ServerHaltCommand())
                 elif event == "resume":
-                    scheduler.run_command_server_resume(ServerResumeCommand())
+                    assert (
+                        scheduler.run_command_server_resume(ServerResumeCommand()).flag
+                        == 33
+                    )
                 elif event == "command":
                     asyncio.run(
                         CommandHandlers(scheduler).handle(
@@ -217,8 +231,7 @@ def test_pause_and_restart_interleavings(source, events):
                 else:
                     scheduler.travel_bunch()
                 after = identity(server)
-                if blocked or event not in ENTRIES or before[1]:
-                    assert before == after
+                assert before == after and "recovery" in causes(server)
                 assert after[0] == original[0]
                 assert after[2] == after[3] == int(bool(after[1]))
         finally:

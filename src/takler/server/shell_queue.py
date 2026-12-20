@@ -57,7 +57,11 @@ class ShellQueue:
     @property
     def available(self):
         self._refresh()
-        return not self.flows and self.budget.available
+        return (
+            not self.tree.bunch.recovery_held
+            and not self.flows
+            and self.budget.available
+        )
 
     def try_reserve(self):
         if self.available:
@@ -103,7 +107,11 @@ class ShellQueue:
     @property
     def ready(self):
         self._refresh()
-        return bool(self.flows) and self.budget.available
+        return (
+            not self.tree.bunch.recovery_held
+            and bool(self.flows)
+            and self.budget.available
+        )
 
     def turn(self):
         """Called under the writer lock, after flushing any pending rebind."""

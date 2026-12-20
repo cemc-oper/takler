@@ -12,8 +12,19 @@ pub enum HaltCause {
     CheckpointFailure,
 }
 
+/// Ephemeral authority for one recovered registry. It is never serialized.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RecoveryPermit(u128);
+
+impl std::fmt::Debug for RecoveryPermit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RecoveryPermit")
+    }
+}
+
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct ServiceState {
+    recovery: Option<RecoveryPermit>,
     causes: Vec<HaltCause>,
     stopping: bool,
     halted_without_cause: bool,
@@ -26,8 +37,11 @@ impl ServiceState {
     pub fn stopping(&self) -> bool {
         self.stopping
     }
+    pub fn recovering(&self) -> bool {
+        self.recovery.is_some()
+    }
     pub fn running(&self) -> bool {
-        !self.stopping && !self.halted()
+        !self.recovering() && !self.stopping && !self.halted()
     }
     pub fn halted(&self) -> bool {
         self.halted_without_cause || !self.causes.is_empty()
@@ -48,6 +62,31 @@ impl Engine {
     pub fn service(&self) -> &ServiceState {
         &self.service
     }
+    /// Install before publication. Neither a public state assignment nor a
+    /// legacy resume command can consume this guard.
+    pub fn protect_recovery(&mut self, permit: u128) -> Result<(), crate::Error> {
+        if self.service.recovering()
+            || !self.service.causes.contains(&HaltCause::Recovery)
+            || permit == 0
+        {
+            return Err(crate::Error::State("invalid recovery hold"));
+        }
+        self.service.recovery = Some(RecoveryPermit(permit));
+        Ok(())
+    }
+
+    pub fn release_recovery(&mut self, permit: u128) -> Result<(), crate::Error> {
+        if self.service.recovery != Some(RecoveryPermit(permit))
+            || self.service.stopping
+            || self.service.causes.contains(&HaltCause::CheckpointFailure)
+        {
+            return Err(crate::Error::State("recovery pending"));
+        }
+        self.service.recovery = None;
+        self.resume_service();
+        Ok(())
+    }
+
     /// Assignment of a whole, validated public ServerState. A caller can
     /// also halt without a reason, independently of the shutdown gate.
     pub fn configure_service(
@@ -64,7 +103,16 @@ impl Engine {
         {
             return Err(crate::Error::State("invalid service state"));
         }
+        if self.service.recovering()
+            && (!causes.contains(&HaltCause::Recovery)
+                || (self.service.causes.contains(&HaltCause::Manual)
+                    && !causes.contains(&HaltCause::Manual))
+                || (self.service.stopping && !stopping))
+        {
+            return Err(crate::Error::State("recovery pending"));
+        }
         let state = ServiceState {
+            recovery: self.service.recovery,
             halted_without_cause: halted && causes.is_empty(),
             causes,
             stopping,
@@ -76,6 +124,9 @@ impl Engine {
         Ok(())
     }
     pub fn set_halt(&mut self, cause: HaltCause, enabled: bool) {
+        if self.service.recovering() && !enabled && cause != HaltCause::CheckpointFailure {
+            return;
+        }
         let before = self.service.causes.len();
         if enabled {
             if !self.service.causes.contains(&cause) {
@@ -89,6 +140,9 @@ impl Engine {
         }
     }
     pub fn resume_service(&mut self) {
+        if self.service.recovering() {
+            return;
+        }
         if std::mem::take(&mut self.service.halted_without_cause) {
             self.journal.mark("/", crate::Fields::SERVICE);
         }

@@ -325,6 +325,8 @@ class Task(Node):
         bunch = self.get_bunch()
         if bunch is not None:
             bunch.require_running()
+        elif getattr(self.get_flow(), "_recovery_displaced", False):
+            raise FlowStateError("detached by service recovery")
 
     def do_run(self) -> bool:
         """
@@ -523,6 +525,7 @@ class Task(Node):
 
     # Util ------------------------------------
     def increment_try_no(self):
+        self._require_running()
         flow = self.get_flow()
         if flow is not None:
             if flow.definition_generation is None:

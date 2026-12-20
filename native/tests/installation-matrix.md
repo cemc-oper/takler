@@ -9,7 +9,7 @@ receiver belongs to the client and has its own interface.
 | Python client | `takler` | Base |
 | Client with Summary | `takler`, `takler-summary-kernel` | Base |
 | Terminal client | `takler[tui]` | Textual |
-| Python server | `takler[server]` | `takler-core-native==0.1.4`, service API 9 |
+| Python server | `takler[server]` | `takler-core-native==0.1.5`, service API 10 |
 | HTTP server and client | `takler[server,http]` | Core and HTTP extras |
 | Python server and Summary client | `takler[server]`, `takler-summary-kernel` | Core and Summary API 1 |
 

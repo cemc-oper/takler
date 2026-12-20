@@ -10,7 +10,7 @@ from takler.exceptions import CoreBindingError
 
 _INCOMPATIBLE = (
     "Cannot start server with incompatible takler-core-native service API. "
-    "Reinstall takler[server] for this interpreter with service API 9."
+    "Reinstall takler[server] for this interpreter with service API 10."
 )
 
 
@@ -37,7 +37,7 @@ def _service_module():
             f"{sys.version_info.major}.{sys.version_info.minor} "
             f"on {sysconfig.get_platform()}."
         ) from None
-    if getattr(native, "SERVICE_API", None) != 9 or not all(
+    if getattr(native, "SERVICE_API", None) != 10 or not all(
         callable(getattr(native, name, None))
         for name in (
             "LiveCore",
@@ -58,6 +58,8 @@ def _service_module():
         "write",
         "service",
         "set_service",
+        "protect_recovery",
+        "release_recovery",
         "commit",
         "commit_schedule",
         "command",
@@ -114,6 +116,7 @@ class ServiceCore:
         return not (
             self.tree.closed
             or bunch.flows.get(name) is not flow
+            or bunch.recovery_held
             or bunch._service_stopping
             or bunch.server_state.status is ServerStatus.halted
             or not flow.begun

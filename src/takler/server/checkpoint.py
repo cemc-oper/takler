@@ -412,6 +412,7 @@ class CheckpointManager:
         self.reconciliation: Reconciliation | None = None
         self._receipt_read: asyncio.Task | None = None
         self.instance = str(uuid4())
+        self._permit: int | None = None
         self.ledger: Ledger | None = None
         self._auth_mode: AuthMode = resolve_auth_mode(
             auth_mode, connect_config=connect_config
@@ -1579,11 +1580,12 @@ class CheckpointManager:
             len(candidate.flows),
             sum(_count_nodes(flow) for flow in candidate.flows.values()),
         )
+        causes = list(candidate.server_state.halt_causes)
+        if HaltCause.recovery not in causes:
+            causes.append(HaltCause.recovery)
+        candidate.server_state = ServerState.from_causes(causes)
+        candidate._recovery_permit = uuid4().int
         if tree is not None:
-            causes = list(candidate.server_state.halt_causes)
-            if HaltCause.recovery not in causes:
-                causes.append(HaltCause.recovery)
-            candidate.server_state = ServerState.from_causes(causes)
             plan = tree.prepare_restore(
                 candidate, snapshot["runtime"]["nodes"], mapping
             )
@@ -1603,8 +1605,13 @@ class CheckpointManager:
                 expression.ast.set_parent_node(self.bunch)
         for flow in candidate.flows.values():
             flow.bunch = self.bunch
+        displaced = tuple(self.bunch.flows.values())
         if tree is not None:
             tree.restore(plan)
+        for old in displaced:
+            old._recovery_displaced = True
+            old.bunch = None
+        self._permit = candidate._recovery_permit
         self.bunch.__dict__.update(vars(candidate))
         if tree is not None:
             vars(self.bunch).pop("_host_service", None)

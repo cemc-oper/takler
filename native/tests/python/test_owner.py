@@ -73,14 +73,14 @@ def test_default_rejects_unavailable_core_before_server_writes(
     assert checkpoint.read_bytes() == b"existing state"
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7, 8, 9])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
 def test_legacy_or_incomplete_service_wheel_cannot_bind(monkeypatch, version):
     root = Bunch()
     t = root.add_flow("f").add_task("t")
     before = root.to_dict()
     bad = SimpleNamespace(**vars(native))
     bad.SERVICE_API = version
-    if version == 9:
+    if version == 10:
         bad.LiveCore = object
     monkeypatch.setitem(sys.modules, "takler_core_native", bad)
     with pytest.raises(RuntimeError, match="incompatible"):

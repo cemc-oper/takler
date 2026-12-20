@@ -229,6 +229,9 @@ impl Engine {
     /// A synchronous hook can run a different task. Suspended preparations
     /// are kept in LIFO order, including any capacity already authorized.
     pub fn prepare_host_action(&mut self, key: crate::NodeKey) -> Result<Ticket, Error> {
+        if self.service.recovering() {
+            return Err(Error::State("recovery pending"));
+        }
         let id = self.slot(key)?;
         if let Some(p) = &self.pending
             && p.id == id
@@ -341,7 +344,8 @@ impl Engine {
         details: crate::AttemptDetails,
     ) -> Result<(), Error> {
         let id = self.pending_id(ticket, false)?;
-        if generation.is_empty()
+        if self.service.recovering()
+            || generation.is_empty()
             || details.attempt_id.as_deref().is_none_or(str::is_empty)
             || details
                 .password

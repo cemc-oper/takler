@@ -22,7 +22,7 @@ probe old --native-client
 uv pip install --offline --python "$p" --no-deps --upgrade "$root"/candidate/takler-*.whl
 probe python --native-client
 probe missing
-# Optionally check a previously released service API before installing API 9.
+# Optionally check a previously released service API before installing API 10.
 if [[ -n "$legacy" ]]; then
     install_wheel "$legacy/$minor"/candidate/takler_core_native-*.whl
     probe stale

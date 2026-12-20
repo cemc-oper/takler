@@ -441,6 +441,20 @@ impl LiveCore {
         Ok(crate::fixed::service(self.state()?.engine.service()))
     }
 
+    fn protect_recovery(&self, permit: u128) -> PyResult<()> {
+        self.state()?
+            .engine
+            .protect_recovery(permit)
+            .map_err(exception)
+    }
+
+    fn release_recovery(&self, permit: u128) -> PyResult<()> {
+        self.state()?
+            .engine
+            .release_recovery(permit)
+            .map_err(exception)
+    }
+
     fn set_service(&self, causes: Vec<String>, halted: bool, stopping: bool) -> PyResult<()> {
         let s = &mut *self.state()?;
         use takler_core::HaltCause::*;

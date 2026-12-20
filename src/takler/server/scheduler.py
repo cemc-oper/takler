@@ -267,7 +267,11 @@ class Scheduler:
         last_retry = False
         while not self.should_stop:
             stopping = self.bunch._service_stopping
-            if stopping or self.bunch.server_state.status is ServerStatus.halted:
+            if (
+                stopping
+                or self.bunch.recovery_held
+                or self.bunch.server_state.status is ServerStatus.halted
+            ):
                 # Retain a bounded reminder while halted. A service transition
                 # explicitly signals even when other writes are already pending.
                 paused = True
@@ -546,6 +550,7 @@ class Scheduler:
         for name, flow in list(self.bunch.flows.items()):
             if (
                 self.bunch._service_stopping
+                or self.bunch.recovery_held
                 or self.bunch.server_state.status is ServerStatus.halted
             ):
                 return
@@ -1252,6 +1257,10 @@ class Scheduler:
         return self.server_status_response(message="service halted in memory")
 
     def run_command_server_resume(self, command) -> ServerStatusResponse:
+        if self.bunch.recovery_held:
+            return self.server_status_response(
+                flag=33, message="recovery reconciliation required"
+            )
         causes = [
             cause
             for cause in self.bunch.server_state.halt_causes

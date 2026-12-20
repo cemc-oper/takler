@@ -206,7 +206,9 @@ class ShellScriptTask(Task):
                 outcome(reason)
 
         def before_start() -> bool:
-            current = is_current_submission()
+            current = is_current_submission() and (
+                bunch is None or not bunch.recovery_held
+            )
             if current and slot is not None:
                 # A manual Run can explicitly override suspension. An automatic
                 # command that has not started must respect a later suspension.

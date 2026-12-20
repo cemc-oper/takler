@@ -330,6 +330,8 @@ class LiveTree:
                         (owner, obj.name, obj.value, sorted(obj.node_paths))
                     )
         candidate = self.native.LiveCore(layout.encode(), previous_core)
+        if root.recovery_held:
+            candidate.protect_recovery(root._recovery_permit)
         return Registration(previous_core, serial, candidate, layout, staged, seen)
 
     def activate(self, plan):
@@ -441,6 +443,8 @@ class LiveTree:
 
     def retry_shell(self, index, budget):
         """Revalidate one registered candidate, including compact range entries."""
+        if self.bunch.recovery_held:
+            return
         node = self.nodes[index]
         if self.timing is not None:
             self.timing.counts["retry_visits"] += 1
@@ -456,6 +460,8 @@ class LiveTree:
             self._submit(self.core, node, False, budget)
 
     def _submit(self, core, node, prepared, capacity):
+        if self.bunch.recovery_held or core is not self.core:
+            return
         ref = node._native_ref
         outer = self._automatic
         slot = None

@@ -103,3 +103,44 @@ fn authorized_token_cannot_be_taken_by_another_task_before_result() {
         }
     }
 }
+
+#[test]
+fn recovery_hold_survives_public_state_changes_and_revokes_an_unlaunched_action() {
+    use takler_core::HaltCause::{CheckpointFailure, Manual, Recovery};
+    let mut e = ready();
+    assert!(e.protect_recovery(51).is_err());
+    let before = e.node(X).unwrap().runtime().clone();
+    let provisional = prepare(&mut e, false);
+    e.set_halt(Recovery, true);
+    e.protect_recovery(51).unwrap();
+    assert!(e.protect_recovery(99).is_err());
+    assert!(e.prepare_host_action(e.key(X).unwrap()).is_err());
+    assert!(e.authorize(&provisional).is_err());
+    assert_eq!(e.node(X).unwrap().runtime(), &before);
+    e.set_halt(Manual, true);
+    e.set_halt(CheckpointFailure, true);
+    assert!(e.release_recovery(51).is_err());
+    e.resume_service();
+    e.set_halt(Recovery, false);
+    e.set_halt(Manual, false);
+    assert!(e.configure_service(vec![], false, false).is_err());
+    assert_eq!(e.service().causes(), &[Recovery, Manual, CheckpointFailure]);
+    e.set_halt(CheckpointFailure, false);
+    assert!(e.release_recovery(50).is_err());
+    for force in [true, false] {
+        assert!(e.prepare_run(e.key(X).unwrap(), force).is_err());
+    }
+    assert!(e.scan().unwrap().is_empty());
+    assert_eq!(e.node(X).unwrap().runtime(), &before);
+    e.release_recovery(51).unwrap();
+    assert!(e.release_recovery(51).is_err());
+    let t = prepare(&mut e, false);
+    e.authorize(&t).unwrap();
+    e.settle(&t, Outcome::Submitted).unwrap();
+    assert!(e.can_start(&t));
+    e.set_halt(Recovery, true);
+    e.protect_recovery(100).unwrap();
+    assert!(!e.can_start(&t));
+    e.begin_shutdown();
+    assert!(e.release_recovery(100).is_err());
+}

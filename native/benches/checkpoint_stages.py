@@ -297,7 +297,7 @@ async def restore(size, path, port, identities):
             patch.object(CheckpointDocument, "model_validate", staticmethod(checked))
         )
         for owner, method, label in (
-            (manager, "_load_snapshot", "load_ms"),
+            (manager, "_read_candidate", "load_ms"),
             (manager, "_restore_into_bunch", "reconstruct_ms"),
             (manager, "restore", "restore_ms"),
             (scheduler.version_store, "rebuild", "index_ms"),
@@ -345,7 +345,9 @@ async def restore(size, path, port, identities):
                 async def request(operation, **payload):
                     return await asyncio.to_thread(client.call, operation, payload)
 
-                assert not (await request(Command.SERVER_RESUME)).flag
+                # This benchmark has no independent submission history.
+                assert (await request(Command.SERVER_RESUME)).flag == 33
+                assert server.bunch.recovery_held
                 scheduler._process_flow(jobs.name, jobs, datetime.now())
                 unchanged()
                 rejected = await request(

@@ -105,7 +105,7 @@ def test_restored_inflight_and_repeat(tmp_path):
         uncertain.node_path,
     }
     assert restored.children[4].repeat.value() == 20260102
-    assert server.run_command_server_resume(ServerResumeCommand()).flag == 0
+    assert server.run_command_server_resume(ServerResumeCommand()).flag == 33
     server._process_flow("f", restored, datetime.now())
     for prior, current in zip(flow.children, restored.children, strict=True):
         assert current.attempt_id == prior.attempt_id
@@ -134,9 +134,7 @@ def test_restored_inflight_and_repeat(tmp_path):
     assert limit.value == 0
     server._process_flow("f", restored, datetime.now())
     for task in restored.children[3:]:
-        assert task.state.node_status is NodeStatus.submitted
-        server.run_command_complete(
-            CompleteCommand(node_path=task.node_path, attempt_id=task.attempt_id)
-        )
-    assert limit.value == 0 and restored.state.node_status is NodeStatus.complete
+        assert task.state.node_status is NodeStatus.queued
+        assert task.attempt_id is None
+    assert limit.value == 0 and server.bunch.recovery_held
     assert target.write_checkpoint()

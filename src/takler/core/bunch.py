@@ -27,6 +27,7 @@ class Bunch(NodeContainer):
         super(Bunch, self).__init__(name=name)
         self.flows: Dict[str, Flow] = dict()
         self.server_config: ServerConfig = ServerConfig(host=host, port=port)
+        self._recovery_permit: int | None = None
         self.server_state: ServerState = ServerState()
         # Process-local gate. Shutdown must stop deferred starts before its
         # first await; this flag is deliberately absent from checkpoints.
@@ -35,10 +36,36 @@ class Bunch(NodeContainer):
         self._artifact_path_index = None
 
     @property
+    def recovery_held(self) -> bool:
+        """Only a new, verified release may remove a file recovery hold."""
+        return self._recovery_permit is not None
+
+    def _release_recovery(self, permit: int) -> None:
+        if (
+            not self.recovery_held
+            or self._recovery_permit != permit
+            or self._service_stopping
+            or HaltCause.checkpoint_failure in self.server_state.halt_causes
+        ):
+            raise FlowStateError("recovery pending")
+        tree = vars(self).get("_native_tree")
+        if tree is not None:
+            tree.core.release_recovery(permit)
+        else:
+            self._host_service = ServerState()
+        self._recovery_permit = None
+        if tree is not None:
+            tree.publish()
+
+    @property
     def server_state(self) -> "ServerState":
         tree = vars(self).get("_native_tree")
         if tree is None:
-            return self._host_service
+            return (
+                self._host_service.model_copy(deep=True)
+                if self.recovery_held
+                else self._host_service
+            )
         causes, halted, _ = reader(tree.core).service()
         if halted and not causes:
             return ServerState(status=ServerStatus.halted)
@@ -46,9 +73,20 @@ class Bunch(NodeContainer):
 
     @server_state.setter
     def server_state(self, value: "ServerState"):
+        if self.recovery_held and (
+            value.status is not ServerStatus.halted
+            or HaltCause.recovery not in value.halt_causes
+            or (
+                HaltCause.manual in self.server_state.halt_causes
+                and HaltCause.manual not in value.halt_causes
+            )
+        ):
+            raise FlowStateError("service is halted for recovery")
         tree = vars(self).get("_native_tree")
         if tree is None:
-            self._host_service = value
+            self._host_service = (
+                value.model_copy(deep=True) if self.recovery_held else value
+            )
         else:
             if (
                 tree.quarantined
@@ -136,7 +174,7 @@ class Bunch(NodeContainer):
 
     def require_running(self) -> None:
         """Guard an execution boundary without changing service or node state."""
-        if self.server_state.status is not ServerStatus.running:
+        if self.recovery_held or self.server_state.status is not ServerStatus.running:
             raise FlowStateError("service is halted")
         if self._service_stopping:
             raise FlowStateError("service is stopping")

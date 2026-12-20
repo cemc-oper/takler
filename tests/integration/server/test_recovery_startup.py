@@ -76,10 +76,10 @@ def test_backup_report_and_recovery_gate_with_matching_child(tmp_path):
         CompleteCommand(node_path="/f/s", attempt_id=submitted.attempt_id)
     )
     assert submitted.state.node_status is NodeStatus.complete
-    assert (
-        server.scheduler.run_command_server_resume(ServerResumeCommand()).status
-        == "running"
-    )
+    denied = server.scheduler.run_command_server_resume(ServerResumeCommand())
+    assert denied.status == "halted" and denied.flag == 33
+    server.scheduler.travel_bunch()
+    assert queued.try_no == 0 and active.state.node_status is NodeStatus.active
 
 
 @pytest.mark.parametrize("damage", ["unknown_type", "missing_secrets"])
