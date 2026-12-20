@@ -151,6 +151,8 @@ class Fixture:
     def close(self):
         self.end()
         for server in self.servers:
+            if pool := server.checkpoint_manager._background_pool:
+                pool.shutdown(wait=True, cancel_futures=True)
             server.scheduler.query_service.close()
 
 

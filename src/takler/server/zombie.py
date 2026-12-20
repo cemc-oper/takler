@@ -428,6 +428,10 @@ def dispose_zombie(
     if credentials is None:
         credentials = get_call_credentials()
 
+    # A restored credential is part of the original binding. An unrelated
+    # job may never acquire it through the ordinary adoption policy.
+    if policy is ZombiePolicy.ADOPT and node._control_held():
+        policy = ZombiePolicy.FAIL
     description = describe_zombie(node, command, condition, policy)
     logger.warning(description)
 

@@ -81,7 +81,7 @@ def _usage(checked):
     )
 
 
-def _compare(task, receipt, item, resolved):
+def _compare(task, receipt, item, resolved, intents):
     if receipt.issue:
         return receipt.issue, ""
     if task is None:
@@ -89,6 +89,8 @@ def _compare(task, receipt, item, resolved):
     if task.definition_generation != receipt.generation:
         return "generation_conflict", ""
     status = task.state.node_status
+    action = TERMINAL.get(receipt.event, receipt.event)
+    prior = (item, receipt.proof, action) in intents
     if not task.attempt_id:
         if any(n.repeat is not None for n in _ancestors(task)):
             return "ambiguous_iteration", ""
@@ -99,6 +101,16 @@ def _compare(task, receipt, item, resolved):
                 return "missing_terminal", TERMINAL[receipt.event]
             return "missing_attempt", ""
         if (item, receipt.proof) not in resolved:
+            expected = (
+                NodeStatus.complete if action == "complete" else NodeStatus.aborted
+            )
+            if (
+                prior
+                and receipt.event in TERMINAL
+                and status == expected
+                and not task.try_no
+            ):
+                return "verify_result", action
             return "missing_attempt", ""
     elif task.attempt_id != receipt.attempt:
         return "attempt_conflict", ""
@@ -109,8 +121,11 @@ def _compare(task, receipt, item, resolved):
     if receipt.event == "not_started":
         if status == NodeStatus.submitted:
             return "not_started", "not_started"
-        if status == NodeStatus.aborted and (item, receipt.proof) in resolved:
-            return "never_started", ""
+        if status == NodeStatus.aborted:
+            if (item, receipt.proof) in resolved:
+                return "never_started", ""
+            if prior:
+                return "verify_result", "not_started"
         return "state_conflict", ""
     if receipt.event == "accepted":
         return "start_unverified", ""
@@ -150,6 +165,7 @@ class Reconciliation:
         revision: int = 0,
         issues: tuple[str, ...] = (),
         resolved: Collection[tuple[str, str]] = (),
+        intents: Collection[tuple[str, str, str]] = (),
         pending: Collection[Pending] = (),
     ) -> Manifest:
         problems = list(issues)
@@ -169,7 +185,7 @@ class Reconciliation:
         for receipt in history.executions:
             task = checked[receipt.path]
             item = _item(receipt)
-            reason, action = _compare(task, receipt, item, resolved)
+            reason, action = _compare(task, receipt, item, resolved, intents)
             entries.append(
                 Difference(
                     item,

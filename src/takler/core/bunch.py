@@ -28,6 +28,7 @@ class Bunch(NodeContainer):
         self.flows: Dict[str, Flow] = dict()
         self.server_config: ServerConfig = ServerConfig(host=host, port=port)
         self._recovery_permit: int | None = None
+        self._recovery_revision = 0
         self.server_state: ServerState = ServerState()
         # Process-local gate. Shutdown must stop deferred starts before its
         # first await; this flag is deliberately absent from checkpoints.
@@ -82,6 +83,10 @@ class Bunch(NodeContainer):
             )
         ):
             raise FlowStateError("service is halted for recovery")
+        if self.recovery_held and set(value.halt_causes).difference(
+            self.server_state.halt_causes
+        ):
+            self._recovery_revision += 1
         tree = vars(self).get("_native_tree")
         if tree is None:
             self._host_service = (

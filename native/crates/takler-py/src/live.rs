@@ -448,6 +448,20 @@ impl LiveCore {
             .map_err(exception)
     }
 
+    fn resolve_missing(
+        &self,
+        permit: u128,
+        index: usize,
+        generation: &str,
+        status: u8,
+    ) -> PyResult<()> {
+        let mut s = self.state()?;
+        let key = s.key(index)?;
+        s.engine
+            .resolve_missing(permit, key, generation, crate::service::status(status)?)
+            .map_err(exception)
+    }
+
     fn release_recovery(&self, permit: u128) -> PyResult<()> {
         self.state()?
             .engine

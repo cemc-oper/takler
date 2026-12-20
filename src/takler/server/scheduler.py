@@ -502,6 +502,10 @@ class Scheduler:
         changes structure. The enclosing command/flow transaction also commits
         this hint when execution raises after a partial write.
         """
+        if self.bunch.recovery_held and (
+            invalidate or path != "/" or set(groups) - {"service"}
+        ):
+            self.bunch._recovery_revision += 1
         try:
             self.query_changes.mark(path, *groups, invalidate=invalidate)
         finally:

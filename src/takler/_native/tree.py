@@ -354,6 +354,8 @@ class LiveTree:
         self.builtin_nodes = layout.builtin_nodes
         self.core = plan.core
         self.registration = object()
+        if self.bunch.recovery_held:
+            self.bunch._recovery_revision += 1
         for parameter in self.bunch.user_parameters.values():
             vars(parameter)["_root_owner"] = self.owner
         self.serial += 1
@@ -410,6 +412,11 @@ class LiveTree:
             return
         try:
             self.serial += 1
+            if self.bunch.recovery_held and any(
+                invalidate or path != "/" or set(groups) - {"service"}
+                for path, groups, invalidate in changes
+            ):
+                self.bunch._recovery_revision += 1
             if self.timing is not None:
                 for path, _, _ in changes:
                     self.timing.mark("applied", path)

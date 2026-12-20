@@ -93,6 +93,44 @@ impl Engine {
         Ok(())
     }
 
+    /// A verified external result can predate the first attempt visible in
+    /// this snapshot. Preserve the absence of credentials and reservations.
+    pub fn resolve_missing(
+        &mut self,
+        permit: u128,
+        key: crate::NodeKey,
+        generation: &str,
+        status: Status,
+    ) -> Result<(), Error> {
+        self.require_recovery(permit)?;
+        let id = self.slot(key)?;
+        let node = &self.nodes[id];
+        let exec = node.execution();
+        if !node.kind().is_task()
+            || !self.started(id)
+            || !matches!(status, Status::Complete | Status::Aborted)
+            || node.status() != Status::Queued
+            || exec.try_no != 0
+            || exec.attempt.is_some()
+            || exec
+                .details
+                .as_ref()
+                .is_some_and(|d| d.attempt_id.is_some() || d.password.is_some())
+            || self.flow_state(id).definition_generation.as_deref() != Some(generation)
+        {
+            return Err(Error::AttemptMismatch);
+        }
+        let mut ancestor = Some(id);
+        while let Some(next) = ancestor {
+            let n = &self.nodes[next];
+            if n.runtime.repeat.is_some() {
+                return Err(Error::State("ambiguous iteration"));
+            }
+            ancestor = n.parent;
+        }
+        self.force(id, status, false)
+    }
+
     fn force(&mut self, start: Id, status: Status, recursive: bool) -> Result<(), Error> {
         let end = if recursive {
             self.nodes[start].end

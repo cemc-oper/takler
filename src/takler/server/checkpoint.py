@@ -24,7 +24,7 @@ import asyncio
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 import errno
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import multiprocessing
 import os
 import re
@@ -58,6 +58,7 @@ from takler.server.connect_config import AuthMode, ConnectConfig, resolve_auth_m
 from takler.server.recovery.evidence import History, read_history
 from takler.server.recovery.reconcile import Manifest, Reconciliation
 from takler.server.recovery.ledger import Ledger
+from takler.server.recovery.control import RecoveryControl
 
 __all__ = [
     "CHECKPOINT_FORMAT_VERSION",
@@ -414,6 +415,7 @@ class CheckpointManager:
         self.instance = str(uuid4())
         self._permit: int | None = None
         self.ledger: Ledger | None = None
+        self.recovery = RecoveryControl(self)
         self._auth_mode: AuthMode = resolve_auth_mode(
             auth_mode, connect_config=connect_config
         )
@@ -710,7 +712,11 @@ class CheckpointManager:
             self._record_outcome(sequence, success, published, saved_at, reason)
 
     async def _write_fixed_background(
-        self, sequence: int, version: StateVersion, saved_at: str
+        self,
+        sequence: int,
+        version: StateVersion,
+        saved_at: str,
+        witness: list[str] | None = None,
     ) -> tuple[bool, bool, Optional[str]]:
         """Validate and encode away from the loop, then publish in order."""
         assert self._background_slots is not None
@@ -752,6 +758,10 @@ class CheckpointManager:
                         str(prepared),
                         registry,
                     )
+                if witness is not None:
+                    return await asyncio.to_thread(
+                        self._publish_verified, sequence, prepared, witness
+                    )
                 return await asyncio.to_thread(
                     self._publish_prepared, sequence, prepared
                 )
@@ -762,7 +772,28 @@ class CheckpointManager:
                 logger.error(f"checkpoint worker failed: {category}")
                 return False, False, category
 
-    async def _write_fixed_async(self) -> bool:
+    def _publish_verified(self, sequence: int, prepared: Path, witness: list[str]):
+        # Bind the receipt to the *published* inode. A skipped write has no
+        # witness even if a different, newer version was saved successfully.
+        with prepared.open("rb") as stream:
+            checksum = file_digest(stream, "sha256").hexdigest()
+            result = self._publish_prepared(sequence, prepared)
+            if result[0] and result[1]:
+                if not os.path.samestat(
+                    self.checkpoint_file.lstat(), os.fstat(stream.fileno())
+                ):
+                    return False, False, "storage I/O error"
+                witness.append(checksum)
+            return result
+
+    async def publish_reconciled(self) -> str:
+        """Return the SHA-256 of this durable write or no decision witness."""
+        witness = []
+        if await self._write_fixed_async(witness) and witness:
+            return witness[0]
+        return ""
+
+    async def _write_fixed_async(self, witness: list[str] | None = None) -> bool:
         if self._stopping:
             return False
         sequence, version, saved_at = self._pin_fixed_for_write()
@@ -778,9 +809,10 @@ class CheckpointManager:
         self._background_reserved += reservation
         if self._background_slots is None:
             self._background_slots = asyncio.Semaphore(1)
-        worker = asyncio.create_task(
-            self._write_fixed_background(sequence, version, saved_at)
-        )
+        args = (sequence, version, saved_at)
+        if witness is not None:
+            args += (witness,)
+        worker = asyncio.create_task(self._write_fixed_background(*args))
         self._background_writes.add(worker)
 
         def finish(task):
@@ -1330,15 +1362,16 @@ class CheckpointManager:
             raise RuntimeError("recovery session changed")
         return self._manifest(history)
 
-    def _manifest(self, history: History) -> Manifest:
+    def _manifest(self, history: History, *, verified=()) -> Manifest:
         assert self.reconciliation is not None
         scheduler = getattr(self, "query_scheduler", None)
         ledger = self.ledger
         return self.reconciliation.compare(
             history,
-            revision=scheduler.query_changes.revision if scheduler else 0,
+            revision=self.recovery.revision if scheduler else 0,
             issues=ledger.issues(history) if ledger else (),
-            resolved=ledger.resolved() if ledger else (),
+            resolved=ledger.resolved().union(verified) if ledger else (),
+            intents=ledger.resolution_intents() if ledger else (),
             pending=ledger.record.pending if ledger else (),
         )
 
@@ -1426,6 +1459,7 @@ class CheckpointManager:
             saved_at = datetime.fromisoformat(snapshot["saved_at"]).isoformat()
             self.last_checkpoint_at = saved_at
             self.instance = str(uuid4())
+            self.recovery = RecoveryControl(self)
             self.recovery_source = RecoverySource(
                 session=self.instance,
                 source="primary" if path == self.checkpoint_file else "backup",

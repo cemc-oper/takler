@@ -60,6 +60,7 @@ def _service_module():
         "set_service",
         "protect_recovery",
         "release_recovery",
+        "resolve_missing",
         "commit",
         "commit_schedule",
         "command",

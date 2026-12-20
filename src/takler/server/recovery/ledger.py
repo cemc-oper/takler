@@ -201,6 +201,15 @@ class Ledger:
             result.append("cancel_pending")
         return tuple(result)
 
+    def resolution_intents(self):
+        # This set can only explain a matching terminal value already in
+        # the tree. It never settles a difference without fresh verification.
+        return {
+            (op.item, op.proof, op.action)
+            for op in self.record.operations.values()
+            if op.kind == "resolve" and not op.snapshot
+        }
+
     def resolved(self):
         return {
             (op.item, op.proof)

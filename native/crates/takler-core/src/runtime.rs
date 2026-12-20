@@ -82,6 +82,13 @@ impl Engine {
         Ok(())
     }
 
+    pub(super) fn require_recovery(&self, permit: u128) -> Result<(), crate::Error> {
+        if self.service.recovery != Some(RecoveryPermit(permit)) || self.service.stopping {
+            return Err(crate::Error::State("invalid recovery session"));
+        }
+        Ok(())
+    }
+
     pub fn release_recovery(&mut self, permit: u128) -> Result<(), crate::Error> {
         if self.service.recovery != Some(RecoveryPermit(permit))
             || self.service.stopping
