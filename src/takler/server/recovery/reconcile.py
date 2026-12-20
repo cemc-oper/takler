@@ -15,6 +15,7 @@ from .storage import digest
 if TYPE_CHECKING:
     from takler.core.bunch import Bunch
     from ..checkpoint import RecoverySource
+    from .ledger import Pending
 
 IN_FLIGHT = (NodeStatus.active, NodeStatus.submitted)
 CLEAR = frozenset(("live", "settled", "never_started"))
@@ -149,6 +150,7 @@ class Reconciliation:
         revision: int = 0,
         issues: tuple[str, ...] = (),
         resolved: Collection[tuple[str, str]] = (),
+        pending: Collection[Pending] = (),
     ) -> Manifest:
         problems = list(issues)
         if history.issue:
@@ -201,6 +203,16 @@ class Reconciliation:
                         "",
                     )
                 )
+        known = {(x.path, x.generation, x.attempt) for x in entries}
+        for old in pending:
+            identity = old.path, old.generation, old.attempt
+            if identity not in known:
+                entries.append(
+                    Difference(
+                        old.item, *identity, "unverified", "earlier_unverified", ""
+                    )
+                )
+                known.add(identity)
         entries.sort(key=lambda x: (x.path, x.item))
         problems = tuple(sorted(set(problems)))
         marker = digest(

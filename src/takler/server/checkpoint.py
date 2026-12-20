@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import errno
 from hashlib import sha256
 import multiprocessing
@@ -57,6 +57,7 @@ from takler.logging import get_logger
 from takler.server.connect_config import AuthMode, ConnectConfig, resolve_auth_mode
 from takler.server.recovery.evidence import History, read_history
 from takler.server.recovery.reconcile import Manifest, Reconciliation
+from takler.server.recovery.ledger import Ledger
 
 __all__ = [
     "CHECKPOINT_FORMAT_VERSION",
@@ -410,6 +411,8 @@ class CheckpointManager:
         self.recovery_config = connect_config.recovery if connect_config else None
         self.reconciliation: Reconciliation | None = None
         self._receipt_read: asyncio.Task | None = None
+        self.instance = str(uuid4())
+        self.ledger: Ledger | None = None
         self._auth_mode: AuthMode = resolve_auth_mode(
             auth_mode, connect_config=connect_config
         )
@@ -1298,14 +1301,18 @@ class CheckpointManager:
 
     # Restoring -------------------------------------------
 
+    def _read_history(self, require_fence: bool) -> History:
+        history = read_history(self.recovery_config, require_fence=require_fence)
+        if self.ledger and (issue := self.ledger.verify()):
+            return replace(history, issue=issue)
+        return history
+
     async def receipt_history(self, *, require_fence=True) -> History:
         """Bound reads, including a worker left behind after a timeout."""
         if self._receipt_read is not None and not self._receipt_read.done():
             return History(issue="source_busy")
         self._receipt_read = asyncio.create_task(
-            asyncio.to_thread(
-                read_history, self.recovery_config, require_fence=require_fence
-            )
+            asyncio.to_thread(self._read_history, require_fence)
         )
         try:
             return await asyncio.wait_for(asyncio.shield(self._receipt_read), timeout=5)
@@ -1320,10 +1327,29 @@ class CheckpointManager:
         history = await self.receipt_history()
         if session is not self.reconciliation:
             raise RuntimeError("recovery session changed")
+        return self._manifest(history)
+
+    def _manifest(self, history: History) -> Manifest:
+        assert self.reconciliation is not None
         scheduler = getattr(self, "query_scheduler", None)
-        return session.compare(
-            history, revision=scheduler.query_changes.revision if scheduler else 0
+        ledger = self.ledger
+        return self.reconciliation.compare(
+            history,
+            revision=scheduler.query_changes.revision if scheduler else 0,
+            issues=ledger.issues(history) if ledger else (),
+            resolved=ledger.resolved() if ledger else (),
+            pending=ledger.record.pending if ledger else (),
         )
+
+    def _start_records(self):
+        if self.recovery_config is None:
+            return
+        self.ledger = Ledger(self.operations_file, self.recovery_config, self.instance)
+        self.ledger.load()
+        # Rebuild facts from the entire independent history. A record from
+        # another service lifetime never authorizes this one to run.
+        history = read_history(self.recovery_config)
+        self.ledger.begin(history, self._manifest(history))
 
     def restore(self) -> bool:
         """Restore one complete snapshot or refuse to start in recovery mode.
@@ -1337,6 +1363,7 @@ class CheckpointManager:
         self.checkpoint_failure_reason = None
         self.recovery_source = None
         self.reconciliation = None
+        self.ledger = None
         recovery_mode = self.expect_recovery or any(
             _snapshot_path_present(path)
             for path in (self.operations_file, Path(f"{self.operations_file}.pending"))
@@ -1397,8 +1424,9 @@ class CheckpointManager:
             )
             saved_at = datetime.fromisoformat(snapshot["saved_at"]).isoformat()
             self.last_checkpoint_at = saved_at
+            self.instance = str(uuid4())
             self.recovery_source = RecoverySource(
-                session=str(uuid4()),
+                session=self.instance,
                 source="primary" if path == self.checkpoint_file else "backup",
                 reason=reason,
                 sha256=digest,
@@ -1424,6 +1452,7 @@ class CheckpointManager:
                 f"from checkpoint file {path}."
             )
             self._verify_server_address(snapshot)
+            self._start_records()
             scheduler = getattr(self, "query_scheduler", None)
             if scheduler is not None:
                 # A restored tree supersedes the entire preloaded definition,
