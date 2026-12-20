@@ -1297,3 +1297,290 @@ class TaklerQuery:
             timeout,
             metadata,
             _registered_method=True)
+
+
+class TaklerRecoveryStub:
+    """Missing associated documentation comment in .proto file."""
+
+    def __init__(self, channel):
+        """Constructor.
+
+        Args:
+            channel: A grpc.Channel.
+        """
+        self.GetCapabilities = channel.unary_unary(
+                '/takler_protocol.TaklerRecovery/GetCapabilities',
+                request_serializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+                response_deserializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+                _registered_method=True)
+        self.Inspect = channel.unary_unary(
+                '/takler_protocol.TaklerRecovery/Inspect',
+                request_serializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+                response_deserializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+                _registered_method=True)
+        self.Resolve = channel.unary_unary(
+                '/takler_protocol.TaklerRecovery/Resolve',
+                request_serializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+                response_deserializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+                _registered_method=True)
+        self.Confirm = channel.unary_unary(
+                '/takler_protocol.TaklerRecovery/Confirm',
+                request_serializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+                response_deserializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+                _registered_method=True)
+        self.Cancel = channel.unary_unary(
+                '/takler_protocol.TaklerRecovery/Cancel',
+                request_serializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+                response_deserializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+                _registered_method=True)
+        self.GetOperation = channel.unary_unary(
+                '/takler_protocol.TaklerRecovery/GetOperation',
+                request_serializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+                response_deserializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+                _registered_method=True)
+
+
+class TaklerRecoveryServicer:
+    """Missing associated documentation comment in .proto file."""
+
+    def GetCapabilities(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def Inspect(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def Resolve(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def Confirm(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def Cancel(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetOperation(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+
+def add_TaklerRecoveryServicer_to_server(servicer, server):
+    rpc_method_handlers = {
+            'GetCapabilities': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetCapabilities,
+                    request_deserializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+                    response_serializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+            ),
+            'Inspect': grpc.unary_unary_rpc_method_handler(
+                    servicer.Inspect,
+                    request_deserializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+                    response_serializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+            ),
+            'Resolve': grpc.unary_unary_rpc_method_handler(
+                    servicer.Resolve,
+                    request_deserializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+                    response_serializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+            ),
+            'Confirm': grpc.unary_unary_rpc_method_handler(
+                    servicer.Confirm,
+                    request_deserializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+                    response_serializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+            ),
+            'Cancel': grpc.unary_unary_rpc_method_handler(
+                    servicer.Cancel,
+                    request_deserializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+                    response_serializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+            ),
+            'GetOperation': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetOperation,
+                    request_deserializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+                    response_serializer=takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+            ),
+    }
+    generic_handler = grpc.method_handlers_generic_handler(
+            'takler_protocol.TaklerRecovery', rpc_method_handlers)
+    server.add_generic_rpc_handlers((generic_handler,))
+    server.add_registered_method_handlers('takler_protocol.TaklerRecovery', rpc_method_handlers)
+
+
+ # This class is part of an EXPERIMENTAL API.
+class TaklerRecovery:
+    """Missing associated documentation comment in .proto file."""
+
+    @staticmethod
+    def GetCapabilities(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/takler_protocol.TaklerRecovery/GetCapabilities',
+            takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+            takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Inspect(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/takler_protocol.TaklerRecovery/Inspect',
+            takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+            takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Resolve(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/takler_protocol.TaklerRecovery/Resolve',
+            takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+            takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Confirm(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/takler_protocol.TaklerRecovery/Confirm',
+            takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+            takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Cancel(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/takler_protocol.TaklerRecovery/Cancel',
+            takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+            takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetOperation(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/takler_protocol.TaklerRecovery/GetOperation',
+            takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.SerializeToString,
+            takler_dot_server_dot_protocol_dot_takler__pb2.RecoveryDocumentPayload.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)

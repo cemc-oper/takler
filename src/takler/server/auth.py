@@ -83,6 +83,7 @@ __all__ = [
     "MIN_REDACTED_LENGTH",
     "PRIVILEGE_BY_METHOD",
     "QUERY_PRIVILEGE_BY_METHOD",
+    "RECOVERY_PRIVILEGE_BY_METHOD",
     "REDACTED",
     "SERVICE_METHOD_PREFIX",
     "STATUS_CODE_BY_REJECTION",
@@ -926,6 +927,7 @@ class PrivilegeLevel(enum.Enum):
 #: the privilege-table completeness test asserts against.
 SERVICE_METHOD_PREFIX: str = "/takler_protocol.TaklerServer/"
 QUERY_METHOD_PREFIX: str = "/takler_protocol.TaklerQuery/"
+RECOVERY_METHOD_PREFIX = "/takler_protocol.TaklerRecovery/"
 
 
 #: Privilege_Level of every RPC method the ``TaklerServer`` service declares,
@@ -1001,6 +1003,19 @@ QUERY_PRIVILEGE_BY_METHOD: Dict[str, PrivilegeLevel] = {
 }
 
 
+RECOVERY_PRIVILEGE_BY_METHOD = {
+    RECOVERY_METHOD_PREFIX + name: PrivilegeLevel.OPERATOR
+    for name in (
+        "GetCapabilities",
+        "Inspect",
+        "Resolve",
+        "Confirm",
+        "Cancel",
+        "GetOperation",
+    )
+}
+
+
 def privilege_for_method(
     method: str,
     table: Optional[Mapping[str, PrivilegeLevel]] = None,
@@ -1040,6 +1055,8 @@ def privilege_for_method(
         :attr:`PrivilegeLevel.OPERATOR` when ``method`` is not registered.
     """
     if table is None:
+        if method in RECOVERY_PRIVILEGE_BY_METHOD:
+            return RECOVERY_PRIVILEGE_BY_METHOD[method]
         if method in QUERY_PRIVILEGE_BY_METHOD:
             return QUERY_PRIVILEGE_BY_METHOD[method]
         table = PRIVILEGE_BY_METHOD

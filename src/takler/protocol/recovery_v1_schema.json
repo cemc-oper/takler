@@ -1,0 +1,745 @@
+{
+  "replies": {
+    "error": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "title": "Code",
+          "type": "string"
+        },
+        "flag": {
+          "title": "Flag",
+          "type": "integer"
+        },
+        "op": {
+          "const": "error",
+          "title": "Op",
+          "type": "string"
+        },
+        "operation": {
+          "pattern": "^([a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12})?$",
+          "title": "Operation",
+          "type": "string"
+        },
+        "version": {
+          "maximum": 1,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "flag",
+        "code",
+        "operation"
+      ],
+      "title": "Failure",
+      "type": "object"
+    },
+    "inventory": {
+      "$defs": {
+        "Item": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "",
+                "not_started",
+                "complete",
+                "abort",
+                "terminate"
+              ],
+              "title": "Action",
+              "type": "string"
+            },
+            "attempt": {
+              "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+              "title": "Attempt",
+              "type": "string"
+            },
+            "evidence": {
+              "pattern": "^([a-f0-9]{64})?$",
+              "title": "Evidence",
+              "type": "string"
+            },
+            "generation": {
+              "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+              "title": "Generation",
+              "type": "string"
+            },
+            "item": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Item",
+              "type": "string"
+            },
+            "path": {
+              "title": "Path",
+              "type": "string"
+            },
+            "reason": {
+              "pattern": "^[a-z][a-z0-9_]{0,63}$",
+              "title": "Reason",
+              "type": "string"
+            },
+            "state": {
+              "enum": [
+                "absent",
+                "unknown",
+                "queued",
+                "active",
+                "submitted",
+                "aborted",
+                "complete",
+                "unverified"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "path",
+            "generation",
+            "attempt",
+            "state",
+            "reason",
+            "evidence",
+            "action"
+          ],
+          "title": "Item",
+          "type": "object"
+        },
+        "Selection": {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "primary",
+                "primary_absent",
+                "primary_invalid",
+                "primary_mismatch"
+              ],
+              "title": "Reason",
+              "type": "string"
+            },
+            "saved_at": {
+              "title": "Saved At",
+              "type": "string"
+            },
+            "sha256": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Sha256",
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "primary",
+                "backup"
+              ],
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "reason",
+            "sha256",
+            "saved_at"
+          ],
+          "title": "Selection",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "approved": {
+          "title": "Approved",
+          "type": "boolean"
+        },
+        "earliest": {
+          "pattern": "^([a-f0-9]{64})?$",
+          "title": "Earliest",
+          "type": "string"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/Item"
+          },
+          "maxItems": 256,
+          "title": "Entries",
+          "type": "array"
+        },
+        "evidence": {
+          "pattern": "^([a-f0-9]{64})?$",
+          "title": "Evidence",
+          "type": "string"
+        },
+        "first": {
+          "maximum": 1,
+          "minimum": 1,
+          "title": "First",
+          "type": "integer"
+        },
+        "issues": {
+          "items": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Issues",
+          "type": "array"
+        },
+        "manifest": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Manifest",
+          "type": "string"
+        },
+        "next_cursor": {
+          "pattern": "^[a-zA-Z0-9_.-]{0,192}$",
+          "title": "Next Cursor",
+          "type": "string"
+        },
+        "offset": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "op": {
+          "const": "inventory",
+          "title": "Op",
+          "type": "string"
+        },
+        "revision": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Revision",
+          "type": "string"
+        },
+        "scope": {
+          "pattern": "^([a-f0-9]{64})?$",
+          "title": "Scope",
+          "type": "string"
+        },
+        "selected": {
+          "$ref": "#/$defs/Selection"
+        },
+        "session": {
+          "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "title": "Session",
+          "type": "string"
+        },
+        "through": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Through",
+          "type": "integer"
+        },
+        "total": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        },
+        "unresolved": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Unresolved",
+          "type": "integer"
+        },
+        "version": {
+          "maximum": 1,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "session",
+        "revision",
+        "manifest",
+        "evidence",
+        "selected",
+        "scope",
+        "earliest",
+        "first",
+        "through",
+        "approved",
+        "unresolved",
+        "issues",
+        "total",
+        "offset",
+        "entries",
+        "next_cursor"
+      ],
+      "title": "Inventory",
+      "type": "object"
+    },
+    "result": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "enum": [
+            "none",
+            "not_sent",
+            "unknown",
+            "accepted",
+            "rejected",
+            "not_started",
+            "exited",
+            "terminated"
+          ],
+          "title": "Backend",
+          "type": "string"
+        },
+        "code": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "title": "Code",
+          "type": "string"
+        },
+        "flag": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Flag",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "resolve",
+            "confirm",
+            "cancel"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "op": {
+          "const": "result",
+          "title": "Op",
+          "type": "string"
+        },
+        "operation": {
+          "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "title": "Operation",
+          "type": "string"
+        },
+        "phase": {
+          "enum": [
+            "pending",
+            "resolved",
+            "approved",
+            "registered",
+            "unknown",
+            "accepted",
+            "rejected",
+            "settled",
+            "conflict"
+          ],
+          "title": "Phase",
+          "type": "string"
+        },
+        "session": {
+          "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "title": "Session",
+          "type": "string"
+        },
+        "snapshot": {
+          "pattern": "^([a-f0-9]{64})?$",
+          "title": "Snapshot",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "",
+            "held",
+            "unknown",
+            "queued",
+            "active",
+            "submitted",
+            "aborted",
+            "complete",
+            "absent"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "verified": {
+          "title": "Verified",
+          "type": "boolean"
+        },
+        "version": {
+          "maximum": 1,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "session",
+        "operation",
+        "kind",
+        "flag",
+        "phase",
+        "backend",
+        "state",
+        "verified",
+        "snapshot",
+        "code"
+      ],
+      "title": "Result",
+      "type": "object"
+    },
+    "supported": {
+      "additionalProperties": false,
+      "properties": {
+        "access": {
+          "enum": [
+            "disabled",
+            "operator",
+            "local"
+          ],
+          "title": "Access",
+          "type": "string"
+        },
+        "backend": {
+          "enum": [
+            "none",
+            "local"
+          ],
+          "title": "Backend",
+          "type": "string"
+        },
+        "instance": {
+          "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "title": "Instance",
+          "type": "string"
+        },
+        "op": {
+          "const": "supported",
+          "title": "Op",
+          "type": "string"
+        },
+        "operations": {
+          "items": {
+            "enum": [
+              "capabilities",
+              "inspect",
+              "resolve",
+              "confirm",
+              "operation",
+              "cancel"
+            ],
+            "type": "string"
+          },
+          "title": "Operations",
+          "type": "array"
+        },
+        "page_bytes": {
+          "maximum": 262144,
+          "minimum": 1,
+          "title": "Page Bytes",
+          "type": "integer"
+        },
+        "page_items": {
+          "maximum": 256,
+          "minimum": 1,
+          "title": "Page Items",
+          "type": "integer"
+        },
+        "request_bytes": {
+          "maximum": 16384,
+          "minimum": 1,
+          "title": "Request Bytes",
+          "type": "integer"
+        },
+        "version": {
+          "maximum": 1,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "instance",
+        "operations",
+        "access",
+        "backend",
+        "request_bytes",
+        "page_bytes",
+        "page_items"
+      ],
+      "title": "Supported",
+      "type": "object"
+    }
+  },
+  "requests": {
+    "cancel": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt": {
+          "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "title": "Attempt",
+          "type": "string"
+        },
+        "generation": {
+          "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "title": "Generation",
+          "type": "string"
+        },
+        "instance": {
+          "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "title": "Instance",
+          "type": "string"
+        },
+        "op": {
+          "const": "cancel",
+          "title": "Op",
+          "type": "string"
+        },
+        "operation": {
+          "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "title": "Operation",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "version": {
+          "maximum": 1,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "instance",
+        "generation",
+        "attempt",
+        "operation",
+        "path",
+        "reason"
+      ],
+      "title": "Cancel",
+      "type": "object"
+    },
+    "capabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "capabilities",
+          "title": "Op",
+          "type": "string"
+        },
+        "version": {
+          "maximum": 1,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        },
+        "versions": {
+          "items": {
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Versions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "versions"
+      ],
+      "title": "Capabilities",
+      "type": "object"
+    },
+    "confirm": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Evidence",
+          "type": "string"
+        },
+        "manifest": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Manifest",
+          "type": "string"
+        },
+        "op": {
+          "const": "confirm",
+          "title": "Op",
+          "type": "string"
+        },
+        "operation": {
+          "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "title": "Operation",
+          "type": "string"
+        },
+        "revision": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Revision",
+          "type": "string"
+        },
+        "session": {
+          "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "title": "Session",
+          "type": "string"
+        },
+        "version": {
+          "maximum": 1,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "session",
+        "revision",
+        "operation",
+        "op",
+        "manifest",
+        "evidence"
+      ],
+      "title": "Confirm",
+      "type": "object"
+    },
+    "inspect": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "default": "",
+          "pattern": "^[a-zA-Z0-9_.-]{0,192}$",
+          "title": "Cursor",
+          "type": "string"
+        },
+        "op": {
+          "const": "inspect",
+          "title": "Op",
+          "type": "string"
+        },
+        "version": {
+          "maximum": 1,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "op"
+      ],
+      "title": "Inspect",
+      "type": "object"
+    },
+    "operation": {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "operation",
+          "title": "Op",
+          "type": "string"
+        },
+        "operation": {
+          "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "title": "Operation",
+          "type": "string"
+        },
+        "version": {
+          "maximum": 1,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "op",
+        "operation"
+      ],
+      "title": "GetOperation",
+      "type": "object"
+    },
+    "resolve": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "not_started",
+            "complete",
+            "abort",
+            "terminate"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "item": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Item",
+          "type": "string"
+        },
+        "op": {
+          "const": "resolve",
+          "title": "Op",
+          "type": "string"
+        },
+        "operation": {
+          "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "title": "Operation",
+          "type": "string"
+        },
+        "proof": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Proof",
+          "type": "string"
+        },
+        "revision": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Revision",
+          "type": "string"
+        },
+        "session": {
+          "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+          "title": "Session",
+          "type": "string"
+        },
+        "version": {
+          "maximum": 1,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "session",
+        "revision",
+        "operation",
+        "op",
+        "item",
+        "proof",
+        "action"
+      ],
+      "title": "Resolve",
+      "type": "object"
+    }
+  }
+}

@@ -237,3 +237,18 @@ service TaklerQuery {
   // Independent, versioned monitor documents. Existing v1 responses stay unchanged.
   rpc Monitor(QueryDocumentPayload) returns (QueryDocumentPayload) {}
 }
+
+// Recovery v1 uses the same bounded strict UTF-8 JSON on both transports.
+// This separate service preserves the legacy command and query method tables.
+message RecoveryDocumentPayload {
+  bytes json = 1;
+}
+
+service TaklerRecovery {
+  rpc GetCapabilities(RecoveryDocumentPayload) returns (RecoveryDocumentPayload) {}
+  rpc Inspect(RecoveryDocumentPayload) returns (RecoveryDocumentPayload) {}
+  rpc Resolve(RecoveryDocumentPayload) returns (RecoveryDocumentPayload) {}
+  rpc Confirm(RecoveryDocumentPayload) returns (RecoveryDocumentPayload) {}
+  rpc Cancel(RecoveryDocumentPayload) returns (RecoveryDocumentPayload) {}
+  rpc GetOperation(RecoveryDocumentPayload) returns (RecoveryDocumentPayload) {}
+}
