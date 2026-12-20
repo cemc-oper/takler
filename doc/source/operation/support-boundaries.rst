@@ -79,7 +79,7 @@ late/repeat_day明确报错；orvix按约定解析脚本和默认info sidecar。
 * :doc:`/guide/results` 的预检只覆盖报告内已检查的输入。等待只判断指定的
   必需任务和出口，观察超时不会终止任务，服务端完成依据还需与业务产物核对。
 * checkpoint恢复默认halted。先查 ``server-status``、在途身份和外部作业，
-  再决定是否 ``server-resume``。保存故障暂停只能在成功保存后清除，人工和
+  按 :doc:`reconciliation` 核准后再执行 ``server-resume``。保存故障暂停只能在成功保存后清除，人工和
   recovery暂停不会随保存成功自动解除，见 :doc:`checkpoint`。
 * 写命令成功仅表示内存生效；客户端不自动重试写操作。响应丢失要查询核实，
   attempt不是通用幂等键。checkpoint是恢复唯一来源，无WAL、数据库日志重放

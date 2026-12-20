@@ -83,7 +83,7 @@ def _receipt(row: dict, boot: str) -> Execution:
         and len(path.split("/")) >= 3
         and all(p not in ("", ".", "..") for p in path.split("/")[1:])
         and path.isprintable()
-        and "\\" not in path
+        and not any(c in path for c in "\\*?[]:")
     )
     for key in ("ticket", "generation", "attempt"):
         require(str(UUID(row[key])) == row[key], "invalid_identity")

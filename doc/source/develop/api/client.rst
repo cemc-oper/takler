@@ -50,6 +50,18 @@ extra 提供（ M3 任务 8 ）。命令方法只收发
    takler.client.transport.build_credential_pairs
    takler.client.transport.build_client_transport
 
+恢复操作
+--------
+
+通过 ``TaklerServiceClient.recovery`` 先查询服务能力，再读取清单、
+处置单项差异、核准或查询历史结果。每次调用独立打开和关闭传输，
+无自动重发。超时后用原请求编号查询，见 :doc:`/operation/reconciliation`。
+
+.. autosummary::
+   :toctree: generated
+
+   takler.client.recovery.RecoveryClient
+
 完整监控
 --------
 

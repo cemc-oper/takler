@@ -398,6 +398,48 @@ def begin(
 # Query command --------------------------------------------------------
 
 
+@app.command("recovery")
+def recovery(
+    name: str = typer.Argument(
+        ..., help="capabilities, inspect, resolve, confirm or operation"
+    ),
+    host: str = typer.Option(None, help=HOST_HELP_STRING),
+    port: str = typer.Option(None, help=PORT_HELP_STRING),
+    cursor: Optional[str] = typer.Option(None),
+    session: Optional[str] = typer.Option(None),
+    revision: Optional[str] = typer.Option(None),
+    operation: Optional[str] = typer.Option(
+        None, help="Request UUID. Generated before writing when omitted."
+    ),
+    item: Optional[str] = typer.Option(None),
+    action: Optional[str] = typer.Option(None),
+    proof: Optional[str] = typer.Option(None),
+    manifest: Optional[str] = typer.Option(None),
+    evidence: Optional[str] = typer.Option(None),
+):
+    """Inspect or reconcile one protected recovery session. Emit one JSON reply."""
+    fields = dict(
+        cursor=cursor,
+        session=session,
+        revision=revision,
+        operation=operation,
+        item=item,
+        action=action,
+        proof=proof,
+        manifest=manifest,
+        evidence=evidence,
+    )
+
+    def send(client):
+        reply = client.recovery.call(
+            name, **{k: v for k, v in fields.items() if v is not None}
+        )
+        typer.echo(reply.model_dump_json())
+        return reply
+
+    _run_client_command(host, port, send)
+
+
 @app.command("server-status")
 def server_status(
     host: str = typer.Option(None, help=HOST_HELP_STRING),
@@ -421,7 +463,7 @@ def server_resume(
     host: str = typer.Option(None, help=HOST_HELP_STRING),
     port: str = typer.Option(None, help=PORT_HELP_STRING),
 ):
-    """[control] Remove manual and recovery halt causes."""
+    """[control] Resume after operator approval and a fresh recovery check."""
     _run_client_command(host, port, lambda client: client.server_resume())
 
 

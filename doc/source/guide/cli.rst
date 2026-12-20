@@ -354,9 +354,29 @@ parameter 缺省不显示；显式启用时对所选节点实时读取详情，
 Python 与 Go 客户端均提供。三个命令接受 ``--host``、``--port``，
 返回服务状态、原因、halt causes、最近成功保存时间及恢复摘要。保存失败时
 ``message`` 给出安全故障类别。查询需要 operator 凭据；halt 增加
-``manual`` 原因，resume 清除 ``manual`` 和 ``recovery`` 原因。
+``manual`` 原因。恢复保护期间应先用 ``takler-client-py recovery inspect``
+读取差异并核准，见 :doc:`/operation/reconciliation`。此时只有获授权且
+通过复查的 resume 才能清除 ``manual`` 和 ``recovery`` 原因。
 若仍有 ``checkpoint_failure``，resume 返回 ``server_halted`` (33)，退出码为 1。
 写操作仅调用一次，响应丢失后应先查询状态。成功只表示内存状态已改变。
+
+``recovery``
+~~~~~~~~~~~~
+
+::
+
+    takler-client-py recovery capabilities
+    takler-client-py recovery inspect [--cursor CURSOR]
+    takler-client-py recovery resolve --session UUID --revision HASH --item HASH
+        --action ACTION --proof HASH [--operation UUID]
+    takler-client-py recovery confirm --session UUID --revision HASH --manifest HASH
+        --evidence HASH [--operation UUID]
+    takler-client-py recovery operation --operation UUID
+
+命令接受 ``--host`` 与 ``--port``。先确认目标支持所需操作，逐页核对到
+``next_cursor`` 为空。处置时传单项的证据，核准时传全量清单的证据。
+使用独立请求编号，响应丢失后按原编号查询。成功核准仍保持暂停。
+操作顺序与本地接口见 :doc:`/operation/reconciliation`。
 
 两个客户端的差异
 ----------------

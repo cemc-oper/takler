@@ -350,6 +350,13 @@ class TaklerServer:
         )
         self.scheduler.checkpoint_manager = self.checkpoint_manager
         self.checkpoint_manager.query_scheduler = self.scheduler
+        from .recovery.service import RecoveryService
+
+        self.recovery = RecoveryService(
+            self.checkpoint_manager, self.auth_gate, self.audit_logger
+        )
+        self.scheduler.recovery_service = self.recovery
+        self.scheduler.recovery_authority = self.recovery.remote_authority
 
     @property
     def security_settings(self) -> "Optional[SecuritySettings]":
@@ -877,6 +884,7 @@ class TaklerServer:
         if self._network_tasks:
             await asyncio.gather(*self._network_tasks, return_exceptions=True)
             self._network_tasks.clear()
+        await self.recovery.drain()
         await self.scheduler.stop()
         self.scheduler.query_service.close()
         # Cancels the periodic task and reports the final write outcome.

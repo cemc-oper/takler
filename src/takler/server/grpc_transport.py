@@ -168,6 +168,12 @@ class GrpcTransport(
         self.grpc_server = grpc.aio.server(interceptors=self.interceptors)
         takler_pb2_grpc.add_TaklerServerServicer_to_server(self, self.grpc_server)
         takler_pb2_grpc.add_TaklerQueryServicer_to_server(self, self.grpc_server)
+        if service := getattr(self.scheduler, "recovery_service", None):
+            from .recovery.grpc import RecoveryRPC
+
+            takler_pb2_grpc.add_TaklerRecoveryServicer_to_server(
+                RecoveryRPC(service), self.grpc_server
+            )
         if self.server_credentials is None:
             bound_port = self.grpc_server.add_insecure_port(self.listen_address)
         else:

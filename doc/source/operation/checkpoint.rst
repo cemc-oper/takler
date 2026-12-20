@@ -51,7 +51,7 @@ aborted 任务的口令不持久化；它们已终结，child 上报由身份门
 ``server_state`` 则恢复为服务运行状态，其 ``status`` 是独立于节点
 状态的 ``running`` 或 ``halted`` ，并带安全的原因摘要与暂停原因集合。
 恢复启动会额外加入 ``recovery`` 暂停原因；即使快照记录为 running，
-服务开放时也为 halted，需人工核实后使用 ``server-resume``。
+服务开放时也为 halted，需核对外部作业、核准当前清单后使用 ``server-resume``。
 
 原子写与备份文件
 ----------------
@@ -126,8 +126,9 @@ CheckpointManager时仍有兼容捕获路径，不应套用在线后台路径的
 ------------
 
 恢复在 ``takler-server`` 启动流程中位于安全校验之后、调度器启动之前，
-因此第一次依赖求解看到的就是恢复后的节点树。主、备文件都不存在时
-是新建服务，以 running 状态启动；任一文件存在则进入恢复模式。
+因此第一次依赖求解看到的就是恢复后的节点树。主、备文件及处置记录
+均不存在时，只有未要求恢复的新建服务才能以 running 状态启动。
+指定 ``--expect-recovery`` 或 ``--checkpoint-sha256`` 后缺文件会启动失败。
 
 恢复模式依次尝试 **检查点文件 → 备份文件** ：
 
@@ -158,31 +159,14 @@ attempt 时为 ``null``；RID 未知时也为 ``null``。TUI 信息页将其显�
 ``none`` / ``unknown``，底栏在选中任何节点时都显示独立的服务状态。
 文件引用只在查询权限允许且未被参数脱敏规则遮蔽时展示。
 
-下面以 Go 客户端和 ``/forecast/run`` 为例；Python 客户端可把
-``takler_client`` 换成 ``takler-client-py``，命令含义相同：
+先用 ``takler-client-py server-status`` 和 ``takler-client-py show --show-all``
+查看状态。恢复可能选用较早的备份，不应把 ``queued`` 当作从未提交。
+恢复保护期间不能使用 ``force`` 或 ``requeue`` 修正任务。保留原作业的
+上报通道，凭据与尝试均须匹配，见 :doc:`/operation/zombie`。
 
-.. code-block:: bash
-
-    takler_client server-status
-    takler_client show --show-all
-    # 对照调度系统中的 RID、job/jobout、orvix 信息和服务日志，人工确认外部作业结果
-    takler_client force complete /forecast/run   # 仅在已确认完成时
-    # 或：takler_client requeue /forecast/run    # 仅在确认旧作业不会再产生副作用时
-    takler_client show --show-all
-    takler_client server-resume
-    takler_client server-status
-
-``force`` 与 ``requeue`` 是针对已核实任务的**择一**修正，不会取消外部
-作业，也不会凭未知 attempt 或 RID 自动收养作业。旧 attempt 的 child
-上报由身份与状态检查拒绝，不会改写修正后的新实例；见
-:doc:`/operation/zombie`。恢复可能选用备用快照，快照之外的已提交或已完成
-执行可能未被记录，因此要逐项核实，不应把 ``queued`` 当作从未提交。
-
-每条控制命令只发送一次，收到成功仅表明服务内存状态已改变。批量命令
-可能部分成功；响应丢失时结果未知，应重新查询状态和外部作业后再决定
-下一步，不要盲目重发。``server-resume`` 清除 ``recovery`` / ``manual``
-暂停原因；若 ``checkpoint_failure`` 尚在，会返回 ``server_halted`` (33)，
-需先修复保存故障并等一次成功快照，再查询、继续调度。
+按 :doc:`reconciliation` 的步骤读取完整清单、处置可核实的差异并核准。
+缺少依据、核准过期或保存失败时 ``server-resume`` 返回 33，保留暂停。
+写命令丢失回复时先查操作编号和当前状态，不要盲目重发。
 
 根级属性恢复
 ~~~~~~~~~~~~

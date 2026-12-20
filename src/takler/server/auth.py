@@ -114,14 +114,18 @@ logger = get_logger("server.auth")
 #: (Requirements 7.1, 7.2).
 COMMENT_PREFIX: str = "#"
 
-#: Content fingerprint of a credential file: ``(st_mtime_ns, st_size)``.
+#: File identity, change time, modification time and size of a credential file.
 #:
 #: Nanosecond precision rather than :attr:`os.stat_result.st_mtime`: second
 #: precision would miss two edits landing within the same second, which is
 #: exactly what happens when a rotation script appends a secret and then
 #: removes the old one. The size is compared alongside it because it is free
 #: and catches a same-timestamp edit that changes the length.
-Fingerprint = Tuple[int, int]
+Fingerprint = Tuple[int, int, int, int, int]
+
+
+def _fingerprint(meta) -> Fingerprint:
+    return (meta.st_dev, meta.st_ino, meta.st_ctime_ns, meta.st_mtime_ns, meta.st_size)
 
 
 def _is_blank(value: Optional[str]) -> bool:
@@ -346,7 +350,7 @@ class _CredentialFile:
         except OSError as exc:
             return self._failure(exc)
 
-        fingerprint: Fingerprint = (stat_result.st_mtime_ns, stat_result.st_size)
+        fingerprint = _fingerprint(stat_result)
         if fingerprint == self._fingerprint:
             return CredentialFileContent(configured=True, values=self._values)
 
@@ -475,6 +479,21 @@ class CredentialStore:
     def whitelist_file(self) -> Optional[Path]:
         """The configured Operator_Whitelist_File path, or ``None``."""
         return self._whitelist.path
+
+    @property
+    def loaded_policy(self):
+        """Non-secret revision of the last operator check, safe on the writer."""
+        return self._secret._fingerprint, self._whitelist._fingerprint
+
+    def policy_matches(self, revision) -> bool:
+        """Recheck the files off the writer without retaining a caller's secret."""
+        try:
+            return revision == tuple(
+                _fingerprint(os.stat(path)) if path else None
+                for path in (self.secret_file, self.whitelist_file)
+            )
+        except OSError:
+            return False
 
     def read_secret_set(self) -> CredentialFileContent:
         """Return the current Operator_Secret_Set.

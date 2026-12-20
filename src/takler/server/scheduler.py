@@ -100,6 +100,7 @@ class Scheduler:
         self.restore_summary: Optional[dict] = None
         self.checkpoint_manager = None
         self.recovery_authority = None
+        self.recovery_service = None
         from takler.serialization.version import VersionStore
 
         self.version_store = VersionStore(

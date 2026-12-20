@@ -385,6 +385,48 @@ def create_app(
                     reset_call_credentials(token)
         return Response(_query_wire_bytes(reply), media_type="application/json")
 
+    @app.post(API_PREFIX + "/recovery/{name}")
+    async def recovery(request: Request, name: str):
+        from takler.protocol import recovery_v1 as wire
+        from .auth import RECOVERY_METHOD_PREFIX
+
+        service = getattr(handlers.scheduler, "recovery_service", None)
+        if service is None or name not in wire.METHODS:
+            raise HTTPException(status_code=404)
+        method = RECOVERY_METHOD_PREFIX + wire.METHODS[name]
+        peer = _peer_of(request)
+        outcome = gate.authorize(method, request.headers.items(), peer=peer)
+        if outcome.rejection is not None:
+            detail = gate.refuse(method, outcome.credentials, outcome.rejection)
+            raise HTTPException(
+                status_code=HTTP_STATUS_BY_REJECTION[outcome.rejection], detail=detail
+            )
+        token = set_call_credentials(outcome.credentials or CallCredentials.empty())
+        try:
+            valid_type = is_json_content_type(request.headers.get("content-type", ""))
+            raw = bytearray()
+            if valid_type:
+                async for part in request.stream():
+                    raw.extend(part[: wire.MAX_REQUEST + 1 - len(raw)])
+                    if len(raw) > wire.MAX_REQUEST:
+                        break
+            reply = await service.dispatch(bytes(raw), name, peer)
+            status = 200
+            if not valid_type:
+                status = 415
+            elif isinstance(reply, wire.Failure):
+                status = {
+                    "invalid_request": 400,
+                    "unsupported_version": 400,
+                    "oversize": 413,
+                    "forbidden": 403,
+                }.get(reply.code, 200)
+            return Response(
+                wire.encode(reply), status_code=status, media_type="application/json"
+            )
+        finally:
+            reset_call_credentials(token)
+
     @app.post(API_PREFIX + "/query/monitor")
     async def monitor(request: Request):
         return await run_query(request, "Monitor", "monitor")

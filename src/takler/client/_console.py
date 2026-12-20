@@ -95,7 +95,7 @@ def _check_response(response: Any, exit_type) -> Any:
     if flag == SUCCESS:
         return response
 
-    message = getattr(response, "message", "")
+    message = getattr(response, "message", getattr(response, "code", ""))
     hint = {
         10: "Check the node path in a fresh snapshot.",
         14: "Check the current flow state before retrying.",

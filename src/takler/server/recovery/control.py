@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -24,6 +25,13 @@ class Authority:
 
     principal: str
     allowed: Callable[[], bool]
+    policy: str = ""
+    current: Callable[[], bool] | None = None
+
+    async def refresh(self):
+        if self.current is not None:
+            require(await asyncio.to_thread(self.current), "forbidden")
+        self.check()
 
     @property
     def owner(self):
@@ -112,7 +120,9 @@ class RecoveryControl:
 
     def observe(self, manifest: Manifest) -> bool:
         """Approval is volatile and cannot become valid again after an observed change."""
-        if self._approval is None:
+        if self._approval is None or "source_busy" in manifest.issues:
+            # A competing read produced no new observation. Never advertise
+            # approval on this page, or revoke it just because another reader ran.
             return False
         op, auth = self._approval
         if (
@@ -125,6 +135,11 @@ class RecoveryControl:
             self._approval = None
             return False
         return True
+
+    async def _history(self, auth):
+        history = await self.manager.receipt_history()
+        await auth.refresh()
+        return history
 
     def _clear_view(self, auth, session, history, revision):
         view = self._view(auth, session, history, revision)
@@ -154,7 +169,7 @@ class RecoveryControl:
         if old := self._prior(auth, session, operation, request):
             return old
         with self._claim():
-            history = await m.receipt_history()
+            history = await self._history(auth)
             async with scheduler.query_state_lock:
                 view = self._clear_view(auth, session, history, revision)
                 require(
@@ -175,12 +190,12 @@ class RecoveryControl:
                 )
                 ledger = m.ledger
             await ledger.persist(op, history=history, manifest=view)
-            history = await m.receipt_history()
+            history = await self._history(auth)
             async with scheduler.query_state_lock:
                 self._clear_view(auth, session, history, revision)
             snapshot = await m.publish_reconciled()
             require(snapshot, "checkpoint_failed")
-            history = await m.receipt_history()
+            history = await self._history(auth)
             async with scheduler.query_state_lock:
                 view = self._clear_view(auth, session, history, revision)
                 op = op.model_copy(
@@ -192,7 +207,7 @@ class RecoveryControl:
                     )
                 )
             await ledger.persist(op, history=history, manifest=view)
-            history = await m.receipt_history()
+            history = await self._history(auth)
             async with scheduler.query_state_lock:
                 self._clear_view(auth, session, history, revision)
                 self._approval = (op, auth)
@@ -208,7 +223,8 @@ class RecoveryControl:
             require(approval is not None and not self._busy, "approval_required")
             op, approver = approval
             with self._claim():
-                history = await m.receipt_history()
+                history = await self._history(auth)
+                await approver.refresh()
                 async with scheduler.query_state_lock:
                     require(self._approval is approval, "approval_expired")
                     approver.check()
@@ -249,7 +265,7 @@ class RecoveryControl:
         if old := self._prior(auth, session, operation, request):
             return old
         with self._claim():
-            history = await m.receipt_history()
+            history = await self._history(auth)
             async with scheduler.query_state_lock:
                 view = self._view(auth, session, history, revision)
                 entry = _entry(view, item)
@@ -276,7 +292,7 @@ class RecoveryControl:
             await ledger.persist(op, history=history, manifest=view)
             # Any child report, source change or loss of authority while the
             # intent was being fsynced must invalidate the pending mutation.
-            history = await m.receipt_history()
+            history = await self._history(auth)
             async with scheduler.query_state_lock:
                 self._view(auth, session, history, revision)
                 scheduler._begin_write()
@@ -291,7 +307,7 @@ class RecoveryControl:
 
             snapshot = await m.publish_reconciled()
             require(snapshot, "checkpoint_failed")
-            latest = await m.receipt_history()
+            latest = await self._history(auth)
             async with scheduler.query_state_lock:
                 final = self._view(
                     auth, session, latest, after.revision, verified=verified

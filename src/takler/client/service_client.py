@@ -58,6 +58,7 @@ if TYPE_CHECKING:
     from takler.server.connect_config import ConnectConfig
     from takler.client.query_client import QueryClient, QuerySnapshot
     from takler.client.monitor import MonitorSession
+    from takler.client.recovery import RecoveryClient
 
 __all__ = [
     "SSL_TARGET_NAME_OVERRIDE_OPTION",
@@ -203,6 +204,13 @@ class TaklerServiceClient:
             max_rebuilds=max_rebuilds,
             on_update=on_update,
         ).open()
+
+    @cached_property
+    def recovery(self) -> RecoveryClient:
+        """Use the separate versioned operator service with no automatic retries."""
+        from takler.client.recovery import RecoveryClient
+
+        return RecoveryClient(self.transport)
 
     @cached_property
     def query_client(self) -> QueryClient:

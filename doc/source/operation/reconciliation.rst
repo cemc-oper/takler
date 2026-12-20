@@ -203,3 +203,75 @@ Complete 和 Abort 仍会更新父节点并归还资源，之后的重复上报�
 变动、失去授权、保存故障和重启都会让原核准失效。修复存储并确认成功
 保存后重新核对，用新编号核准。只读查询和无相关变化的周期保存不会
 单独使核准过期。检查首次派生时应能看到已核实的在途作业仍持有原名额。
+
+操作入口
+--------
+
+启用认证后，gRPC 的 ``TaklerRecovery`` 和 HTTP 的 ``POST /v1/recovery/``
+子路径都要求 operator 身份。按 :doc:`connect-config` 配置服务和客户端，
+网络部署同时启用 TLS。作业口令不能替代 operator 密钥。为审计记录
+配置私有文件。记录包含请求者、会话、操作和证据引用及结果，不写入口令、
+脚本、原始收据或取消原因正文。凭据轮换后重新读取清单和核准。
+
+.. code-block:: bash
+
+    takler-client-py recovery capabilities
+    takler-client-py recovery inspect
+    takler-client-py recovery inspect --cursor "$NEXT_CURSOR"
+    takler-client-py recovery resolve --session "$SESSION" --revision "$REVISION" \
+        --item "$ITEM" --action "$ACTION" --proof "$PROOF" --operation "$REQUEST"
+    takler-client-py recovery operation --operation "$REQUEST"
+    takler-client-py recovery inspect
+    takler-client-py recovery confirm --session "$SESSION" --revision "$REVISION" \
+        --manifest "$MANIFEST" --evidence "$EVIDENCE" --operation "$APPROVAL"
+    takler-client-py recovery inspect
+    takler-client-py server-resume
+    takler-client-py server-status
+
+#. 检查 ``access`` 和 ``operations``。服务缺少能力时停止，不退回旧命令。
+   每个写操作使用单独的 UUID，发送前记下。省略时客户端会生成编号，
+   响应丢失时用错误信息中的 ``operation`` 查询。没有可靠记录时维持暂停。
+#. 首页不传游标。仅在 ``next_cursor`` 非空时请求下一页。每页至多
+   256 项、256 KiB，游标有效期从首次查询起 60 秒。核对页偏移、总数、
+   会话和修订。中途失效须重新读取整份清单。检查文件来源、最早边界、
+   ``issues`` 和 ``unresolved``。不能用空页或部分清单确认。
+#. 仅对已核实且提供动作的单项使用 ``resolve``。把 ``entries`` 中的
+   ``item``、``action``、``evidence`` 分别传给 ``--item``、``--action``、
+   ``--proof``。每次处置后重新读取所有页。无需处置时省略此步。
+#. 未决数为零后，取最新顶层字段 ``session``、``revision``、``manifest``、
+   ``evidence`` 进行 ``confirm``。检查 ``verified`` 和新清单的 ``approved``，
+   最后单独恢复并查状态。请求体最大 16 KiB。命令只输出一份 JSON。
+   业务拒绝退出 1，损坏回复或内部错误退出 3，无法取得回复退出 4。
+
+Python 使用 ``TaklerServiceClient(...).recovery`` 的 ``capabilities()``、
+``inspect(cursor="")``、``resolve(...)``、``confirm(...)`` 和
+``operation(request_id)``。写操作的最近编号保存在 ``last_operation``。
+未启用认证时，远程只公布能力。只有持有嵌入式服务对象的可信宿主可用
+``await server.recovery.local(document)`` 和
+``await server.recovery.resume_local()``，前者接收
+``takler.protocol.recovery_v1`` 请求模型。宿主入口按进程用户审计，
+同样要求可信来源、完整核对与可靠保存。普通网络请求无法选择这个入口。
+
+只读交接检查
+------------
+
+先停止源端派生，保全退出记录和最终保存结果。复制主备、处置文件对及
+独立收据到属主独占的目录，文件权限设为 0600。使用隔离副本运行检查。
+以下命令以原生接口 10 回退到 9 为例，升级时交换两个接口号。
+``TARGET_BUILD`` 是已核实目标配套清单的 SHA-256。检查只绑定给定的
+构建标识，安装包、实际加载的接口与该标识须另行核对。
+只有独立核实源端停止和最终保存成功后才传入两个对应的开关。
+
+.. code-block:: bash
+
+    python -m takler.server.recovery.handoff --checkpoint "$COPY/state" \
+        --receipt-file "$COPY/receipts" --submitter "$SUBMITTER" --scope "$SCOPE" \
+        --source-api 10 --target-api 9 --target-build "$TARGET_BUILD" \
+        --source-stopped --final-saved
+
+``blocked`` 退出 3，禁止交接。``protected_only`` 退出 1，仅允许新版在保护下
+核查，不授予提交权。``eligible`` 退出 0，表示所检查输入满足交接前提。
+检查不会启动或授权目标。保持提交方隔离，对原件重新执行并加上
+``--expected "$REVISION"``，使用上次返回的 ``revision``。文件、收据、
+进程事实、版本或提交权变化时停止交接并重新核对。原生接口 9 不认识
+新的处置记录，未经此检查直接启动旧程序无法获得保护。
