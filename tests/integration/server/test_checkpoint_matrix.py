@@ -55,3 +55,43 @@ def test_isolated_pair_and_tamper(tmp_path, kind, policy):
     primary.write_bytes((dest / "state.check.b").read_bytes())
     outcome = run(probe, "primary", source, dest, bad, success=False)
     assert "AssertionError" in outcome.stderr and not bad.exists()
+
+
+@pytest.mark.parametrize(
+    "selection", [(), ("--validation", "python"), ("--validation", "reuse")]
+)
+def test_installed_checkpoint_policy(selection):
+    from hashlib import sha256
+    import takler
+    from takler_core_native import takler_core_native as core
+
+    result = json.loads(run("checkpoint_policy.py", *selection).stdout)
+    assert Path(result["service"]) == Path(takler.__file__).resolve()
+    binary = Path(core.__file__).resolve()
+    assert result["native"] == str(binary) and result["api"] == core.SERVICE_API
+    assert result["binary"] == sha256(binary.read_bytes()).hexdigest()
+    rows = result["paths"]
+    assert [row["kind"] for row in rows] == ["T1", "T2", "T3"]
+    for row in rows:
+        builtin = row["kind"] == "T1"
+        option = selection[-1] if selection else "default"
+        expect = "reuse" if builtin and option == "reuse" else "python"
+        assert row["requested"] == option
+        assert row["validation"] == row["shutdown"] == expect
+        assert row["reused"] + row["validated"] == 12
+        assert (row["reused"] > 0) == (expect == "reuse")
+        assert row["worker"] == ("process" if builtin else "thread")
+
+
+def test_no_unverified_policy_or_unchecked_diagnostic():
+    result = run("checkpoint_policy.py", "--validation", "other", success=False)
+    assert result.returncode == 2 and not result.stdout
+    optimized = subprocess.run(
+        [sys.executable, "-IBO", SCRIPTS / "checkpoint_policy.py"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert (
+        optimized.returncode == 2 and "assertions must be enabled" in optimized.stderr
+    )
