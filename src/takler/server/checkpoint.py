@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, replace
 import errno
 from hashlib import file_digest, sha256
@@ -123,44 +124,64 @@ def _watch_checkpoint_owner() -> None:
     threading.Thread(target=wait_for_exit, daemon=True).start()
 
 
+@dataclass(frozen=True, slots=True)
+class _Destination:
+    path: Path
+    identity: os.stat_result
+    limit: int
+
+
 def _prepare_fixed_version(
     version: StateVersion,
     saved_at: str,
-    path: str,
+    target: _Destination,
     registry=None,
-) -> str:
-    """Validate and fsync a private temporary file from fixed records only."""
+) -> None:
+    """Write only to the empty inode reserved by the publishing process."""
     mark("prepare")
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, CHECKPOINT_FILE_MODE)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            os.fchmod(stream.fileno(), CHECKPOINT_FILE_MODE)
-            written = 0
+    fd = os.open(
+        target.path,
+        os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+    )
+    with os.fdopen(fd, "wb") as stream:
+        meta = os.fstat(fd)
+        if (
+            not os.path.samestat(meta, target.identity)
+            or meta.st_size
+            or meta.st_nlink != 1
+        ):
+            raise OSError("checkpoint temporary file changed")
+        written = 0
 
-            def bounded_write(chunk: str) -> None:
-                nonlocal written
-                encoded = chunk.encode("utf-8")
-                written += len(encoded)
-                if written > MAX_CHECKPOINT_OUTPUT_BYTES:
-                    raise CheckpointResourceError("checkpoint output limit")
-                stream.write(encoded)
+        def bounded_write(chunk: str) -> None:
+            nonlocal written
+            encoded = chunk.encode("utf-8")
+            written += len(encoded)
+            if written > target.limit:
+                raise CheckpointResourceError("checkpoint output limit")
+            if stream.write(encoded) != len(encoded):
+                raise OSError("short checkpoint write")
 
-            mark("stream")
-            version.checkpoint_stream(
-                bounded_write, saved_at=saved_at, registry=registry
-            )
-            mark("flush", output_bytes=written)
-            stream.flush()
-            mark("file_sync")
-            os.fsync(stream.fileno())
-            mark("file_synced")
-    except BaseException:
-        target.unlink(missing_ok=True)
-        raise
+        mark("stream")
+        version.checkpoint_stream(bounded_write, saved_at=saved_at, registry=registry)
+        mark("flush", output_bytes=written)
+        stream.flush()
+        mark("file_sync")
+        os.fsync(stream.fileno())
+        mark("file_synced")
     mark("prepared")
-    return path
+
+
+def _terminate_pool(pool: ProcessPoolExecutor) -> None:
+    if hasattr(pool, "terminate_workers"):
+        pool.terminate_workers()
+    else:
+        # Python 3.11–3.13 have no public pool termination method. The pool
+        # has one dedicated child and no other submissions in this slot.
+        for process in tuple(pool._processes.values()):
+            if process.is_alive():
+                process.terminate()
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def _prepare_observed(bundle, saved_at, path):
@@ -452,6 +473,7 @@ class CheckpointManager:
         self._captured_at: Optional[str] = None
         self._capture_lock = threading.Lock()
         self._publish_lock = threading.Lock()
+        self._temporary_fds: dict[Path, int] = {}
         self._next_sequence = 0
         self._last_attempted_sequence = 0
         self._last_attempt_succeeded = False
@@ -732,15 +754,7 @@ class CheckpointManager:
                 self._replace_backup(backup_temp)
                 mark("primary_replace")
                 self._replace_checkpoint(prepared)
-                mark("directory_sync")
-                directory_fd = os.open(
-                    self.checkpoint_file.parent,
-                    os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
-                )
-                try:
-                    os.fsync(directory_fd)
-                finally:
-                    os.close(directory_fd)
+                self._sync_directory()
                 mark("published")
             except Exception as exc:
                 self._write_error_kind = self._failure_category(exc)
@@ -749,12 +763,12 @@ class CheckpointManager:
                     f"{self._write_error_kind}"
                 )
                 self._last_attempt_succeeded = False
-                self._cleanup_temp_files(prepared, backup_temp)
                 return False, False, self._write_error_kind
+            finally:
+                self._cleanup_temp_files(prepared, backup_temp)
             self._last_attempt_succeeded = True
             self._can_link_backup = True
             self._preserve_recovered_backup = False
-            self._cleanup_temp_files(backup_temp)
             return True, True, None
 
     def _finish_async_write(
@@ -789,6 +803,9 @@ class CheckpointManager:
             prepared = self._prepared_path(sequence)
             try:
                 registry = self.query_scheduler.version_store.registry
+                destination = await asyncio.to_thread(
+                    self._reserve_destination, prepared
+                )
                 if all(type_id.startswith("takler.") for type_id in registry._ids):
                     mark("process_pool", cold=self._background_pool is None)
                     if self._background_pool is None:
@@ -802,14 +819,16 @@ class CheckpointManager:
                     if observation:
                         transfer = measurement.MeasuredTransfer(transfer, observation)
                     mark("process_submit")
-                    preparation = asyncio.get_running_loop().run_in_executor(
-                        self._background_pool,
-                        _prepare_observed if observation else _prepare_fixed_version,
-                        transfer,
-                        saved_at,
-                        str(prepared),
-                    )
                     try:
+                        preparation = asyncio.get_running_loop().run_in_executor(
+                            self._background_pool,
+                            _prepare_observed
+                            if observation
+                            else _prepare_fixed_version,
+                            transfer,
+                            saved_at,
+                            destination,
+                        )
                         result = await asyncio.wait_for(
                             preparation, timeout=MAX_BACKGROUND_SECONDS
                         )
@@ -823,20 +842,32 @@ class CheckpointManager:
                     except TimeoutError:
                         pool = self._background_pool
                         self._background_pool = None
-                        await asyncio.to_thread(pool.terminate_workers)
+                        await asyncio.to_thread(_terminate_pool, pool)
                         raise CheckpointResourceError("checkpoint timeout") from None
+                    except BrokenProcessPool:
+                        pool = self._background_pool
+                        self._background_pool = None
+                        await asyncio.to_thread(
+                            pool.shutdown, wait=True, cancel_futures=True
+                        )
+                        raise OSError("checkpoint worker exited") from None
                 else:
                     # Trusted plugin codecs can be local classes and cannot be
                     # imported in a spawn worker. Keep the same fixed-root
                     # semantics, with a single bounded thread worker.
                     mark("thread_submit")
+                    started = time.monotonic()
                     await asyncio.to_thread(
                         _prepare_fixed_version,
                         version,
                         saved_at,
-                        str(prepared),
+                        destination,
                         registry,
                     )
+                    # A running extension cannot be killed safely. Keep its
+                    # reservation until it returns, then discard a late result.
+                    if time.monotonic() - started > MAX_BACKGROUND_SECONDS:
+                        raise CheckpointResourceError("checkpoint timeout")
                 mark("ready_to_publish")
                 if witness is not None:
                     return await asyncio.to_thread(
@@ -977,10 +1008,11 @@ class CheckpointManager:
                 _prepare_fixed_version(
                     version,
                     saved_at,
-                    str(prepared),
+                    self._reserve_destination(prepared),
                     self.query_scheduler.version_store.registry,
                 )
             except Exception as exc:
+                self._cleanup_temp_files(prepared)
                 self._fixed_failure(sequence, exc)
                 return False
             success, published, reason = self._publish_prepared(sequence, prepared)
@@ -1012,6 +1044,8 @@ class CheckpointManager:
         Returns:
             ``True`` when the Checkpoint_File now holds the new snapshot.
         """
+        if self._stopping:
+            return False
         if getattr(self, "query_scheduler", None) is not None:
             return await self._write_fixed_async()
         sequence, payload, saved_at, error = self._capture_for_write()
@@ -1028,10 +1062,12 @@ class CheckpointManager:
         worker = asyncio.create_task(
             asyncio.to_thread(self._publish_captured, sequence, payload)
         )
-        measurement.sample_loop(worker)
+        self._background_writes.add(worker)
+        worker.add_done_callback(self._background_writes.discard)
         worker.add_done_callback(
             lambda task: self._finish_async_write(task, sequence, saved_at)
         )
+        measurement.sample_loop(worker)
         try:
             success, _, _ = await asyncio.shield(worker)
         except asyncio.CancelledError:
@@ -1062,43 +1098,42 @@ class CheckpointManager:
         if not parent.exists():
             parent.mkdir(parents=True, exist_ok=True)
 
-    @staticmethod
-    def _open_restricted(path: Path, mode: str, encoding: Optional[str] = None):
-        """Create ``path`` with owner-only permissions and return it open.
+    def _create_temp(self, path: Path) -> int:
+        """Keep the creating descriptor until publication or cleanup."""
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, CHECKPOINT_FILE_MODE)
+        self._temporary_fds[path] = fd
+        os.fchmod(fd, CHECKPOINT_FILE_MODE)
+        return fd
 
-        Both snapshot files are written through a temporary file that is later
-        renamed into place, and the renamed file keeps the temporary file's
-        mode. Requirement 12.5 is therefore satisfied by creating the temporary
-        file restricted in the first place, rather than by relaxing it and
-        ``chmod``-ing after the rename -- the latter leaves a window in which a
-        snapshot holding Job_Passwords is world readable.
+    def _reserve_destination(self, path: Path) -> _Destination:
+        self._ensure_parent_directory()
+        return _Destination(
+            path, os.fstat(self._create_temp(path)), MAX_CHECKPOINT_OUTPUT_BYTES
+        )
 
-        :func:`os.open`'s mode argument is masked by the process umask, so the
-        permissions are additionally set explicitly on the open descriptor.
-        Using the descriptor rather than the path means the file whose mode is
-        tightened is provably the one just created.
+    def _open_restricted(self, path: Path, mode: str, encoding: Optional[str] = None):
+        return os.fdopen(
+            self._create_temp(path), mode, encoding=encoding, closefd=False
+        )
 
-        Args:
-            path: File to create or truncate.
-            mode: Mode string for :func:`os.fdopen`, e.g. ``"w"`` or ``"wb"``.
-            encoding: Text encoding, or ``None`` for a binary mode.
+    def _require_owned(self, path: Path) -> None:
+        # Preparation of a later sequence can fail while this writer is
+        # copying a large backup. Recheck eligibility at each rename.
+        if self._last_attempted_sequence < self._newer_failed_sequence:
+            raise OSError("checkpoint publication superseded")
+        fd = self._temporary_fds.get(path)
+        if fd is None or not os.path.samestat(path.lstat(), os.fstat(fd)):
+            raise OSError("checkpoint temporary file changed")
 
-        Returns:
-            The open file object, owned by the caller.
-        """
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, CHECKPOINT_FILE_MODE)
+    def _sync_directory(self) -> None:
+        mark("directory_sync")
+        fd = os.open(
+            self.checkpoint_file.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        )
         try:
-            try:
-                os.fchmod(fd, CHECKPOINT_FILE_MODE)
-            except (AttributeError, NotImplementedError):
-                # Platform without fchmod; the path is a pid-suffixed temporary
-                # file this process has just created, so re-resolving it here is
-                # an acceptable fallback.
-                os.chmod(path, CHECKPOINT_FILE_MODE)
-            return os.fdopen(fd, mode, encoding=encoding)
-        except Exception:
+            os.fsync(fd)
+        finally:
             os.close(fd)
-            raise
 
     def _write_temp_file(self, path: Path, payload: str) -> None:
         """Write ``payload`` to ``path`` and force it out to the device.
@@ -1112,8 +1147,11 @@ class CheckpointManager:
         readable by anyone else, not even between its creation and the rename
         (requirement 12.5).
         """
+        if len(payload.encode("utf-8")) > MAX_CHECKPOINT_OUTPUT_BYTES:
+            raise CheckpointResourceError("checkpoint output limit")
         with self._open_restricted(path, "w", encoding="utf-8") as f:
-            f.write(payload)
+            if f.write(payload) != len(payload):
+                raise OSError("short checkpoint write")
             f.flush()
             if measurement.current():
                 mark("file_sync", output_bytes=f.tell())
@@ -1150,7 +1188,17 @@ class CheckpointManager:
                     # The old primary was fsynced by this process and is never
                     # modified in place. The link becomes the previous version
                     # after the new primary is atomically installed.
-                    os.link(self.checkpoint_file, backup_temp, follow_symlinks=False)
+                    fd = os.open(
+                        self.checkpoint_file, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                    )
+                    try:
+                        os.link(
+                            self.checkpoint_file, backup_temp, follow_symlinks=False
+                        )
+                    except BaseException:
+                        os.close(fd)
+                        raise
+                    self._temporary_fds[backup_temp] = fd
                     mark("backup_linked")
                     return
             except (OSError, NotImplementedError):
@@ -1166,7 +1214,8 @@ class CheckpointManager:
 
     def _replace_backup(self, backup_temp: Path) -> None:
         """Move the copied snapshot onto the Checkpoint_Backup_File path."""
-        if not self._preserve_recovered_backup and backup_temp.exists():
+        if not self._preserve_recovered_backup and backup_temp in self._temporary_fds:
+            self._require_owned(backup_temp)
             os.replace(backup_temp, self.backup_file)
 
     def _replace_checkpoint(self, main_temp: Path) -> None:
@@ -1176,6 +1225,7 @@ class CheckpointManager:
         the previous complete snapshot, and after it runs it holds the new
         complete one. There is no state in between (requirement 5.2).
         """
+        self._require_owned(main_temp)
         os.replace(main_temp, self.checkpoint_file)
 
     def _write_steps(
@@ -1221,49 +1271,47 @@ class CheckpointManager:
         rather than a reason to report a second error.
         """
         for path in paths:
+            fd = self._temporary_fds.pop(path, None)
+            if fd is None:
+                continue
             try:
-                path.unlink(missing_ok=True)
+                if os.path.samestat(path.lstat(), os.fstat(fd)):
+                    path.unlink()
             except OSError:
                 pass
+            finally:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
     def _write_payload(self, payload: str) -> bool:
         """Put ``payload`` on disk as the Checkpoint_File, atomically.
 
-        Runs the steps of :meth:`_write_steps` in order. Any failure stops the
-        sequence, logs one ERROR naming the target path, the step and the
-        reason, drops the temporary files and returns ``False``; the existing
-        Checkpoint_File and Checkpoint_Backup_File are left exactly as they
-        were, since neither is touched before its own :func:`os.replace`
-        (requirement 5.8).
-
-        Safe to run on a worker thread: it only touches the paths resolved in
-        ``__init__`` and the payload string handed to it.
-
-        Args:
-            payload: A snapshot JSON string from :meth:`build_payload`.
-
-        Returns:
-            ``True`` when every step succeeded.
+        Return success only after the directory sync. A late failure can
+        leave either complete candidate installed, so recovery reads disk.
         """
         main_temp = self._temp_path(self.checkpoint_file)
         backup_temp = self._temp_path(self.backup_file)
-
-        for index, (name, action) in enumerate(
-            self._write_steps(payload, main_temp, backup_temp)
-        ):
-            try:
+        name = "prepare"
+        try:
+            for index, (name, action) in enumerate(
+                self._write_steps(payload, main_temp, backup_temp)
+            ):
                 mark(name)
                 action()
                 self._after_write_step(index, name)
-            except Exception as exc:
-                self._write_error_kind = self._failure_category(exc)
-                logger.error(
-                    f"failed to write checkpoint to {self.checkpoint_file} "
-                    f"at step {name!r}: {self._failure_category(exc)}"
-                )
-                self._cleanup_temp_files(main_temp, backup_temp)
-                return False
-
+            name = "directory_sync"
+            self._sync_directory()
+        except Exception as exc:
+            self._write_error_kind = self._failure_category(exc)
+            logger.error(
+                f"failed to write checkpoint to {self.checkpoint_file} "
+                f"at step {name!r}: {self._write_error_kind}"
+            )
+            return False
+        finally:
+            self._cleanup_temp_files(main_temp, backup_temp)
         self._preserve_recovered_backup = False
         mark("published")
         return True
@@ -1427,7 +1475,9 @@ class CheckpointManager:
         if write_task is not None:
             pending.add(write_task)
         if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+            await asyncio.gather(
+                *(asyncio.shield(task) for task in pending), return_exceptions=True
+            )
             await asyncio.sleep(0)  # let outcome callbacks run before final write
 
     # Restoring -------------------------------------------
