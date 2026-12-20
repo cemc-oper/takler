@@ -1360,7 +1360,9 @@ class CheckpointManager:
         history = await self.receipt_history()
         if session is not self.reconciliation:
             raise RuntimeError("recovery session changed")
-        return self._manifest(history)
+        manifest = self._manifest(history)
+        self.recovery.observe(manifest)
+        return manifest
 
     def _manifest(self, history: History, *, verified=()) -> Manifest:
         assert self.reconciliation is not None

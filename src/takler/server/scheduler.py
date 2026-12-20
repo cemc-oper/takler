@@ -99,6 +99,7 @@ class Scheduler:
         self.last_checkpoint_at: Optional[str] = None
         self.restore_summary: Optional[dict] = None
         self.checkpoint_manager = None
+        self.recovery_authority = None
         from takler.serialization.version import VersionStore
 
         self.version_store = VersionStore(
@@ -1276,6 +1277,10 @@ class Scheduler:
 
     def run_command_server_halt(self, command) -> ServerStatusResponse:
         causes = list(self.bunch.server_state.halt_causes)
+        if self.bunch.recovery_held and HaltCause.manual in causes:
+            # Another explicit pause invalidates a pending release even if
+            # the public list of causes is already identical.
+            self.bunch._recovery_revision += 1
         if HaltCause.manual not in causes:
             causes.append(HaltCause.manual)
             self.bunch.server_state = ServerState.from_causes(causes)

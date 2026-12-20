@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from takler.core import NodeStatus, Task
+from takler.core import HaltCause, NodeStatus, Task
 
 from .ledger import Operation
 from .reconcile import Difference, Manifest
@@ -52,6 +52,7 @@ class RecoveryControl:
     def __init__(self, manager: CheckpointManager):
         self.manager = manager
         self._busy = False
+        self._approval: tuple[Operation, Authority] | None = None
 
     @property
     def revision(self):
@@ -108,6 +109,128 @@ class RecoveryControl:
         if expected is not None:
             require(manifest.revision == expected, "stale_revision")
         return manifest
+
+    def observe(self, manifest: Manifest) -> bool:
+        """Approval is volatile and cannot become valid again after an observed change."""
+        if self._approval is None:
+            return False
+        op, auth = self._approval
+        if (
+            op.revision != manifest.revision
+            or manifest.unresolved
+            or self.manager.checkpoint_failure_reason
+            or not auth.allowed()
+            or not self.manager.bunch.recovery_held
+        ):
+            self._approval = None
+            return False
+        return True
+
+    def _clear_view(self, auth, session, history, revision):
+        view = self._view(auth, session, history, revision)
+        require(not view.unresolved, "unresolved")
+        require(
+            self.manager.checkpoint_failure_reason is None
+            and HaltCause.checkpoint_failure
+            not in self.manager.bunch.server_state.halt_causes,
+            "checkpoint_failed",
+        )
+        return view
+
+    async def confirm(
+        self,
+        auth: Authority,
+        *,
+        session: str,
+        operation: str,
+        revision: str,
+        manifest: str,
+        evidence: str,
+    ) -> Operation:
+        """Durably verify one inventory. No execution permission survives a restart."""
+        m = self.manager
+        scheduler = m.query_scheduler
+        request = digest(["confirm", session, revision, manifest, evidence])
+        if old := self._prior(auth, session, operation, request):
+            return old
+        with self._claim():
+            history = await m.receipt_history()
+            async with scheduler.query_state_lock:
+                view = self._clear_view(auth, session, history, revision)
+                require(
+                    manifest == view.identifier and evidence == view.evidence,
+                    "incomplete_inventory",
+                )
+                self._approval = None
+                op = Operation(
+                    id=operation,
+                    kind="confirm",
+                    session=session,
+                    owner=auth.owner,
+                    request=request,
+                    revision=revision,
+                    item=manifest,
+                    proof=evidence,
+                    before="held",
+                )
+                ledger = m.ledger
+            await ledger.persist(op, history=history, manifest=view)
+            history = await m.receipt_history()
+            async with scheduler.query_state_lock:
+                self._clear_view(auth, session, history, revision)
+            snapshot = await m.publish_reconciled()
+            require(snapshot, "checkpoint_failed")
+            history = await m.receipt_history()
+            async with scheduler.query_state_lock:
+                view = self._clear_view(auth, session, history, revision)
+                op = op.model_copy(
+                    update=dict(
+                        phase="approved",
+                        flag=0,
+                        snapshot=snapshot,
+                        after="held",
+                    )
+                )
+            await ledger.persist(op, history=history, manifest=view)
+            history = await m.receipt_history()
+            async with scheduler.query_state_lock:
+                self._clear_view(auth, session, history, revision)
+                self._approval = (op, auth)
+                return op
+
+    async def resume(self, auth: Authority):
+        """Legacy server-resume with a new authority and evidence check on the writer."""
+        m = self.manager
+        scheduler = m.query_scheduler
+        approval = self._approval
+        try:
+            auth.check()
+            require(approval is not None and not self._busy, "approval_required")
+            op, approver = approval
+            with self._claim():
+                history = await m.receipt_history()
+                async with scheduler.query_state_lock:
+                    require(self._approval is approval, "approval_expired")
+                    approver.check()
+                    self._clear_view(auth, op.session, history, op.revision)
+                    require(
+                        m.ledger.record.operations.get(op.id) == op, "record_changed"
+                    )
+                    scheduler._begin_write()
+                    try:
+                        self._approval = None
+                        m.bunch._release_recovery(m._permit)
+                        m._permit = None
+                        scheduler.notify_query_change("/", "service")
+                    finally:
+                        scheduler._end_write()
+                    return scheduler.server_status_response(
+                        message="service running in memory"
+                    )
+        except EvidenceError as exc:
+            if self._approval is approval and exc.code != "approval_required":
+                self._approval = None
+            return scheduler.server_status_response(flag=33, message=exc.code)
 
     async def resolve(
         self,

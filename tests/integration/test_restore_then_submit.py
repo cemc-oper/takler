@@ -49,8 +49,12 @@ Validates: Requirements 16.15, 6.13, 6.5, 6.12, 6.22
 
 from __future__ import annotations
 
+import asyncio
+from hashlib import sha256
 import json
 import os
+import time
+from uuid import uuid4
 import sys
 from pathlib import Path
 from typing import Tuple
@@ -59,7 +63,11 @@ import pytest
 
 from takler.core import Bunch, Flow, NodeStatus
 from takler.core.parameter import TAKLER_HOME, TAKLER_HOST, TAKLER_PORT
+from takler.protocol.commands import ServerResumeCommand
 from takler.server.checkpoint import CheckpointManager
+from takler.server.connect_config import ConnectConfig
+from takler.server.recovery.control import Authority
+from takler.server.scheduler import Scheduler
 from takler.tasks import ShellScriptTask
 from takler.tasks.shell.constant import TAKLER_INCLUDE, TAKLER_JOB, TAKLER_JOBOUT
 
@@ -172,21 +180,79 @@ def _snapshot_task_dict(checkpoint_file: Path) -> dict:
     return {**task_dict, **snapshot["runtime"]["nodes"][TASK_PATH]}
 
 
-def _restore(checkpoint_file: Path) -> Tuple[Bunch, ShellScriptTask]:
+def isolated_config(directory):
+    # This fixture does not run an external job. The isolated submitter has
+    # observed the complete empty window before any job may be rendered.
+    if not sys.platform.startswith("linux"):
+        pytest.skip("the fenced local executor requires Linux")
+    source = directory / "history"
+    data = dict(
+        format=1,
+        source="local",
+        scope="render",
+        submitter="fixture",
+        boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+        fenced=True,
+        first=1,
+        through=0,
+        pages=[dict(number=1, last=True, rows=[])],
+    )
+    data.update(
+        revision=sha256(
+            json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest(),
+        observed_ns=time.clock_gettime_ns(time.CLOCK_BOOTTIME),
+        utc_ns=time.time_ns(),
+    )
+    source.write_text(json.dumps(data))
+    source.chmod(0o600)
+    return ConnectConfig(
+        server=dict(
+            address=dict(hostname="localhost", ip=CURRENT_HOST, port=CURRENT_PORT)
+        ),
+        recovery=dict(scope="render", submitter="fixture", receipt_file=str(source)),
+    )
+
+
+async def release(manager):
+    auth = Authority("render-fixture", lambda: True)
+    assert (
+        manager.query_scheduler.run_command_server_resume(ServerResumeCommand()).flag
+        == 33
+    )
+    view = await manager.inspect_recovery()
+    assert not view.unresolved
+    result = await manager.recovery.confirm(
+        auth,
+        session=view.source.session,
+        operation=str(uuid4()),
+        revision=view.revision,
+        evidence=view.evidence,
+        manifest=view.identifier,
+    )
+    assert result.flag == 0 and manager.bunch.recovery_held
+    assert (await manager.recovery.resume(auth)).flag == 0
+
+
+def _restore(
+    checkpoint_file: Path, config=None
+) -> Tuple[CheckpointManager, ShellScriptTask]:
     """Restore the snapshot into a fresh bunch bound to a *different* address.
 
     Returns:
-        ``(bunch, task)`` -- the bunch that now owns the restored flow, and the
+        ``(manager, task)`` -- the manager that owns the restored flow, and the
         restored ``ShellScriptTask``.
     """
     bunch = Bunch("ops", host=CURRENT_HOST, port=CURRENT_PORT)
-    manager = CheckpointManager(bunch=bunch, checkpoint_file=checkpoint_file)
+    manager = CheckpointManager(
+        bunch=bunch, checkpoint_file=checkpoint_file, connect_config=config
+    )
 
     assert manager.restore() is True
 
     task = bunch.find_node(TASK_PATH)
     assert isinstance(task, ShellScriptTask), f"{TASK_PATH} came back as {task!r}"
-    return bunch, task
+    return manager, task
 
 
 @pytest.fixture
@@ -197,8 +263,8 @@ def restored(tmp_path: Path) -> Tuple[Path, Bunch, ShellScriptTask]:
         ``(checkpoint_file, bunch, task)``.
     """
     checkpoint_file = _write_snapshot(tmp_path)
-    bunch, task = _restore(checkpoint_file)
-    return checkpoint_file, bunch, task
+    manager, task = _restore(checkpoint_file)
+    return checkpoint_file, manager.bunch, task
 
 
 # ===========================================================================
@@ -277,7 +343,7 @@ def test_restored_shell_task_resolves_the_current_server_address(
 
 
 def test_restored_shell_task_can_create_its_job_again(
-    restored: Tuple[Path, Bunch, ShellScriptTask],
+    tmp_path: Path,
 ) -> None:
     """Requirement 16.15: job creation succeeds and carries the new address.
 
@@ -287,12 +353,16 @@ def test_restored_shell_task_can_create_its_job_again(
     only half the requirement: the job also has to be able to talk to the server
     that created it.
     """
-    _, bunch, task = restored
-    # Recovery requires an explicit operator decision before preparing work.
-    from takler.protocol.commands import ServerResumeCommand
-    from takler.server.scheduler import Scheduler
-
-    Scheduler(bunch).run_command_server_resume(ServerResumeCommand())
+    manager, task = _restore(_write_snapshot(tmp_path), isolated_config(tmp_path))
+    scheduler = Scheduler(manager.bunch)
+    scheduler.checkpoint_manager = manager
+    manager.query_scheduler = scheduler
+    try:
+        asyncio.run(release(manager))
+    finally:
+        if manager._background_pool:
+            manager._background_pool.shutdown()
+        scheduler.query_service.close()
 
     assert task.check_job_creation() is True
 
@@ -326,7 +396,7 @@ def test_restored_shell_task_can_create_its_job_again(
 
 def test_task_restored_by_a_started_server_creates_a_job_for_that_server(
     tmp_path: Path,
-    request: pytest.FixtureRequest,
+    server_runner_factory,
 ) -> None:
     """The same scenario through ``TaklerServer.start`` and a bound port.
 
@@ -335,18 +405,15 @@ def test_task_restored_by_a_started_server_creates_a_job_for_that_server(
     the address the restored task resolves is a port some client could actually
     dial rather than a constant.
 
-    The ``takler_server`` fixture is requested from inside the test body on
-    purpose: it restores ``tmp_path / "takler.check"`` while starting, so the
-    snapshot has to be on disk *before* the fixture runs. The fixture picks its
-    own free port, which is what makes the restored address differ from the
-    snapshot's.
+    Start only once the snapshot and executor evidence are ready. The
+    server runner picks a new free port for the restored service.
     """
     checkpoint_file = _write_snapshot(tmp_path)
     assert checkpoint_file == tmp_path / "takler.check", (
         "the snapshot must be where the takler_server fixture restores from"
     )
 
-    runner = request.getfixturevalue("takler_server")
+    runner = server_runner_factory(connect_config=isolated_config(tmp_path))
 
     task = runner.server.bunch.find_node(TASK_PATH)
     assert isinstance(task, ShellScriptTask), f"{TASK_PATH} was not restored"
@@ -355,9 +422,9 @@ def test_task_restored_by_a_started_server_creates_a_job_for_that_server(
     assert task.find_parent_parameter(TAKLER_HOST).value == runner.host
     assert task.find_parent_parameter(TAKLER_PORT).value == str(runner.port)
 
-    from takler.protocol.commands import ServerResumeCommand
-
-    runner.server.scheduler.run_command_server_resume(ServerResumeCommand())
+    asyncio.run_coroutine_threadsafe(
+        release(runner.server.checkpoint_manager), runner._loop
+    ).result(timeout=15)
 
     assert task.check_job_creation() is True
     job_script = Path(task.find_parameter(TAKLER_JOB).value).read_text(encoding="utf-8")

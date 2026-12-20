@@ -323,6 +323,16 @@ class CommandHandlers:
             scheduler = self.scheduler
             staged = None
             if (
+                command is Command.SERVER_RESUME
+                and isinstance(scheduler, Scheduler)
+                and scheduler.bunch.recovery_held
+                and scheduler.checkpoint_manager is not None
+                and scheduler.recovery_authority is not None
+            ):
+                auth = scheduler.recovery_authority()
+                if auth is not None:
+                    return await scheduler.checkpoint_manager.recovery.resume(auth)
+            if (
                 command is Command.LOAD
                 and isinstance(scheduler, Scheduler)
                 and getattr(scheduler.run_command_load, "__func__", None)

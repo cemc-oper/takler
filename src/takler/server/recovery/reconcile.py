@@ -47,6 +47,19 @@ class Manifest:
     entries: tuple[Difference, ...]
 
     @property
+    def identifier(self) -> str:
+        """Bind a confirmation to the complete comparison, independent of paging."""
+        return digest(
+            [
+                "inventory",
+                self.source.session,
+                self.revision,
+                self.through,
+                len(self.entries),
+            ]
+        )
+
+    @property
     def unresolved(self) -> int:
         return len(self.issues) + sum(entry.unresolved for entry in self.entries)
 
