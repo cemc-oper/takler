@@ -241,6 +241,17 @@ class LocalBackend:
         self.settings = settings
         self.root = Path(settings.cancel_directory)
 
+    def check_offer(self, target, history):
+        """An accepted job outside the controlled executor cannot be cancelled."""
+        for item in history.executions:
+            if state.Target.of(item) == target and item.job:
+                require(not item.issue, item.issue)
+                key = binding(self.settings, item, item.ticket, item.job, item.unit)
+                require(
+                    _document(self.root, key, "offer") == dict(version=1, binding=key),
+                    "unsupported_backend",
+                )
+
     def _evidence(self, op: Operation, receipt: Execution, task_id: str | None):
         require(not receipt.issue, receipt.issue)
         if receipt.event == "intent":

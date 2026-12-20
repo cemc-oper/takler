@@ -77,3 +77,34 @@ def test_page_cannot_change_server_or_exceed_advertised_limits(receiver):
     )
     with pytest.raises(ServerResponseError):
         api.inspect()
+
+
+def test_cancel_requires_a_capable_instance_and_matching_response(receiver):
+    api, messages, response, _ = receiver
+    fields = {
+        key: value
+        for key, value in EXAMPLES["cancel"].items()
+        if key not in ("version", "op")
+    }
+    for key in ("operation", "instance", "generation", "attempt", "reason", "path"):
+        with pytest.raises(InvalidRequestError):
+            api.cancel(**{**fields, key: ""})
+    assert not messages
+    assert api.cancel(**fields).code == "unsupported_backend"
+    capable = dict(
+        EXAMPLES["supported"],
+        operations=["capabilities", "operation", "cancel"],
+        backend="local",
+    )
+    response.append(dict(capable, instance=fields["attempt"]))
+    assert api.cancel(**fields).code == "stale_session"
+    assert messages == [EXAMPLES["capabilities"]] * 2
+    response.extend([capable, EXAMPLES["accepted"]])
+    assert api.cancel(**fields).model_dump() == EXAMPLES["accepted"]
+    assert (
+        messages[-1] == EXAMPLES["cancel"] and api.last_operation == fields["operation"]
+    )
+    response.extend([capable, dict(EXAMPLES["settled"], operation=fields["attempt"])])
+    with pytest.raises(ServerResponseError, match=fields["operation"]):
+        api.cancel(**fields)
+    assert messages.count(EXAMPLES["cancel"]) == 2

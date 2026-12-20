@@ -240,6 +240,10 @@ class Ledger:
             result.append("history_rollback")
         from .cancellation import pending
 
+        if self.anchor is None and any(
+            op.kind == "cancel" for op in self.record.operations.values()
+        ):
+            result.append("cancel_anchor_required")
         if any(pending(op) for op in self.record.operations.values()):
             result.append("cancel_pending")
         return tuple(result)

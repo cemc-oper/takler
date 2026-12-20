@@ -273,11 +273,60 @@ Python 使用 ``TaklerServiceClient(...).recovery`` 的 ``capabilities()``、
 ``takler.protocol.recovery_v1`` 请求模型。宿主入口按进程用户审计，
 同样要求可信来源、完整核对与可靠保存。普通网络请求无法选择这个入口。
 
+取消单次执行
+------------
+
+先查 ``recovery capabilities``。只有 ``operations`` 含 ``cancel`` 且
+``backend`` 为 ``local``，才继续核实受控作业。记下返回的 ``instance``。
+从同一份新鲜的 :doc:`/guide/query` 或 :doc:`/guide/monitoring` 视图核对
+绝对任务路径、定义代次和尝试 UUID。将它们与提交方的原始绑定逐项比较。
+为本次操作生成并保存独立的 UUID。原因不得包含凭据。
+
+.. code-block:: bash
+
+    takler-client-py recovery cancel --instance "$INSTANCE" --path "$TASK_PATH"         --generation "$GENERATION" --attempt "$ATTEMPT" --operation "$REQUEST"         --reason "withdraw superseded forecast"
+    takler-client-py recovery operation --operation "$REQUEST"
+
+Python 使用 ``client.recovery.cancel(instance=..., path=..., generation=...,
+attempt=..., operation=..., reason=...)`` 和
+``client.recovery.operation(request_id)``。中断后只查原编号。编号绑定
+操作者和全部内容。同一目标未决时不能另用编号发送。服务重启后只复查
+外部证据，旧请求的发送资格不继承。缺绑定、未核清发送结果或记录损坏时，
+核查原作业及提交方，保留占用，不强制释放。
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``phase``
+     - 下一步
+   * - ``registered``
+     - 意图已登记，等待核实目标。``not_sent`` 表示未发出。
+   * - ``unknown``
+     - 外部请求可能已经送达。继续查原操作，不重复发送。
+   * - ``accepted``
+     - 请求受理，作业可能仍在运行。``verified`` 仍为假。
+   * - ``rejected`` / ``conflict``
+     - 后端拒绝或证据矛盾。查 ``code`` 和原作业。矛盾保持未决。
+   * - ``pending``
+     - 等待复核及可靠保存，检查文件系统和证据。
+   * - ``settled``
+     - ``verified`` 为真。按 ``backend`` 区分未启动 ``not_started``、
+       受控终止 ``terminated`` 与自然退出 ``exited``。核对原尝试
+       ``state`` 为 ``complete`` 或 ``aborted``，成功时另验业务产物。
+
+登记成功可退出 0。判断作业结果须看上述字段。取消竞争期间，
+合法的 ``Complete`` 或 ``Abort`` 得到成功应答，表示回报已记录。
+服务要等受管进程组退出并核实结果后才结算名额。合法的 ``Init``、
+``Event`` 和 ``Meter`` 仍可到达。程序关闭、停止监控、停止结果等待和
+超时都不会主动发出取消请求。已发出的请求不会因客户端离开而被撤回。
+
 只读交接检查
 ------------
 
 先停止源端派生，保全退出记录和最终保存结果。复制主备、处置文件对及
 独立收据到属主独占的目录，文件权限设为 0600。使用隔离副本运行检查。
+使用过受控取消的实例还要保留执行器目录，检查时加上
+``--cancel-directory "$COPY/controlled"``，复核原件时使用原目录。
 以下命令以原生接口 10 回退到 9 为例，升级时交换两个接口号。
 ``TARGET_BUILD`` 是已核实目标配套清单的 SHA-256。检查只绑定给定的
 构建标识，安装包、实际加载的接口与该标识须另行核对。

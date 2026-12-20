@@ -175,6 +175,7 @@ def main(argv=None):
     parser.add_argument("--checkpoint", required=True, type=Path)
     parser.add_argument("--receipt-file", required=True)
     parser.add_argument("--scope", required=True)
+    parser.add_argument("--cancel-directory")
     parser.add_argument("--submitter", required=True)
     parser.add_argument("--source-api", type=int, required=True)
     parser.add_argument("--target-api", type=int, required=True)
@@ -185,7 +186,10 @@ def main(argv=None):
     fields = vars(parser.parse_args(argv))
     try:
         source = RecoverySettings(
-            **{key: fields.pop(key) for key in ("receipt_file", "scope", "submitter")}
+            **{
+                key: fields.pop(key)
+                for key in ("receipt_file", "scope", "submitter", "cancel_directory")
+            }
         )
     except ValueError:
         parser.error("invalid source configuration")

@@ -16,12 +16,14 @@ from ..audit import AuditRecord, audit_peer, audit_timestamp
 from ..auth import get_call_credentials, sanitize_echoed_value
 from ..connect_config import AuthMode
 from .control import Authority
+from .cancellation import disposition
 from .storage import EvidenceError, digest, encode, require
 
 CURSOR_SECONDS = 60
 
 
-def result(op):
+def result(op, issue=None):
+    backend, code = disposition(op) if op.kind == "cancel" else ("none", op.phase)
     return wire.Result(
         version=1,
         op="result",
@@ -30,11 +32,11 @@ def result(op):
         kind=op.kind,
         flag=op.flag,
         phase=op.phase,
-        backend="none",
+        backend=backend,
         state=op.after or op.before or "",
         verified=bool(op.snapshot),
         snapshot=op.snapshot or "",
-        code=op.phase,
+        code=issue or code,
     )
 
 
@@ -109,6 +111,16 @@ class RecoveryService:
             try:
                 recorded = self.manager.recovery.operation(auth, reply.operation)
                 details.update(before=recorded.before, after=recorded.after)
+                if recorded.kind == "cancel":
+                    details.update(
+                        generation=recorded.generation,
+                        attempt=recorded.attempt,
+                        revision=recorded.revision,
+                        proof=recorded.proof,
+                        backend=reply.backend,
+                        verified=reply.verified,
+                        child=recorded.child,
+                    )
             except EvidenceError:
                 pass
         user = auth.principal if auth else "unauthenticated"
@@ -197,13 +209,22 @@ class RecoveryService:
         m = self.manager
         control = m.recovery
         if isinstance(command, wire.Capabilities):
+            operations = list(wire.BASE_OPERATIONS) if auth else ["capabilities"]
+            can_cancel = (
+                auth is not None
+                and m.cancellations.backend is not None
+                and m.ledger is not None
+                and not m.ledger.issue
+            )
+            if can_cancel:
+                operations.append("cancel")
             return wire.Supported(
                 version=1,
                 op="supported",
                 instance=m.instance,
-                operations=list(wire.BASE_OPERATIONS) if auth else ["capabilities"],
+                operations=operations,
                 access="local" if local else "operator" if auth else "disabled",
-                backend="none",
+                backend="local" if can_cancel else "none",
                 request_bytes=wire.MAX_REQUEST,
                 page_bytes=wire.MAX_PAGE,
                 page_items=wire.MAX_ITEMS,
@@ -219,13 +240,11 @@ class RecoveryService:
             require(control is m.recovery and m.bunch.recovery_held, "stale_session")
             return self._page(auth, view, control.observe(view), command.cursor)
         if isinstance(command, wire.GetOperation):
-            if m.ledger:
-                issue = await asyncio.to_thread(m.ledger.verify)
-                require(not issue, issue)
-            await auth.refresh()
-            return result(control.operation(auth, command.operation))
+            recorded = await m.cancellations.lookup(auth, command.operation)
+            return result(recorded, m.cancellations.problems.get(recorded.id))
         if isinstance(command, wire.Cancel):
-            raise EvidenceError("unsupported_backend")
+            recorded = await m.cancellations.cancel(auth, command)
+            return result(recorded, m.cancellations.problems.get(recorded.id))
         fields = command.model_dump(exclude={"op", "version"})
         decide = (
             control.confirm if isinstance(command, wire.Confirm) else control.resolve

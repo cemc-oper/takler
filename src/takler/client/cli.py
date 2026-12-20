@@ -401,7 +401,7 @@ def begin(
 @app.command("recovery")
 def recovery(
     name: str = typer.Argument(
-        ..., help="capabilities, inspect, resolve, confirm or operation"
+        ..., help="capabilities, inspect, resolve, confirm, cancel or operation"
     ),
     host: str = typer.Option(None, help=HOST_HELP_STRING),
     port: str = typer.Option(None, help=PORT_HELP_STRING),
@@ -416,8 +416,19 @@ def recovery(
     proof: Optional[str] = typer.Option(None),
     manifest: Optional[str] = typer.Option(None),
     evidence: Optional[str] = typer.Option(None),
+    instance: Optional[str] = typer.Option(
+        None, help="Service instance UUID from capabilities"
+    ),
+    generation: Optional[str] = typer.Option(
+        None, help="Original definition generation UUID"
+    ),
+    attempt: Optional[str] = typer.Option(None, help="Original attempt UUID"),
+    path: Optional[str] = typer.Option(None, help="One absolute task path"),
+    reason: Optional[str] = typer.Option(
+        None, help="Cancellation reason without credentials"
+    ),
 ):
-    """Inspect or reconcile one protected recovery session. Emit one JSON reply."""
+    """Reconcile a recovery session or cancel one controlled attempt. Emit one JSON reply."""
     fields = dict(
         cursor=cursor,
         session=session,
@@ -428,6 +439,11 @@ def recovery(
         proof=proof,
         manifest=manifest,
         evidence=evidence,
+        instance=instance,
+        generation=generation,
+        attempt=attempt,
+        path=path,
+        reason=reason,
     )
 
     def send(client):

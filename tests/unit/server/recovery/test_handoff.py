@@ -122,3 +122,35 @@ def test_cli_eligible_stale_and_unreadable(lab, capsys):
     assert main([*args, "--expected", "x"]) == 3
     lab.path.unlink()
     assert main(args) == 3
+
+
+def test_anchor_is_required_even_after_a_verified_non_start(lab):
+    import asyncio
+    from uuid import uuid4
+    from takler.protocol.recovery_v1 import Cancel
+
+    settings = lab.enable_cancellation()
+    lab.seed("submitted")
+    lab.add("intent", "not_started")
+    lab.publish()
+    op = Cancel(
+        op="cancel",
+        version=1,
+        instance=lab.manager.instance,
+        operation=str(uuid4()),
+        path="/f/a",
+        generation=lab.gen,
+        attempt=lab.attempt,
+        reason="non-start",
+    )
+    actor = lab.manager.cancellations
+    actor.start = lambda: None
+    assert asyncio.run(lab.server.recovery.local(op)).phase == "registered"
+    assert "cancel_pending" in evaluate(lab).blockers
+    asyncio.run(actor.review(op.operation))
+    assert evaluate(lab).status == "eligible"
+    lab.config.recovery = settings.model_copy(update={"cancel_directory": None})
+    assert "cancel_anchor_required" in evaluate(lab).blockers
+    lab.config.recovery = settings
+    lab.manager.ledger.anchor.unlink()
+    assert "cancel_record_mismatch" in evaluate(lab).blockers

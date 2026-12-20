@@ -112,6 +112,18 @@ class RecoveryClient:
     def confirm(self, **fields):
         return self.call("confirm", **fields)
 
+    def cancel(self, *, instance, path, generation, attempt, reason, operation=None):
+        """Request cancellation of exactly one attempt. Read `verified` before assuming exit."""
+        return self.call(
+            "cancel",
+            instance=instance,
+            path=path,
+            generation=generation,
+            attempt=attempt,
+            reason=reason,
+            operation=str(uuid4()) if operation is None else operation,
+        )
+
     def call(self, name, **fields):
         if name in wire.WRITES:
             fields.setdefault("operation", str(uuid4()))

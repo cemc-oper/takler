@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import sys
 
 from takler.core import Task
 from takler.exceptions import FlowStateError
@@ -38,7 +39,9 @@ class Cancellations:
         self.manager = manager
         config = manager.recovery_config
         self.backend = (
-            LocalBackend(config) if config and config.cancel_directory else None
+            LocalBackend(config)
+            if config and config.cancel_directory and sys.platform.startswith("linux")
+            else None
         )
         self._serial = asyncio.Lock()
         self._worker = None
@@ -101,6 +104,16 @@ class Cancellations:
         if self._worker is not None:
             await asyncio.shield(self._worker)
 
+    async def lookup(self, auth, operation):
+        """Read between publications so a paired write cannot look torn."""
+        m = self.manager
+        async with self._serial:
+            if m.ledger:
+                issue = await asyncio.to_thread(m.ledger.verify)
+                require(not issue, issue)
+            await auth.refresh()
+            return m.recovery.operation(auth, operation)
+
     async def cancel(self, auth, cmd):
         m = self.manager
         require(self.backend is not None, "unsupported_backend")
@@ -109,6 +122,17 @@ class Cancellations:
         await auth.refresh()
         async with self._serial:
             require(not await asyncio.to_thread(ledger.verify), "record_changed")
+            if cmd.operation not in ledger.record.operations:
+                history = await m.receipt_history(require_fence=m.bunch.recovery_held)
+                if not history.issue:
+                    require(
+                        "history_rollback" not in ledger.issues(history),
+                        "history_rollback",
+                    )
+                    await asyncio.to_thread(
+                        self.backend.check_offer, state.Target.of(cmd), history
+                    )
+                await auth.refresh()
             async with m.query_scheduler.query_state_lock:
                 auth.check()
                 require(
@@ -298,7 +322,12 @@ class Cancellations:
                 "receipt_conflict",
             )
             return Observation(action=op.action, proof=op.proof)
-        return await asyncio.to_thread(self.backend.observe, op, history, job)
+        observation = await asyncio.to_thread(self.backend.observe, op, history, job)
+        if not observation.binding and not observation.action:
+            await asyncio.to_thread(
+                self.backend.check_offer, state.Target.of(op), history
+            )
+        return observation
 
     async def _settle(self, op, history):
         m = self.manager

@@ -17,7 +17,7 @@ from takler.server.connect_config import HttpSettings, SecuritySettings
 
 
 @asynccontextmanager
-async def listening(lab, transport, enabled=True, state="unknown"):
+async def listening(lab, transport, enabled=True, state="unknown", *, live=False):
     if transport == "http":
         pytest.importorskip("fastapi")
         pytest.importorskip("httpx")
@@ -34,7 +34,7 @@ async def listening(lab, transport, enabled=True, state="unknown"):
         operator_whitelist_file=str(lab.users),
     )
     lab.records = []
-    srv = lab.seed(state)
+    srv = lab.seed(state, live=live)
     srv.audit_logger.record = lab.records.append
     channel = getattr(srv, transport + "_transport")
     channel.host = "127.0.0.1"
@@ -58,6 +58,7 @@ async def listening(lab, transport, enabled=True, state="unknown"):
     finally:
         await channel.stop()
         await srv.recovery.drain()
+        await srv.checkpoint_manager.cancellations.stop()
 
 
 def resolve(view):
@@ -357,3 +358,354 @@ def test_service_rejects_oversize_unrelated_and_malformed_and_audits_reason(lab)
         reply = asyncio.run(service.dispatch(raw, "inspect", local=True))
         assert reply.code == code and records[-1].reason == code
         assert "raw invalid" not in records[-1].to_json_line()
+
+
+def cancel_fields(lab, instance=None):
+    return dict(
+        instance=instance or lab.manager.instance,
+        generation=lab.gen,
+        attempt=lab.attempt,
+        operation=str(uuid4()),
+        path="/f/a",
+        reason="operator text omitted from audit",
+    )
+
+
+async def wait_until(check):
+    async with asyncio.timeout(8):
+        while not check():
+            await asyncio.sleep(0.02)
+
+
+async def operation_stage(client, operation, *phases):
+    async with asyncio.timeout(10):
+        while True:
+            result = await asyncio.to_thread(client.recovery.operation, operation)
+            assert result.op == "result", result
+            if result.phase in phases:
+                return result
+            await asyncio.sleep(0.02)
+
+
+async def cancel_cli(client, lab, transport, name, expected=0, **fields):
+    args = [part for key, value in fields.items() for part in ("--" + key, value)]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TAKLER_")}
+    env.update(
+        TAKLER_TRANSPORT=transport,
+        TAKLER_SECRET_FILE=str(lab.secret),
+        TAKLER_HOST="127.0.0.1",
+        TAKLER_PORT=str(client.port),
+    )
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-B",
+        "-m",
+        "takler.client",
+        "recovery",
+        name,
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=15)
+    assert process.returncode == expected, (stdout, stderr)
+    assert b"private-original" not in stdout + stderr
+    assert b"operator text" not in stdout + stderr
+    return json.loads(stdout)
+
+
+@pytest.mark.parametrize("transport", ["grpc", "http"])
+def test_cancel_cli_distinguishes_acknowledgement_and_exit(lab, transport):
+    from takler.server.recovery.cancellation import Target
+    from takler.server.recovery.local import manage
+
+    async def exercise():
+        settings = lab.enable_cancellation()
+        async with listening(lab, transport, state="submitted") as client:
+            api = client.recovery
+            call = asyncio.to_thread
+            caps = await call(api.capabilities)
+            assert caps.backend == "local" and "cancel" in caps.operations
+            fields = cancel_fields(lab, caps.instance)
+            with pytest.raises(InvalidRequestError):
+                await call(api.cancel, **{**fields, "path": "/*"})
+            assert (
+                await call(api.cancel, **{**fields, "instance": str(uuid4())})
+            ).code == "stale_session"
+            for key in ("attempt", "generation"):
+                assert (
+                    await call(api.cancel, **{**fields, key: str(uuid4())})
+                ).flag == 32
+            lab.spawn(managed=True)
+            lab.add("intent", "accepted", "started")
+            lab.publish()
+            assert (await call(api.cancel, **fields)).code == "unsupported_backend"
+            assert not lab.manager.ledger.record.operations
+            target = Target(fields["path"], lab.gen, lab.attempt)
+            with manage(settings, target, lab.ticket, lab.process) as job:
+                lab.users.write_text("revoked")
+                with pytest.raises(PermissionDeniedError):
+                    await call(api.cancel, **fields)
+                lab.users.write_text(getpass.getuser())
+                assert job.request() is None
+                reply = await cancel_cli(client, lab, transport, "cancel", **fields)
+                assert reply["phase"] == "registered" and not reply["verified"]
+                operation = fields["operation"]
+                assert reply["operation"] == operation
+                await wait_until(job.request)
+                assert job.request().operation == operation
+                lost = await operation_stage(client, operation, "unknown")
+                assert lost.code == "reply_unknown" and not lost.verified
+                job.reply(job.request(), "accepted")
+                accepted = await operation_stage(client, operation, "accepted")
+                assert accepted.backend == "accepted" and not accepted.verified
+                assert (
+                    accepted.code == "awaiting_exit" and accepted.state == "submitted"
+                )
+                assert accepted == await call(api.cancel, **fields)
+                assert (
+                    await call(api.cancel, **{**fields, "reason": "changed"})
+                ).code == "operation_conflict"
+                assert (
+                    await call(api.cancel, **{**fields, "operation": str(uuid4())})
+                ).code == "already_pending"
+                assert (
+                    await cancel_cli(
+                        client, lab, transport, "operation", operation=operation
+                    )
+                    == accepted.model_dump()
+                )
+                assert lab.process.poll() is None and lab.limit.value == 1
+                local = await lab.server.recovery.local(
+                    wire.GetOperation(op="operation", version=1, operation=operation)
+                )
+                assert local.code == "unknown_operation"
+                assert (
+                    len(list(lab.manager.cancellations.backend.root.glob("*.request")))
+                    == 1
+                )
+                job.terminate(job.request())
+                lab.process.wait(timeout=4)
+                lab.add(job.exited())
+                lab.publish()
+                result = await operation_stage(client, operation, "settled")
+                assert result.backend == "terminated" and result.state == "aborted"
+                assert result.verified and result.snapshot and not lab.limit.value
+                assert (
+                    await cancel_cli(
+                        client, lab, transport, "operation", operation=operation
+                    )
+                    == result.model_dump()
+                )
+                assert result == await call(api.cancel, **fields)
+                check_audit(lab)
+                raw = "".join(r.to_json_line() for r in lab.records)
+                assert fields["reason"] not in raw
+                assert result.operation in raw and result.backend in raw
+                assert any(
+                    r.command == "operation" and r.results[0].get("verified")
+                    for r in lab.records
+                )
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("transport", ["grpc", "http"])
+def test_cancel_timeout_queries_generated_id_and_rejection_without_resend(
+    lab, transport, monkeypatch
+):
+    from takler.server.recovery.cancellation import Target
+    from takler.server.recovery.local import manage
+
+    async def exercise():
+        settings = lab.enable_cancellation()
+        async with listening(lab, transport, state="submitted") as client:
+            api = client.recovery
+            lab.spawn(managed=True)
+            lab.add("intent", "accepted", "started")
+            lab.publish()
+            fields = cancel_fields(lab)
+            del fields["operation"]
+            with manage(
+                settings, Target("/f/a", lab.gen, lab.attempt), lab.ticket, lab.process
+            ) as job:
+                service = lab.manager.cancellations
+                original = service.cancel
+                wait = asyncio.Event()
+                calls = []
+
+                async def blocked(*args):
+                    outcome = await original(*args)
+                    calls.append(outcome.id)
+                    await asyncio.wait_for(wait.wait(), 5)
+                    return outcome
+
+                monkeypatch.setattr(service, "cancel", blocked)
+                client.transport.single_timeout = 0.4
+                try:
+                    with pytest.raises(TransportError, match="operation="):
+                        await asyncio.to_thread(api.cancel, **fields)
+                    operation = api.last_operation
+                    assert calls == [operation]
+                    client.transport.single_timeout = 4
+                    await wait_until(job.request)
+                    assert (
+                        await operation_stage(client, operation, "unknown")
+                    ).backend == "unknown"
+                    job.reply(job.request(), "rejected")
+                    result = await operation_stage(client, operation, "rejected")
+                    assert (
+                        result.flag == 33
+                        and result.backend == "rejected"
+                        and not result.verified
+                    )
+                finally:
+                    wait.set()
+                await lab.server.recovery.drain()
+                assert (
+                    await cancel_cli(
+                        client, lab, transport, "operation", 1, operation=operation
+                    )
+                    == result.model_dump()
+                )
+                assert lab.process.poll() is None and lab.limit.value == 1
+                assert not lab.server.bunch._cancellations
+                assert (
+                    calls == [operation]
+                    and len(list(service.backend.root.glob("*.request"))) == 1
+                )
+                check_audit(lab)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("transport", ["grpc", "http"])
+@pytest.mark.parametrize("controlled", [False, True])
+def test_unsupported_or_disabled_denies_remote_cancellation(lab, transport, controlled):
+    async def exercise():
+        if controlled:
+            lab.enable_cancellation()
+        async with listening(
+            lab, transport, enabled=not controlled, state="submitted"
+        ) as client:
+            lab.add("intent")
+            lab.publish()
+            fields = cancel_fields(lab)
+            api = client.recovery
+            hello = await asyncio.to_thread(api.capabilities)
+            assert hello.backend == "none" and "cancel" not in hello.operations
+            result = await asyncio.to_thread(api.cancel, **fields)
+            assert result.code == ("forbidden" if controlled else "unsupported_backend")
+            assert not lab.manager.ledger.record.operations
+            local = lab.server.recovery.local
+            reply = await local(wire.Cancel(version=1, op="cancel", **fields))
+            if controlled:
+                assert reply.phase == "registered" and reply.backend == "not_sent"
+                assert not reply.verified
+                assert not list(
+                    lab.manager.cancellations.backend.root.glob("*.request")
+                )
+            else:
+                assert reply.code == "unsupported_backend"
+            assert lab.limit.value == 1
+            check_audit(lab)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("transport", ["grpc", "http"])
+def test_wait_and_monitor_closure_never_request_cancellation(lab, transport):
+    from takler.client.results import ResultTarget, wait_for_result
+    from takler.server.recovery.cancellation import Target
+    from takler.server.recovery.local import manage
+
+    async def exercise():
+        settings = lab.enable_cancellation()
+        async with listening(lab, transport, state="submitted", live=True) as client:
+            lab.spawn(managed=True)
+            lab.a.init(lab.job)
+            lab.add("intent", "accepted", "started")
+            lab.publish(fenced=False)
+            target = ResultTarget(
+                scope_path="/f",
+                definition_generation=lab.gen,
+                exits=("/f/a",),
+                attempts={"/f/a": lab.attempt},
+            )
+            with manage(
+                settings, Target("/f/a", lab.gen, lab.attempt), lab.ticket, lab.process
+            ) as job:
+
+                def observe():
+                    with client.open_monitor(scope_path="/f") as reader:
+                        assert (
+                            reader.wait_ready(4).get("/f/a").attempt_id == lab.attempt
+                        )
+                    sample = wait_for_result(client, target, timeout=0.5, interval=0.05)
+                    assert sample.status == "timeout" and sample.last
+
+                    class Interrupted(Exception):
+                        pass
+
+                    def interrupt(_):
+                        raise Interrupted
+
+                    with pytest.raises(Interrupted):
+                        wait_for_result(
+                            client, target, timeout=3, on_progress=interrupt
+                        )
+                    client.transport.close()
+
+                await asyncio.to_thread(observe)
+                assert (
+                    job.request() is None and not lab.manager.ledger.record.operations
+                )
+                assert not lab.server.scheduler.query_service.monitors.readers
+                assert (
+                    lab.a.attempt_id == lab.attempt
+                    and lab.process.poll() is None
+                    and lab.limit.value == 1
+                )
+                assert not any(r.command == "cancel" for r in lab.records)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("transport", ["grpc", "http"])
+def test_revoke_while_waiting_for_receiver_stops_the_initial_send(lab, transport):
+    from takler.server.recovery.cancellation import Target
+    from takler.server.recovery.local import manage
+
+    async def exercise():
+        settings = lab.enable_cancellation()
+        async with listening(lab, transport, state="submitted") as client:
+            lab.add("intent")
+            lab.publish()
+            api = client.recovery
+            fields = cancel_fields(lab)
+            op = await asyncio.to_thread(api.cancel, **fields)
+            assert op.backend == "not_sent" and op.code == "awaiting_binding"
+            lab.users.write_text("revoked")
+            lab.spawn(managed=True)
+            with manage(
+                settings, Target("/f/a", lab.gen, lab.attempt), lab.ticket, lab.process
+            ) as job:
+                lab.add("accepted", "started")
+                lab.publish()
+                await wait_until(
+                    lambda: (
+                        lab.manager.cancellations.problems.get(op.operation)
+                        == "forbidden"
+                    )
+                )
+                with pytest.raises(PermissionDeniedError):
+                    await asyncio.to_thread(api.operation, op.operation)
+                assert (
+                    job.request() is None
+                    and lab.process.poll() is None
+                    and lab.limit.value == 1
+                )
+                check_audit(lab)
+
+    asyncio.run(exercise())

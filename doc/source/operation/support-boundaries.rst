@@ -72,7 +72,8 @@ late/repeat_day明确报错；orvix按约定解析脚本和默认info sidecar。
   再用 ``snapshot --scope /flow --stream`` 和私有记录核对尝试、作业文件与外部作业。submitted未知状态
   保留limit占用；不要靠requeue、强制run或服务resume释放。只有确认外部
   未接收或已终结后，才按 :doc:`troubleshooting` 对单任务做非递归终态force。
-  外部取消受理不等于终止确认，当前takler没有作业取消接口。
+  受控 Linux 执行器可按 :doc:`reconciliation` 取消单个尝试。外部取消受理
+  不等于终止确认。未决时保留占用，禁止强制改写。Orvix 不提供这项能力。
 * 摘要与实时详情各有采样时间。需要同一版本时使用 :doc:`/guide/query`
   的完整快照或 :doc:`/guide/monitoring` 的持续读者。租约失效时重建，
   流式结果必须等待最终完成证明。错误不能转为空树。
