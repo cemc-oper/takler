@@ -20,8 +20,15 @@ from takler.server import TaklerServer, checkpoint as cp
 from takler.server.scheduler import Scheduler
 
 
+def modes(*kinds):
+    """Exercise the extra preparation policy only on paths it can change."""
+    return [(k, "python") for k in kinds] + [
+        (k, "reuse") for k in kinds if k in ("process", "sync")
+    ]
+
+
 @contextmanager
-def writer(root, kind="sync"):
+def writer(root, kind="sync", validation="python"):
     registry = builtin_registry()
     if kind == "thread":
 
@@ -34,10 +41,14 @@ def writer(root, kind="sync"):
         f = b.add_flow("f")
         t = f.add_task("t")
         t.add_meter("m", 0, 10)
+        f.add_task("idle1")
+        f.add_task("idle2")
         f.begin()
         assert t.run()
         scheduler = Scheduler(b) if kind not in ("compat", "compat_async") else None
-        m = cp.CheckpointManager(b, root / "state", trace=cp.CheckpointTrace("fault"))
+        m = cp.CheckpointManager(
+            b, root / "state", trace=cp.CheckpointTrace("fault"), validation=validation
+        )
         if scheduler:
             m.query_scheduler = scheduler
             scheduler.checkpoint_manager = m
@@ -56,6 +67,11 @@ def seeded(m, t):
     t.set_meter("m", 1)
     assert m.write_checkpoint()
     t.set_meter("m", 2)
+    if m.validation == "reuse":
+        events = [row for row in m.trace.events if row["stage"] == "validated"]
+        assert len(events) == 2 and all(
+            e["validation"] == "reuse" and e["reused_rows"] >= 1 for e in events
+        )
     return (
         m.checkpoint_file.read_bytes(),
         m.backup_file.read_bytes(),
@@ -84,15 +100,15 @@ def fail(*args, **kwargs):
 
 
 @pytest.mark.parametrize(
-    "kind", ["compat", "compat_async", "sync", "thread", "process"]
+    "kind,validation", modes("compat", "compat_async", "sync", "thread", "process")
 )
 @pytest.mark.parametrize(
     "stage", ["backup", "replace_backup", "replace_checkpoint", "directory"]
 )
 def test_check_both_candidates_after_publication_failure(
-    tmp_path, monkeypatch, kind, stage, capfd
+    tmp_path, monkeypatch, kind, stage, capfd, validation
 ):
-    with writer(tmp_path, kind) as (m, t):
+    with writer(tmp_path, kind, validation) as (m, t):
         main, backup, last = seeded(m, t)
         candidate = []
         original = m._replace_checkpoint
@@ -151,12 +167,12 @@ def test_check_both_candidates_after_publication_failure(
         assert t.job_password not in captured.err + captured.out
 
 
-@pytest.mark.parametrize("kind", ["compat", "sync", "thread"])
+@pytest.mark.parametrize("kind,validation", modes("compat", "sync", "thread"))
 @pytest.mark.parametrize("stage", ["permission", "partial", "file_sync"])
 def test_failed_temporary_file_never_replaces_a_candidate(
-    tmp_path, monkeypatch, kind, stage
+    tmp_path, monkeypatch, kind, stage, validation
 ):
-    with writer(tmp_path, kind) as (m, t):
+    with writer(tmp_path, kind, validation) as (m, t):
         main, backup, last = seeded(m, t)
         if stage == "permission":
 
@@ -198,12 +214,14 @@ def test_failed_temporary_file_never_replaces_a_candidate(
         recovery(m.checkpoint_file, main, 1)
 
 
-@pytest.mark.parametrize("kind", ["compat", "process", "thread", "sync"])
+@pytest.mark.parametrize(
+    "kind,validation", modes("compat", "process", "thread", "sync")
+)
 @pytest.mark.parametrize("side", ["main", "backup"])
 def test_unowned_temporary_files_survive_both_failure_paths(
-    tmp_path, monkeypatch, kind, side
+    tmp_path, monkeypatch, kind, side, validation
 ):
-    with writer(tmp_path, kind) as (m, t):
+    with writer(tmp_path, kind, validation) as (m, t):
         main, backup, _ = seeded(m, t)
         target = tmp_path / "unrelated"
         target.write_bytes(b"untouched")
@@ -274,8 +292,9 @@ def partial_worker(bundle, saved_at, destination):
 
 
 @pytest.mark.parametrize("timeout", [False, True])
+@pytest.mark.parametrize("validation", ["python", "reuse"])
 def test_dead_or_timed_out_process_releases_slot_and_next_worker_recovers(
-    tmp_path, monkeypatch, timeout
+    tmp_path, monkeypatch, timeout, validation
 ):
     async def run(m):
         with monkeypatch.context() as patch:
@@ -306,15 +325,15 @@ def test_dead_or_timed_out_process_releases_slot_and_next_worker_recovers(
         assert prepare["pid"] not in (pid, os.getpid())
         recovery(m.checkpoint_file, m.checkpoint_file.read_bytes(), 2)
 
-    with writer(tmp_path) as (m, t):
+    with writer(tmp_path, validation=validation) as (m, t):
         before, _, _ = seeded(m, t)
         asyncio.run(run(m))
 
 
 @pytest.mark.parametrize("delta", [-1, 0, 1])
-@pytest.mark.parametrize("kind", ["compat", "sync", "process"])
-def test_output_budget_at_byte_boundary(tmp_path, monkeypatch, kind, delta):
-    with writer(tmp_path, kind) as (m, _):
+@pytest.mark.parametrize("kind,validation", modes("compat", "sync", "process"))
+def test_output_budget_at_byte_boundary(tmp_path, monkeypatch, kind, delta, validation):
+    with writer(tmp_path, kind, validation) as (m, _):
         assert m.write_checkpoint()
         before = m.checkpoint_file.read_bytes()
         monkeypatch.setattr(cp, "MAX_CHECKPOINT_OUTPUT_BYTES", len(before) + delta)
@@ -337,8 +356,11 @@ def test_output_budget_at_byte_boundary(tmp_path, monkeypatch, kind, delta):
 
 
 @pytest.mark.parametrize("delta", [-1, 0, 1])
-def test_reservation_budget_rejects_only_overflow(tmp_path, monkeypatch, delta):
-    with writer(tmp_path, "thread") as (m, t):
+@pytest.mark.parametrize("kind,validation", modes("thread", "process"))
+def test_reservation_budget_rejects_only_overflow(
+    tmp_path, monkeypatch, delta, kind, validation
+):
+    with writer(tmp_path, kind, validation) as (m, t):
         before, _, _ = seeded(m, t)
         version = m.query_scheduler.version_store.pin()
         limit = (version.retained_bytes * 5 + 1) // 2
@@ -354,19 +376,27 @@ def test_reservation_budget_rejects_only_overflow(tmp_path, monkeypatch, delta):
             assert m.backup_file.read_bytes() == before
 
 
-def test_queue_limit_supersedes_all_earlier_unpublished_results(tmp_path, monkeypatch):
-    with writer(tmp_path, "thread") as (m, t):
+@pytest.mark.parametrize("kind,validation", modes("thread", "process"))
+def test_queue_limit_supersedes_all_earlier_unpublished_results(
+    tmp_path, monkeypatch, kind, validation
+):
+    with writer(tmp_path, kind, validation) as (m, t):
         before, backup, last = seeded(m, t)
         entered = threading.Event()
         release = threading.Event()
-        prepare = cp._prepare_fixed_version
+        target, name = (
+            (cp, "_prepare_fixed_version")
+            if kind == "thread"
+            else (m, "_reserve_destination")
+        )
+        prepare = getattr(target, name)
 
         def block(*args):
             entered.set()
             assert release.wait(8)
-            prepare(*args)
+            return prepare(*args)
 
-        monkeypatch.setattr(cp, "_prepare_fixed_version", block)
+        monkeypatch.setattr(target, name, block)
 
         async def run():
             tasks = [asyncio.create_task(m.write_checkpoint_async()) for _ in range(3)]
@@ -394,10 +424,11 @@ def test_queue_limit_supersedes_all_earlier_unpublished_results(tmp_path, monkey
 
 
 @pytest.mark.parametrize("success", [True, False])
+@pytest.mark.parametrize("kind,validation", modes("thread", "process"))
 def test_old_preparation_cannot_replace_new_success_or_clear_new_failure(
-    tmp_path, monkeypatch, success
+    tmp_path, monkeypatch, success, kind, validation
 ):
-    with writer(tmp_path, "thread") as (m, t):
+    with writer(tmp_path, kind, validation) as (m, t):
         main, backup, last = seeded(m, t)
         entered = threading.Event()
         release = threading.Event()
@@ -446,21 +477,28 @@ def test_old_preparation_cannot_replace_new_success_or_clear_new_failure(
             )
 
 
-@pytest.mark.parametrize("kind", ["thread", "compat_async"])
+@pytest.mark.parametrize("kind,validation", modes("thread", "compat_async", "process"))
 def test_shutdown_waits_for_cancelled_caller_and_does_not_publish_late_extension(
-    tmp_path, monkeypatch, kind
+    tmp_path, monkeypatch, kind, validation
 ):
-    with writer(tmp_path, kind) as (m, t):
+    with writer(tmp_path, kind, validation) as (m, t):
         before, _, last = seeded(m, t)
         entered = threading.Event()
         release = threading.Event()
         if kind == "thread":
             original = cp._prepare_fixed_version
             monkeypatch.setattr(cp, "MAX_BACKGROUND_SECONDS", 0.0000001)
+        elif kind == "process":
+            original = m._publish_prepared
         else:
             original = m._write_temp_file
 
         def delayed(*args):
+            if kind == "process":
+                if args[0] == 3:
+                    entered.set()
+                    assert release.wait(8)
+                return original(*args)
             result = original(*args)
             if threading.current_thread() is not threading.main_thread():
                 entered.set()
@@ -469,6 +507,8 @@ def test_shutdown_waits_for_cancelled_caller_and_does_not_publish_late_extension
 
         if kind == "thread":
             monkeypatch.setattr(cp, "_prepare_fixed_version", delayed)
+        elif kind == "process":
+            monkeypatch.setattr(m, "_publish_prepared", delayed)
         else:
             monkeypatch.setattr(m, "_write_temp_file", delayed)
 
@@ -494,7 +534,7 @@ def test_shutdown_waits_for_cancelled_caller_and_does_not_publish_late_extension
         outcome = next(
             x for x in m.trace.events if x["sequence"] == 3 and x["stage"] == "outcome"
         )
-        assert outcome["published"] == (kind == "compat_async")
+        assert outcome["published"] == (kind != "thread")
         if kind == "thread":
             assert m.backup_file.read_bytes() == before and not m._background_reserved
         else:
@@ -541,14 +581,16 @@ def test_new_failure_while_older_writer_is_copying_does_not_replace_either_file(
 
 
 @pytest.mark.parametrize("fail_final", [False, True])
+@pytest.mark.parametrize("validation", ["python", "reuse"])
 def test_real_shutdown_drains_periodic_and_manual_writes_and_reports_the_final_result(
-    tmp_path, monkeypatch, fail_final
+    tmp_path, monkeypatch, fail_final, validation
 ):
     async def run():
         server = TaklerServer(
             host="127.0.0.1", port=0, checkpoint_file=tmp_path / "server"
         )
         m = server.checkpoint_manager
+        m.validation = cp.CheckpointValidation(validation)
         m.interval = 0.01
         m.trace = cp.CheckpointTrace("stop")
         started = threading.Event()

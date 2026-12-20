@@ -22,15 +22,18 @@ def run(name, *args, success=True):
 
 
 @pytest.mark.parametrize("kind", ("T1", "T2", "T3"))
-def test_isolated_pair_and_tamper(tmp_path, kind):
+@pytest.mark.parametrize("policy", ("python", "reuse"))
+def test_isolated_pair_and_tamper(tmp_path, kind, policy):
     source, dest = tmp_path / "fixture", tmp_path / "run"
     run("checkpoint_corpus.py", source, kind, "8")
     probe = "checkpoint_matrix.py"
-    run(probe, "write", source, dest, dest / "write.json")
+    run(probe, "write", source, dest, dest / "write.json", "--validation", policy)
     data = json.loads((dest / "write.json").read_bytes())
     assert len(data["rejected"]) == (22 if kind == "T3" else 15)
     assert data["rejected"]["wrong-credential"] == "invalid_secret"
     for row in data["rows"]:
+        assert row["validation"] == (policy if kind == "T1" else "python")
+        assert (row["reused_rows"] > 0) == (kind == "T1" and policy == "reuse")
         assert row["worker"] == ("process" if kind == "T1" else "thread")
         result = tmp_path / (row["source"] + ".json")
         run(probe, row["source"], source, dest, result)
@@ -38,6 +41,14 @@ def test_isolated_pair_and_tamper(tmp_path, kind):
         assert read["held"] and read["reports"] == 3 and read["wrong"] == 1
         assert read["input"] == data["input"]
         assert read["source"] == row["source"]
+    fallback = tmp_path / "fallback.json"
+    run(probe, "fallback", source, dest, fallback)
+    selected = json.loads(fallback.read_bytes())
+    assert (
+        selected["rejected_pair"]
+        and selected["source"] == "backup"
+        and selected["held"]
+    )
     # A valid second file must not mask a mismatch in the selected one.
     bad = tmp_path / "bad.json"
     primary = dest / "state.check"

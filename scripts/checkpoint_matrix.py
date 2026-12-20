@@ -10,6 +10,7 @@ import asyncio
 from collections import Counter, OrderedDict
 from datetime import datetime
 from hashlib import sha256
+import inspect
 import json
 import os
 from pathlib import Path
@@ -31,7 +32,7 @@ from takler.schema import definition
 from takler.serialization import version
 from takler.serialization.checkpoint import NodeRuntime, restore_checkpoint
 from takler.serialization.registry import using_registry
-from takler.server.checkpoint import CheckpointManager
+from takler.server.checkpoint import CheckpointManager, CheckpointRestoreError
 from takler.server.scheduler import Scheduler
 
 corpus = SimpleNamespace(
@@ -142,7 +143,12 @@ def expected(fixed):
     cache = OrderedDict()
     hits = 0
     for row in fixed.iter_nodes():
-        if len(row.runtime) > 4096:
+        shard, offset = fixed.index[row.path]
+        if (
+            fixed.secrets[shard][offset] is not None
+            or len(row.runtime) > 4096
+            or json.loads(row.runtime).get("attempt_id") is not None
+        ):
             continue
         if row.runtime in cache:
             cache.move_to_end(row.runtime)
@@ -171,7 +177,7 @@ def source(directory):
     return path, manifest
 
 
-async def write(folder, dest):
+async def write(folder, dest, validation):
     path, manifest = source(folder)
     kind, leaves = manifest["kind"], manifest["leaves"]
     dest.mkdir(mode=0o700)
@@ -180,7 +186,12 @@ async def write(folder, dest):
     with using_registry(registry):
         root = restore_checkpoint(path.read_bytes())
         scheduler = Scheduler(root)
-        manager = corpus.PinnedManager(root, dest / "state.check")
+        options = {}
+        if "validation" in inspect.signature(CheckpointManager).parameters:
+            options["validation"] = validation
+        elif validation != "python":
+            raise ValueError("writer lacks the requested validation mode")
+        manager = corpus.PinnedManager(root, dest / "state.check", **options)
         manager.query_scheduler = scheduler
         rows = []
         try:
@@ -233,7 +244,10 @@ async def write(folder, dest):
         assert process == (kind == "T1") == bool(sample["transfer"])
         assert process or sample["tid"] != threading.get_native_id()
         assert sample["parsed_trees"] == 2 + len(list(corpus.layout(leaves)))
-        assert sample["validated_rows"] == row["nodes"]
+        active = validation if kind == "T1" else "python"
+        hits = row["lru_hits"] if active == "reuse" else 0
+        assert sample["validated_rows"] == row["nodes"] - hits
+        row.update(validation=active, reused_rows=hits)
         row.update(sample, worker="process" if process else "thread")
     assert samples[0]["pid"] == samples[1]["pid"]
     assert corpus.digest(path) == manifest["sha256"]
@@ -254,7 +268,24 @@ async def write(folder, dest):
     return dict(rows=rows, rejected=rejected, hooks=calls)
 
 
-async def read(folder, dest, label):
+def damaged_pair(manager, dest, rows):
+    """Truncate both isolated copies and prove that no partial tree is installed."""
+    for row in rows:
+        original = dest / row["file"]
+        assert corpus.digest(original) == row["digest"]
+        with original.open("rb") as source:
+            (manager.checkpoint_file.parent / row["file"]).write_bytes(source.read(64))
+    try:
+        manager.restore()
+    except CheckpointRestoreError:
+        assert not manager.bunch.flows and manager.restore_summary is None
+    else:
+        raise AssertionError("accepted two truncated files")
+    return corpus.digest(manager.checkpoint_file)
+
+
+async def read(folder, dest, selection):
+    label = "backup" if selection == "fallback" else selection
     path, manifest = source(folder)
     kind, leaves = manifest["kind"], manifest["leaves"]
     record = json.loads((dest / "write.json").read_bytes())
@@ -276,10 +307,15 @@ async def read(folder, dest, label):
         try:
             manager = CheckpointManager(root, Path(temp) / "state.check")
             manager.query_scheduler = scheduler
+            if selection == "fallback":
+                corrupt = damaged_pair(manager, dest, record["rows"])
+                assert not calls
             copy = manager.backup_file if label == "backup" else manager.checkpoint_file
             copy.write_bytes(selected.read_bytes())
             assert corpus.digest(copy) == row["digest"]
-            assert sum(p.is_file() for p in Path(temp).iterdir()) == 1
+            assert sum(p.is_file() for p in Path(temp).iterdir()) == (
+                2 if selection == "fallback" else 1
+            )
             start = now()
             assert manager.restore()
             elapsed = now() - start
@@ -329,10 +365,18 @@ async def read(folder, dest, label):
             }
             assert corpus.digest(path) == manifest["sha256"]
             assert corpus.digest(copy) == corpus.digest(selected) == row["digest"]
+            if selection == "fallback":
+                assert corpus.digest(manager.checkpoint_file) == corrupt
+                assert all(
+                    corpus.digest(dest / r["file"]) == r["digest"]
+                    for r in record["rows"]
+                )
         finally:
             scheduler.query_service.close()
     return dict(
         source=label,
+        selection=selection,
+        rejected_pair=selection == "fallback",
         bytes=row["bytes"],
         restore_ns=elapsed,
         held=True,
@@ -344,18 +388,21 @@ async def read(folder, dest, label):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("write", "primary", "backup"))
+    parser.add_argument("action", choices=("write", "primary", "backup", "fallback"))
     parser.add_argument("fixture", type=Path)
     parser.add_argument("dest", type=Path)
     parser.add_argument("result", type=Path)
+    parser.add_argument("--validation", choices=("python", "reuse"), default="python")
     args = parser.parse_args()
+    if args.action != "write" and args.validation != "python":
+        parser.error("validation mode only applies to the writer")
     if not __debug__:
         parser.error("require assertions")
     os.umask(0o077)
     configure(level="CRITICAL")
     _, manifest = source(args.fixture)
     result = asyncio.run(
-        write(args.fixture, args.dest)
+        write(args.fixture, args.dest, args.validation)
         if args.action == "write"
         else read(args.fixture, args.dest, args.action)
     )
