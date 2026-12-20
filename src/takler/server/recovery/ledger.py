@@ -194,10 +194,9 @@ class Ledger:
             self.record.through, self.record.prefix
         ):
             result.append("history_rollback")
-        if any(
-            op.kind == "cancel" and not op.snapshot and op.phase != "rejected"
-            for op in self.record.operations.values()
-        ):
+        from .cancellation import pending
+
+        if any(pending(op) for op in self.record.operations.values()):
             result.append("cancel_pending")
         return tuple(result)
 
@@ -266,9 +265,6 @@ class Ledger:
                             "session",
                             "kind",
                             "request",
-                            "item",
-                            "proof",
-                            "action",
                             "revision",
                             "attempt",
                             "generation",
@@ -281,6 +277,16 @@ class Ledger:
                 require(
                     not original.snapshot or original == operation, "operation_final"
                 )
+                if original.kind == "cancel":
+                    from .cancellation import check_transition
+
+                    check_transition(original, operation)
+                else:
+                    require(
+                        (original.item, original.proof, original.action)
+                        == (operation.item, operation.proof, operation.action),
+                        "operation_conflict",
+                    )
             else:
                 require(operation.session == self.session, "stale_session")
             fields["operations"] = {**old.operations, operation.id: operation}
