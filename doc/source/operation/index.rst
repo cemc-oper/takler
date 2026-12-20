@@ -12,7 +12,8 @@
 :doc:`monitor-upgrade`。
 
 **状态持久化** ：:doc:`checkpoint` 说明快照内容、原子写与备份、
-启动恢复流程与排查； :doc:`zombie` 说明三个判定条件、三种处置策略
+启动恢复流程与排查。:doc:`checkpoint-costs` 给出实测的可恢复范围和等待时间。
+:doc:`zombie` 说明三个判定条件、三种处置策略
 与 requeue 后旧作业上报的典型场景。
 
 **安全** ：:doc:`security` 覆盖 TLS 、鉴权、作业口令、密钥轮换
@@ -35,6 +36,7 @@
    monitor-upgrade
    connect-config
    checkpoint
+   checkpoint-costs
    reconciliation
    zombie
    安全部署 <security>
