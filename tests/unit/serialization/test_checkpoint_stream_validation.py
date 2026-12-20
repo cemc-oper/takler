@@ -36,7 +36,10 @@ def changed(version, path, field, edit):
 
 def assert_document_matches_stream(version):
     output = StringIO()
-    version.checkpoint_stream(output.write)
+    version.checkpoint_stream(output.write, validation="python")
+    candidate = StringIO()
+    version.checkpoint_stream(candidate.write, validation="reuse")
+    assert candidate.getvalue() == output.getvalue()
     data = json.loads(output.getvalue())
     # The streaming format omits some default definition fields. Compare their
     # schema meaning, preserving exact equality for all other checkpoint data.
@@ -115,10 +118,14 @@ def test_invalid_fixed_view_is_rejected_without_output(version, path, field, edi
     # Both entry points must reject; stream must fail before emitting JSON.
     with pytest.raises((DefinitionError, ValueError, KeyError)):
         damaged.checkpoint_document()
-    output = StringIO()
-    with pytest.raises((DefinitionError, ValueError, KeyError)):
-        damaged.checkpoint_stream(output.write)
-    assert output.getvalue() == ""
+    failures = []
+    for policy in ("python", "reuse"):
+        output = StringIO()
+        with pytest.raises((DefinitionError, ValueError, KeyError)) as caught:
+            damaged.checkpoint_stream(output.write, validation=policy)
+        assert output.getvalue() == ""
+        failures.append((type(caught.value), getattr(caught.value, "code", None)))
+    assert failures[0] == failures[1]
 
 
 def test_secret_attempt_mismatch_rejected_before_output(version):
@@ -130,7 +137,8 @@ def test_secret_attempt_mismatch_rejected_before_output(version):
     damaged = replace(version, secrets=tuple(tuple(items) for items in secrets))
     with pytest.raises(DefinitionError):
         damaged.checkpoint_document()
-    output = StringIO()
-    with pytest.raises(DefinitionError):
-        damaged.checkpoint_stream(output.write)
-    assert output.getvalue() == ""
+    for policy in ("python", "reuse"):
+        output = StringIO()
+        with pytest.raises(DefinitionError, match="invalid_secret"):
+            damaged.checkpoint_stream(output.write, validation=policy)
+        assert output.getvalue() == ""
