@@ -284,7 +284,9 @@ Python 使用 ``TaklerServiceClient(...).recovery`` 的 ``capabilities()``、
 
 .. code-block:: bash
 
-    takler-client-py recovery cancel --instance "$INSTANCE" --path "$TASK_PATH"         --generation "$GENERATION" --attempt "$ATTEMPT" --operation "$REQUEST"         --reason "withdraw superseded forecast"
+    takler-client-py recovery cancel --instance "$INSTANCE" --path "$TASK_PATH" \
+        --generation "$GENERATION" --attempt "$ATTEMPT" \
+        --operation "$REQUEST" --reason "withdraw superseded forecast"
     takler-client-py recovery operation --operation "$REQUEST"
 
 Python 使用 ``client.recovery.cancel(instance=..., path=..., generation=...,

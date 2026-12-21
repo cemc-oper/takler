@@ -36,8 +36,8 @@ Core 绑定。在已激活的环境中使用同一批构建的 wheel（目录中
 服务只使用进程内 Rust 调度器。旧脚本中的 ``TAKLER_CORE_BACKEND=rust``
 可以删除。若曾设置 ``TAKLER_CORE_BACKEND=python``，请先执行
 ``unset TAKLER_CORE_BACKEND`` 并安装上面的服务依赖。
-旧调度器的历史对照需要独立的归档环境。当前版本的事件唤醒、原生包配对和
-暂停切换步骤见 :doc:`scheduling`。
+旧调度器的历史对照需要独立的归档环境。事件唤醒和原生包配对见
+:doc:`scheduling`。暂停切换前先按 :doc:`handoff` 核对交接条件。
 
 安装后得到三个命令： ``takler-server`` （服务端）、
 ``takler-client-py`` （命令行客户端）与 ``takler-tui`` （终端界面，
