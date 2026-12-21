@@ -1,20 +1,26 @@
 """Exercise real wheel installations from check_install_matrix.sh."""
 
 import asyncio
+from hashlib import sha256
 from importlib.util import find_spec
+import json
 import os
 from pathlib import Path
 import sys
 import sysconfig
 from tempfile import TemporaryDirectory
+import time
+from uuid import uuid4
 
 import takler
 from takler.client.results import ResultTarget, wait_for_result
 from takler.client.service_client import TaklerServiceClient
 from takler.core import Flow
 from takler.preflight import preflight
+from takler.protocol import recovery_v1 as wire
 from takler.protocol.monitor_v1 import FULL_DEFAULT_GROUPS
 from takler.server import TaklerServer
+from takler.server.connect_config import ConnectConfig
 from takler.tasks.shell import ShellScriptTask
 
 
@@ -92,11 +98,87 @@ async def smoke_server(checkpoint):
     assert server.shutdown_checkpoint_ok and checkpoint.is_file()
 
 
+async def smoke_recovery(checkpoint):
+    # The smoke service has no external executor. Only the in-process task above ran.
+    journal = checkpoint.with_suffix(".receipts")
+    config = ConnectConfig(
+        server={"address": {"hostname": "localhost", "ip": "127.0.0.1", "port": "0"}},
+        recovery={
+            "receipt_file": str(journal),
+            "submitter": "wheel-smoke",
+            "scope": "in-process",
+        },
+    )
+    server = TaklerServer(
+        host="127.0.0.1",
+        bind_host="127.0.0.1",
+        port=0,
+        connect_config=config,
+        checkpoint_file=checkpoint,
+    )
+    async with server:
+        task = server.bunch.find_node("/smoke/exit")
+        assert server.bunch.recovery_held and task.state.node_status.name == "complete"
+        client = TaklerServiceClient(host="127.0.0.1", port=server.port, retry_window=0)
+        capabilities = await asyncio.to_thread(client.recovery.capabilities)
+        assert capabilities.access == "disabled"
+        assert (await asyncio.to_thread(client.server_resume)).flag == 33
+        local = server.recovery.local
+        request = wire.Inspect(version=1, op="inspect")
+        assert (await local(request)).unresolved and server.bunch.recovery_held
+        if not sys.platform.startswith("linux"):
+            return
+        source = dict(
+            format=1,
+            source="local",
+            boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+            submitter=config.recovery.submitter,
+            scope=config.recovery.scope,
+            fenced=True,
+            first=1,
+            through=0,
+            pages=[dict(number=1, last=True, rows=[])],
+        )
+        encoded = json.dumps(source, sort_keys=True, separators=(",", ":")).encode()
+        source.update(
+            revision=sha256(encoded).hexdigest(),
+            observed_ns=time.clock_gettime_ns(time.CLOCK_BOOTTIME),
+            utc_ns=time.time_ns(),
+        )
+        with journal.open("x") as stream:
+            journal.chmod(0o600)
+            json.dump(source, stream)
+        view = await local(request)
+        assert not view.unresolved and not view.approved and not view.total
+        approved = await local(
+            wire.Confirm(
+                version=1,
+                op="confirm",
+                operation=str(uuid4()),
+                session=view.session,
+                revision=view.revision,
+                manifest=view.manifest,
+                evidence=view.evidence,
+            )
+        )
+        assert isinstance(approved, wire.Result), approved
+        assert approved.verified and server.bunch.recovery_held
+        assert (await asyncio.to_thread(client.server_resume)).flag == 33
+        assert server.bunch.recovery_held
+        assert (await server.recovery.resume_local()).flag == 0
+        assert (
+            not server.bunch.recovery_held and task.state.node_status.name == "complete"
+        )
+    assert server.shutdown_checkpoint_ok and checkpoint.is_file()
+
+
 def check(variant, checkpoint):
     assert __debug__ and sys.flags.isolated
     assert "TAKLER_CORE_BACKEND" not in os.environ
     assert Path(takler.__file__).resolve().is_relative_to(sys.prefix)
     check_preview()
+    request = wire.Inspect(version=1, op="inspect")
+    assert wire.decode(wire.encode(request), request=True) == request
     summary = variant in ("summary", "summary-client")
     assert (find_spec("takler_summary_kernel") is not None) == summary
     if summary:
@@ -119,7 +201,9 @@ def check(variant, checkpoint):
     native.SERVICE_API = -1
     rejected(checkpoint)
     native.SERVICE_API = 10
+    assert Path(native.takler_core_native.__file__).resolve().is_relative_to(sys.prefix)
     asyncio.run(smoke_server(checkpoint))
+    asyncio.run(smoke_recovery(checkpoint))
 
 
 if __name__ == "__main__":

@@ -240,11 +240,14 @@ async def run(root, port, stage, backend):
                 # A 600 s save period leaves the old frozen pair intact.
                 (root / "kill-ready").touch(exist_ok=False)
                 await asyncio.Event().wait()
-            await call("server_resume")
-            await until(lambda: waiting.attempt_id is not None)
+            # No trusted executor inventory exists in this historical v3 fixture.
+            # Keep both unfinished attempts frozen through the periodic publication.
+            denied = await asyncio.to_thread(client.run_command_server_resume)
+            assert denied.flag == 33 and server.bunch.recovery_held
+            assert waiting.attempt_id is None
             assert daily.state.node_status.name == "queued"
             snapshot = identity(bunch)
-            assert len(snapshot["held"]) == 3 and uncertain.submission_unknown_reason
+            assert len(snapshot["held"]) == 2 and uncertain.submission_unknown_reason
             last = server.checkpoint_manager.last_checkpoint_at
             await until(lambda: server.checkpoint_manager.last_checkpoint_at != last)
             assert identity(restore_checkpoint(checkpoint.read_bytes())) == snapshot
@@ -264,7 +267,9 @@ async def run(root, port, stage, backend):
             receipt = json.loads((root / "receipt.json").read_text())
             assert receipt["attempt"] == external.attempt_id
         if stage == "restore-written":
-            assert external.state.node_status.name == "complete" and waiting.attempt_id
+            assert (
+                external.state.node_status.name == "complete" and not waiting.attempt_id
+            )
         else:
             assert (
                 external.state.node_status.name == "active"
@@ -288,6 +293,16 @@ async def run(root, port, stage, backend):
             else:
                 await call("init", task.node_path, "late-child", task.attempt_id)
             await finish(task)
+        if rust:
+            # The original attempts still accept their late reports. A clean
+            # tree alone never authorizes new submissions on the guarded reader.
+            denied = await asyncio.to_thread(client.run_command_server_resume)
+            assert denied.flag == 33 and server.bunch.recovery_held
+            assert not waiting.attempt_id and not daily.attempt_id
+            final = identity(bunch)
+            assert not final["held"]
+            (root / "finished.json").write_text(json.dumps(final))
+            return
         previous = waiting.attempt_id
         await call("server_resume")
         await until(

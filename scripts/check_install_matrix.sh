@@ -31,6 +31,8 @@ for variant in client server http tui summary summary-client; do
     "$environment/bin/takler-server" --help > /dev/null
     "$environment/bin/takler-client-py" --help > /dev/null
     "$environment/bin/takler-client-py" server-status --help > /dev/null
+    "$environment/bin/takler-client-py" recovery inspect --help > /dev/null
+    "$environment/bin/takler-client-py" recovery cancel --help > /dev/null
     if [[ "$variant" == tui ]]; then
         "$environment/bin/takler-tui" --help > /dev/null
     fi

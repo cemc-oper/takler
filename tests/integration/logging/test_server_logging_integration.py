@@ -59,6 +59,7 @@ from takler.core import Bunch, Flow, NodeStatus
 from takler.server import TaklerServer
 from takler.server.grpc_transport import GrpcTransport
 from takler.server.protocol import takler_pb2
+from takler.server.recovery.execution import Cancellations
 from takler.server.scheduler import Scheduler
 from takler.logging.backends.stdlib_backend import (
     ROOT_LOGGER_NAME,
@@ -116,7 +117,8 @@ def _make_hermetic_server() -> TaklerServer:
     a snapshot and launches the periodic snapshot task, and ``stop`` writes the
     final snapshot to ``takler.check`` in the current working directory, none of
     which belongs in a logging test. ``restore`` is synchronous, so it gets a
-    plain ``MagicMock`` while the two lifecycle coroutines stay awaitable.
+    plain ``MagicMock``. The cancellation observer starts synchronously and
+    stops asynchronously, so use its actual method signatures.
     """
     server = TaklerServer(host="localhost", port=33999)
     server.scheduler = mock.AsyncMock()
@@ -126,6 +128,9 @@ def _make_hermetic_server() -> TaklerServer:
     server.grpc_transport = mock.AsyncMock()
     server.checkpoint_manager = mock.AsyncMock()
     server.checkpoint_manager.restore = mock.MagicMock(return_value=False)
+    server.checkpoint_manager.cancellations = mock.create_autospec(
+        Cancellations, instance=True
+    )
     return server
 
 
@@ -177,6 +182,7 @@ def test_configure_runs_before_first_record_and_start_emits_info() -> None:
     # Sanity: the hermetic collaborators were actually started (no real I/O).
     server.scheduler.start.assert_awaited_once()
     server.grpc_transport.start.assert_awaited_once()
+    server.checkpoint_manager.cancellations.start.assert_called_once_with()
 
 
 def test_configuration_failure_allows_startup_with_console_info_and_warning() -> None:
@@ -227,6 +233,7 @@ def test_configuration_failure_allows_startup_with_console_info_and_warning() ->
     # Startup still completed end to end.
     server.scheduler.start.assert_awaited_once()
     server.grpc_transport.start.assert_awaited_once()
+    server.checkpoint_manager.cancellations.start.assert_called_once_with()
 
 
 def test_command_handling_emits_info_record() -> None:
@@ -297,5 +304,6 @@ def test_shutdown_emits_info_record() -> None:
 
     # The hermetic collaborators were stopped (no real I/O).
     server.grpc_transport.stop.assert_awaited_once()
+    server.checkpoint_manager.cancellations.stop.assert_awaited_once_with()
     server.scheduler.stop.assert_awaited_once()
     server.scheduler.query_service.close.assert_called_once()

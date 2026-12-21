@@ -197,6 +197,9 @@ connect.yaml 配置项
     * - ``recovery.receipt_file`` / ``recovery.submitter`` / ``recovery.scope``
       - 未配置
       - 配套设置私有收据绝对路径、提交方和业务范围，见 :doc:`reconciliation`
+    * - ``recovery.cancel_directory``
+      - 未配置
+      - 受控 Linux 本地执行器的私有目录绝对路径，省略时不提供取消能力
     * - ``security.server_cert_file`` / ``security.server_key_file``
       - 未配置（明文）
       - ``--tls-cert`` / ``--tls-key`` > 本字段；两者必须成对

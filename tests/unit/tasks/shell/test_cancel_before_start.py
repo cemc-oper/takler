@@ -194,8 +194,11 @@ def test_only_exact_owner_can_revoke_the_shared_loop_slot(tmp_path, monkeypatch)
                 )
                 is None
             )
-            held = hold(one, job)
-            assert held and await held.withdraw()
+            identity = (job, job.definition_generation, job.attempt_id)
+            assert two._native_tree.hold_pending_start(*identity) is None
+            held = one._native_tree.hold_pending_start(*identity)
+            assert held and hold(one, job) is None
+            assert await held.withdraw()
             await wait_for(lambda: not runner.command_budget().pending)
             assert len((tmp_path / "birth").read_text().splitlines()) == 1
             assert job.attempt_id != another.attempt_id

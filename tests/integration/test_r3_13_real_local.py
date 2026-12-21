@@ -126,8 +126,11 @@ def _definition(tmp_path, client, preinit_first=False):
     return output
 
 
+@pytest.mark.parametrize(
+    "requeue_before_stop", [False, True], ids=["complete", "requeued"]
+)
 def test_real_local_child_limit_output_and_restart(
-    takler_server, tmp_path, monkeypatch
+    takler_server, tmp_path, monkeypatch, requeue_before_stop
 ):
     orvix, child_cli = _paired_binaries(monkeypatch)
     definition = _definition(tmp_path, child_cli)
@@ -196,6 +199,13 @@ def test_real_local_child_limit_output_and_restart(
             assert directives["output"] == task.jobout_path
             assert directives["error"] == task.jobout_path + ".err"
         old_attempt = first.attempt_id
+        assert old_attempt and second.attempt_id and old_attempt != second.attempt_id
+        if requeue_before_stop:
+            # Invalidate a genuine attempt under a manual halt. A restart
+            # requires independent evidence before this write is legal again.
+            assert client.run_command_server_halt().flag == 0
+            assert client.run_command_requeue(["/paired/first"]).flag == 0
+            assert first.state.node_status is NodeStatus.queued and not first.attempt_id
     finally:
         (tmp_path / "release-first").touch()
         (tmp_path / "release-second").touch()
@@ -208,9 +218,11 @@ def test_real_local_child_limit_output_and_restart(
     try:
         restored = runner.server.bunch
         assert restored.server_state.status is ServerStatus.halted
-        assert (
-            restored.find_node("/paired/first").state.node_status is NodeStatus.complete
-        )
+        assert restored.recovery_held
+        current = restored.find_node("/paired/first")
+        expected = NodeStatus.queued if requeue_before_stop else NodeStatus.complete
+        assert current.state.node_status is expected
+        assert current.attempt_id == first.attempt_id
         assert (
             restored.find_node("/paired/second").state.node_status
             is NodeStatus.complete
@@ -221,7 +233,15 @@ def test_real_local_child_limit_output_and_restart(
         control = runner.make_client()
         control.start()
         try:
-            assert control.run_command_requeue(["/paired/first"]).flag == 0
+            # The paired Orvix fixture has no independent whole-window journal.
+            # A complete tree or a prior manual halt cannot release the hold.
+            rejected = control.run_command_requeue(["/paired/first"])
+            assert rejected.flag == 16
+            (item,) = rejected.results
+            assert item.flag == 14 and item.effect == "none"
+            assert control.run_command_server_resume().flag == 33
+            assert restored.recovery_held
+            # Reject the retired attempt or a live-format ID from the other task.
             stale = subprocess.run(
                 [
                     str(child_cli),
@@ -235,7 +255,7 @@ def test_real_local_child_limit_output_and_restart(
                     "--event-name",
                     "ready",
                     "--attempt-id",
-                    old_attempt,
+                    old_attempt if requeue_before_stop else second.attempt_id,
                 ],
                 capture_output=True,
                 text=True,
@@ -244,8 +264,13 @@ def test_real_local_child_limit_output_and_restart(
             assert "attempt_mismatch" in stale.stdout + stale.stderr
             time.sleep(0.15)
             assert len(ledger.read_text().splitlines()) == 2
+            assert current.state.node_status is expected
+            assert current.attempt_id == first.attempt_id
+            assert restored.find_node("/paired").find_limit("slots").value == 0
             _record(
-                "success_and_recovery",
+                "requeue_then_recovery"
+                if requeue_before_stop
+                else "success_and_recovery",
                 {
                     "starts": ledger.read_text().splitlines(),
                     "outputs": {
@@ -259,6 +284,9 @@ def test_real_local_child_limit_output_and_restart(
                     "restored_limit": restored.find_node("/paired")
                     .find_limit("slots")
                     .value,
+                    "requeued_before_stop": requeue_before_stop,
+                    "requeue_rejection": item.flag,
+                    "recovery_held": restored.recovery_held,
                     "stale_report_exit": stale.returncode,
                     "starts_after_restart": len(ledger.read_text().splitlines()),
                 },

@@ -71,3 +71,22 @@ Linux ARM64, musl, macOS, native Windows, other Python implementations
 and free-threaded builds remain untested. The Bash matrix assumes a
 POSIX environment. This check covers local wheels and leaves portable
 wheel distribution, hosted CI results and cluster integration open.
+
+## Recovery checks with service API 10
+
+The install probes decode a recovery request without loading the server
+binding, check both recovery and cancellation CLI entry points and reject
+a missing or mismatched binding. Each server variant restarts from its
+own real final checkpoint. With authentication disabled a remote resume
+must return flag 33. The local host sees a missing receipt source as an
+unresolved problem. In the Linux smoke fixture the only task completed
+in process, with no external executor. A complete, fenced empty journal
+therefore permits a local confirmation followed by a separate resume.
+Never substitute an empty journal for unavailable production records.
+
+The historical v3 [process rehearsal](../tools/release/rehearse.py)
+uses an isolated pre-native release and simulated child reports. The
+new reader keeps the recovery hold even after a late completion. Its
+periodic save keeps the waiting task queued. The legacy reader tests
+file compatibility only. This fixture has no trusted executor inventory
+and provides no authorization to transfer a live submission queue.

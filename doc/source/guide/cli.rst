@@ -371,11 +371,16 @@ Python 与 Go 客户端均提供。三个命令接受 ``--host``、``--port``，
         --action ACTION --proof HASH [--operation UUID]
     takler-client-py recovery confirm --session UUID --revision HASH --manifest HASH
         --evidence HASH [--operation UUID]
+    takler-client-py recovery cancel --instance UUID --path TASK_PATH
+        --generation UUID --attempt UUID --reason TEXT [--operation UUID]
     takler-client-py recovery operation --operation UUID
 
 命令接受 ``--host`` 与 ``--port``。先确认目标支持所需操作，逐页核对到
 ``next_cursor`` 为空。处置时传单项的证据，核准时传全量清单的证据。
-使用独立请求编号，响应丢失后按原编号查询。成功核准仍保持暂停。
+取消前确认 ``backend`` 为 ``local`` 且 ``operations`` 包含 ``cancel``。
+从能力响应取得实例 UUID，核对绝对任务路径、定义世代和原尝试编号。
+原因不得含凭据。受理后仍须核查进程终态和名额，不能据此立即重提。
+每次写操作使用独立请求编号，响应丢失后按原编号查询。成功核准仍保持暂停。
 操作顺序与本地接口见 :doc:`/operation/reconciliation`。
 
 两个客户端的差异

@@ -130,6 +130,10 @@ recovery 段
 私有收据的绝对路径，``recovery.scope`` 选定唯一的业务范围，
 ``recovery.submitter`` 指定唯一获准的提交方。三项缺一不可。
 不配置时仍可读取 v3 并接收原作业上报，缺少独立依据会阻止恢复调度。
+
+只有受控的 Linux 本地提交方可另设 ``recovery.cancel_directory``。
+填入服务用户独占的 ``0700`` 目录绝对路径，在启动前创建。省略时
+不提供取消能力。配置目录后，仍须由本地执行器持有原进程句柄并登记绑定。
 详见 :doc:`reconciliation`。
 
 security 段

@@ -9,7 +9,6 @@ import sys
 from takler.core import Task
 from takler.exceptions import FlowStateError
 from takler.logging import get_logger
-from takler.tasks.shell.shell_runner import hold_start
 
 from ..zombie import ChildAction
 from . import cancellation as state
@@ -154,7 +153,8 @@ class Cancellations:
                     return op
                 # The executor must have the only path to start this attempt.
                 # Local removal is possible only for a registered shell command.
-                gate = hold_start(m.bunch, task, op.generation, op.attempt)
+                tree = m.query_scheduler.core_backend.tree
+                gate = tree.hold_pending_start(task, op.generation, op.attempt)
                 try:
                     self._protect(op, task)
                 except BaseException:

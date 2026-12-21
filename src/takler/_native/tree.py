@@ -10,7 +10,7 @@ from takler.core import HaltCause, NodeStatus
 from takler.core import task_node as hooks
 from takler.core._fields import LIMIT
 from takler.exceptions import FlowStateError, UnsupportedValueError
-from takler.tasks.shell.shell_runner import command_budget
+from takler.tasks.shell.shell_runner import command_budget, hold_start
 from takler.tasks.shell.shell_script_task import uses_builtin_submit
 
 from .builder import Layout
@@ -469,6 +469,10 @@ class LiveTree:
     def shell_budget():
         """Resolve the executor's shared budget in the scheduler's running loop."""
         return command_budget()
+
+    def hold_pending_start(self, node, generation: str, attempt: str):
+        """Suspend a pending launch only if this tree owns the exact attempt."""
+        return hold_start(self.bunch, node, generation, attempt)
 
     def retry_shell(self, index, budget):
         """Revalidate one registered candidate, including compact range entries."""
