@@ -39,7 +39,7 @@ import pytest
 # ``tests/unit/packaging/test_pyproject.py`` -> project root.
 PYPROJECT_PATH = Path(__file__).resolve().parents[3] / "pyproject.toml"
 
-EXPECTED_EXTRAS = {"server", "tui", "log", "http"}
+EXPECTED_EXTRAS = {"native", "server", "tui", "log", "http"}
 EXPECTED_GROUPS = {"dev", "test", "docs"}
 EXPECTED_SCRIPTS = {"takler-server", "takler-client-py", "takler-tui"}
 FORBIDDEN_SCRIPTS = {"takler", "takler_client"}
@@ -136,9 +136,12 @@ def test_server_extra_matches_the_workspace_binding(pyproject, project):
         (PYPROJECT_PATH.parent / source / "pyproject.toml").read_text()
     )
     assert binding["project"]["name"] == package
-    assert project["optional-dependencies"]["server"] == [
-        f"{package}=={binding['project']['version']}"
-    ]
+    extras = project["optional-dependencies"]
+    assert (
+        extras["native"]
+        == extras["server"]
+        == [f"{package}=={binding['project']['version']}"]
+    )
     assert all(not req.startswith("takler-") for req in project["dependencies"])
     assert any(
         isinstance(req, str) and "server" in req

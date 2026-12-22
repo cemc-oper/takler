@@ -16,9 +16,14 @@ from zipfile import ZipFile
 def probe(backend, receiver, transport, directory):
     if receiver == "python":
         sys.modules["takler_summary_kernel"] = None
-    else:
+    elif receiver == "old":
         import takler_summary_kernel as kernel
 
+        assert Path(kernel.__file__).is_relative_to(directory)
+    else:
+        import takler_core_native as kernel
+
+        assert kernel.SUMMARY_API == 1
         assert Path(kernel.__file__).is_relative_to(directory)
     from native.tests.python.test_transports import live_query
     import takler
@@ -127,13 +132,17 @@ def main():
     for server, receiver, transport in itertools.product(
         servers, ["python", "old", "new"], ["http", "grpc"]
     ):
+        if (server, receiver) in (("reference", "new"), ("rust", "old")):
+            # Within one interpreter S6 Core always takes precedence.
+            # Cross-version client pairs run separately, in isolated processes.
+            continue
         with tempfile.TemporaryDirectory() as folder:
             env = {**os.environ, "PYTHONPATH": folder}
             env.pop("TAKLER_CORE_BACKEND", None)
             if server == "reference":
                 with ZipFile(args.reference) as archive:
                     archive.extractall(folder)
-            if receiver != "python":
+            if receiver != "python" or server == "rust":
                 with ZipFile(
                     args.original if receiver == "old" else args.candidate
                 ) as archive:

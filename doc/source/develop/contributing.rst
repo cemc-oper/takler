@@ -23,7 +23,8 @@
 服务绑定。若工具链更新，执行
 ``uv sync --locked --reinstall-package takler-core-native`` 强制重建。
 常规运行与 CI 均保留默认设置。运行 ``bash scripts/check_install_matrix.sh``
-可在独立环境检查服务、客户端、HTTP、TUI 和可选 Summary。
+可在独立环境检查纯客户端、原生客户端、服务、HTTP 和 TUI。
+安装选项 ``native`` 和 ``server`` 选择同一份原生库。
 
 代码风格
 --------
@@ -165,8 +166,8 @@ CI
 及覆盖率门槛，并输出最耗时的 30 个测试阶段。
 
 手动触发的 ``install-matrix`` 在 Ubuntu 上分别使用 CPython 3.11～3.14
-构建 wheel。它在独立环境检查客户端、服务端、HTTP、TUI、带 Summary 的
-服务端及带 Summary 的客户端，最后卸载并检查命令入口。可用
+构建 wheel。它在独立环境检查纯客户端、带原生加速的客户端、
+服务、HTTP、TUI 和多选项组合，最后卸载并检查命令入口。可用
 ``TAKLER_INSTALL_PYTHON=3.12 bash scripts/check_install_matrix.sh``
 复现其中一项。复用本机已有制品时，将 ``TAKLER_WHEEL_DIR`` 指向包含
 ``manifest.json`` 和三个 wheel 的可信目录。

@@ -57,6 +57,7 @@ def read_root(port):
     try:
         client.start()
         assert client.run_query_snapshot().ordered_paths == ("/",)
+        assert client.query_client._last_summary == ("combined", 0, 1, 0)
         with client.open_monitor() as reader:
             view = reader.refresh(5)
             assert view.ordered_paths == ("/",)
@@ -179,25 +180,25 @@ def check(variant, checkpoint):
     check_preview()
     request = wire.Inspect(version=1, op="inspect")
     assert wire.decode(wire.encode(request), request=True) == request
-    summary = variant in ("summary", "summary-client")
-    assert (find_spec("takler_summary_kernel") is not None) == summary
-    if summary:
-        import takler_summary_kernel
-
-        assert takler_summary_kernel.API_VERSION == 1
-    if variant in ("client", "tui", "summary-client"):
-        assert find_spec("takler_core_native") is None
-        rejected(checkpoint, missing=True)
-        return
-    if variant == "http":
+    assert find_spec("takler_summary_kernel") is None
+    assert "takler_core_native" not in sys.modules
+    if variant in ("http", "http-client", "all"):
         from takler.client import http_transport as client_http
         from takler.server import http_transport as server_http
 
         assert client_http and server_http
+    if variant in ("client", "tui", "http-client"):
+        assert find_spec("takler_core_native") is None
+        rejected(checkpoint, missing=True)
+        return
+    if variant == "all":
+        import loguru
+
+        assert loguru.logger
 
     import takler_core_native as native
 
-    assert native.SERVICE_API == 10
+    assert native.SERVICE_API == 10 and native.SUMMARY_API == 1
     native.SERVICE_API = -1
     rejected(checkpoint)
     native.SERVICE_API = 10

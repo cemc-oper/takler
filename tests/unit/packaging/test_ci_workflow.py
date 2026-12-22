@@ -346,6 +346,7 @@ def test_scheduler_ci_uses_the_default_owner(test_job):
         ("owner", "entrypoints", "service_api"),
         ("flow_batch", "recovery"),
         ("selection",),
+        ("summary_api", "capabilities"),
     ):
         assert any(
             all(f"native/tests/python/test_{module}.py" in cmd for module in group)

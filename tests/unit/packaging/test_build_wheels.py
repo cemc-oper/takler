@@ -138,3 +138,24 @@ def test_reject_changed_or_ambiguous_wheel(bundle, builder):
     (bundle / "takler-2.whl").write_bytes(b"other")
     with pytest.raises(ValueError, match="one matching takler"):
         verify(bundle)
+
+
+def test_combined_extra_and_workspace_follow_one_version(builder):
+    import tomllib
+
+    root = Path(__file__).parents[3]
+
+    def read(path):
+        with (root / path).open("rb") as stream:
+            return tomllib.load(stream)
+
+    native = read("native/crates/takler-py/pyproject.toml")["project"]
+    assert native["name"] == "takler-core-native"
+    assert native["version"] == builder["CORE_VERSION"]
+    assert set(read("native/Cargo.toml")["workspace"]["members"]) == {
+        "crates/takler-core",
+        "crates/takler-protocol",
+        "crates/takler-query",
+        "crates/takler-py",
+    }
+    assert set(builder["PROJECTS"]) == {"takler", "takler_core_native"}

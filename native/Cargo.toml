@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/takler-core", "summary", "crates/takler-protocol", "crates/takler-query", "crates/takler-py"]
+members = ["crates/takler-core", "crates/takler-protocol", "crates/takler-query", "crates/takler-py"]
 default-members = ["crates/takler-core"]
 resolver = "3"
 

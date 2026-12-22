@@ -4,8 +4,8 @@
 Install the [server extra](#install-the-scheduler-or-just-the-client) before
 creating a server. [Preloaded Flows](tests/service.md#original-python-example)
 and an [initially empty service](tests/service.md#initially-empty-service)
-share one `TaklerServer` API. The optional Summary receiver works independently
-in a client-only installation.
+share one `TaklerServer` API. Install the native extra for accelerated initial summaries.
+A pure client can read the same summaries without Rust.
 
 The [migration archive](tests/migration-archive.md) records the merge,
 the removal of the Python scheduler and the verified builds. Develop from
@@ -14,7 +14,8 @@ the original Python behavior in an isolated checkout. Record the imported
 package path and revision when comparing builds.
 
 The [Cargo workspace](Cargo.toml) contains `takler-core`, `takler-protocol`,
-`takler-query`, the `takler-py` service binding and the [Summary receiver](summary/README.md).
+`takler-query` and `takler-py`. The last crate binds the service and
+[summary receiver](tests/receiver-contract.md) to Python.
 Keep scheduling state transitions free of I/O.
 
 Run repository commands from the root of the Takler checkout. Build artifacts, virtual environments, credentials and private scenario evidence stay out of version control.
@@ -23,9 +24,10 @@ Run repository commands from the root of the Takler checkout. Build artifacts, v
 
 Run `python scripts/build_wheels.py ../wheels` in a clean Git checkout
 with uv, a Rust 2024 toolchain and the target Python interpreter available.
-Use a fresh destination for each interpreter. Pass `--without-summary` to
-omit the optional receiver, or `--client-only` to build just the Python
-wheel without compiling Rust. Both bindings share `native/Cargo.lock`.
+Use a fresh destination for each interpreter. The default builds the
+main wheel and one Core wheel. Pass `--client-only` to build just the
+Python wheel without compiling Rust. Use `--verify --legacy` when
+checking archived S4 or S5 sets. Keep those sets in separate directories.
 The command checks `uv.lock`, builds the wheels and installs them with locked
 runtime constraints in a temporary environment. It checks imports in isolated
 Python and records the installed versions, paths relative to that environment,
@@ -52,8 +54,9 @@ wheel=$(find ../wheels -name 'takler-*.whl' -print -quit)
 python -m pip install --find-links ../wheels "${wheel}[server]"
 ```
 
-Use `python -m pip install "$wheel"` for a pure Python client. The Summary
-wheel can be installed and removed independently. Remove the scheduler
+Use `python -m pip install "$wheel"` for a pure Python client. Install `"${wheel}[native]"`
+with the matching wheel directory to enable the receiver. Both native
+and server extras select the same binding. Remove the scheduler
 with `python -m pip uninstall takler takler-core-native`. Installing just
 the Python wheel again leaves the client able to read Summary pages.
 
@@ -84,7 +87,7 @@ The default deterministic Hypothesis run compares 150 small flat or nested flows
 
 ## Service binding
 
-Build with `uv build --offline --wheel native/crates/takler-py`, install the matching wheel and run `python -m pytest -qs native/tests/python`. The private `takler_core_native` module uses typed commands and byte strings. Keep external execution and authentication in the Python host. The optional client receiver has no dependency on this module.
+Build with `uv build --offline --wheel native/crates/takler-py`, install the matching wheel and run `python -m pytest -qs native/tests/python`. The private `takler_core_native` module uses typed commands and byte strings. Keep external execution and authentication in the Python host. Its summary attribute is used only for compatible client reads.
 
 The M1 Python replay with a two-node slice budget matched 80 steps. Across six engines, `Core.counts()` recorded 379 calls, 18,906 request bytes and 86,349 reply bytes. This includes six initial definitions, rejected commands, individual ticket exchanges and two diagnostic reads per step. Counters exclude their own reads, Python exception objects and allocator overhead. A step's tick label records order in these untimed workflows. Use explicit clock commands for calendar input.
 
@@ -100,7 +103,7 @@ API fails before attaching the change tracker. A running instance never
 switches engines on failure.
 
 Run `bash scripts/check_install_matrix.sh` to check a pure client, a
-server, HTTP dependencies, the TUI and optional Summary in separate
+server, HTTP dependencies, the TUI and native client in separate
 environments. Each server checks the LiveCore owner, reads a real
 snapshot and saves a checkpoint. Client-only environments must reject
 server construction. The binding tests also reject an incompatible API.
@@ -112,7 +115,7 @@ A malformed local builder is rejected on registration. If a previous checkpoint 
 [Scheduling qualification](benches/scheduling-qualification.md) covers the
 version checks, isolated comparisons and submission limits. The
 [upgrade guide](../doc/source/operation/scheduling.rst) describes the matching
-0.1.5 wheel, event-driven scheduling and paused recovery.
+0.1.6 wheel, event-driven scheduling and paused recovery.
 
 The [binding measurements](benches/binding.md) cover batched registration and native traversal. Reports from M1 through M5 describe the earlier implementation.
 

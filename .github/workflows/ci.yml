@@ -71,6 +71,11 @@ jobs:
     - name: Verify the default service and both Python entry points
       run: |
         uv run python -m pytest -q native/tests/python/test_owner.py native/tests/python/test_entrypoints.py native/tests/python/test_service_api.py
+    - name: Require the combined summary receiver and both transport paths
+      env:
+        TAKLER_TEST_RECEIVER: combined
+      run: |
+        uv run python -m pytest -q native/tests/python/test_summary_api.py native/tests/python/test_capabilities.py tests/integration/test_summary_native.py
     - name: Check batch registration and in-flight recovery
       run: |
         uv run python -m pytest -q native/tests/python/test_flow_batch.py native/tests/python/test_recovery.py
@@ -157,7 +162,7 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
         enable-cache: true
-    - name: Check client, server, HTTP, TUI, Summary and binding failures
+    - name: Check pure clients, combined native installs and binding failures
       env:
         TAKLER_INSTALL_PYTHON: ${{ matrix.python-version }}
       run: bash scripts/check_install_matrix.sh

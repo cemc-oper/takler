@@ -315,15 +315,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "takler-summary-kernel"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde_json",
- "takler-query",
-]
-
-[[package]]
 name = "target-lexicon"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
