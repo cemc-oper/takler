@@ -134,7 +134,7 @@ async def exercise(root, mode, receiver_mode):
     assert mode not in REJECTED
     assert server.scheduler.core_backend.name == "rust"
     assert server.scheduler.core_backend.state_owner == "takler_core_native.LiveCore"
-    if mode == "old":
+    if mode in ("old", "rollback"):
         assert version("takler-core-native") == "0.1.5"
     else:
         assert version("takler-core-native") == "0.1.6"
@@ -155,7 +155,9 @@ async def exercise(root, mode, receiver_mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("mode", choices=["old", "default", "rust", *sorted(REJECTED)])
+    parser.add_argument(
+        "mode", choices=["old", "rollback", "default", "rust", *sorted(REJECTED)]
+    )
     parser.add_argument("--receiver", choices=("standalone", "combined", "mismatched"))
     args = parser.parse_args()
     os.umask(0o077)

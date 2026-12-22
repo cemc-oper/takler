@@ -41,3 +41,14 @@ probe missing
 install_wheel "$dist"/takler_core_native-*.whl
 probe default --receiver combined
 uv pip check --python "$p"
+"$p" -IB native/tools/release/transitions.py "$work" "$dist" "$old"
+# Roll back the entire environment using independent copies of the final pair.
+mkdir "$work/rollback"
+cp "$work/state.check" "$work/state.check.b" "$work/rollback/"
+sha256sum "$work/state.check" "$work/state.check.b" > "$work/before.sha256"
+uv venv --offline --python "$minor" "$work/rollback/env"
+rollback="$work/rollback/env/bin/python"
+uv pip install --offline --python "$rollback" -r "$root/runtime.txt" "$old"/*.whl
+uv pip check --python "$rollback"
+"$rollback" -IB native/tools/release/installed.py "$work/rollback" rollback --receiver standalone
+sha256sum -c "$work/before.sha256"
