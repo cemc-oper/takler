@@ -1,6 +1,7 @@
 """Build and smoke-test one interpreter's Takler distributions from the repo root."""
 
 import argparse
+from email.parser import BytesHeaderParser
 import hashlib
 from importlib import import_module, metadata
 import json
@@ -10,12 +11,16 @@ import subprocess
 import sys
 import sysconfig
 from tempfile import TemporaryDirectory
+from zipfile import BadZipFile, ZipFile
 
 PROJECTS = {
     "takler": ".",
     "takler_core_native": "native/crates/takler-py",
-    "takler_summary_kernel": "native/summary",
 }
+CORE = "takler_core_native"
+LEGACY = "takler_summary_kernel"
+CORE_VERSION = "0.1.6"
+LEGACY_APIS = {"0.1.4": 9, "0.1.5": 10}
 
 
 def inspect_install(modules):
@@ -24,14 +29,24 @@ def inspect_install(modules):
         module = import_module(name)
         origin = Path(module.__file__).resolve().relative_to(Path(sys.prefix).resolve())
         record = {"version": metadata.version(name), "origin": origin.as_posix()}
-        if name == "takler_core_native":
-            record["service_api"] = module.SERVICE_API
-            if module.SERVICE_API != 10 or not callable(module.LiveCore):
-                raise RuntimeError("incompatible Core service API")
-        if name == "takler_summary_kernel":
-            record["api"] = module.API_VERSION
-            if module.API_VERSION != 1:
-                raise RuntimeError("incompatible Summary API")
+        if name == CORE:
+            from takler._native.capabilities import supports_service, supports_summary
+
+            if record["version"] != CORE_VERSION or not supports_service(module):
+                raise RuntimeError("incompatible Core service API or version")
+            if not supports_summary(module):
+                raise RuntimeError("incompatible combined Summary API")
+            binary = Path(module.takler_core_native.__file__).resolve()
+            if binary.parent != Path(module.__file__).resolve().parent:
+                raise RuntimeError("Core library outside the installed package")
+            record.update(
+                service_api=module.SERVICE_API,
+                summary_api=module.SUMMARY_API,
+                library=binary.relative_to(Path(sys.prefix).resolve()).as_posix(),
+                library_sha256=sha256(binary),
+            )
+        elif name != "takler":
+            raise ValueError(f"Unexpected distribution {name}")
         records[name] = record
     return records
 
@@ -50,42 +65,107 @@ def native_target():
     }
 
 
-def selected_packages(summary, client_only):
-    yield "takler"
-    if not client_only:
-        yield "takler_core_native"
-        if summary:
-            yield "takler_summary_kernel"
+def selected_packages(client_only):
+    return ("takler",) if client_only else tuple(PROJECTS)
 
 
-def verify(output, summary, client_only=False):
-    """Check a trusted local build before passing its wheels to the installer."""
+def _check_wheel(path, name, record, core_version, legacy):
+    with ZipFile(path) as archive:
+        version = record["version"]
+        prefix = f"{name}-{version}"
+        metadata = BytesHeaderParser().parsebytes(
+            archive.read(f"{prefix}.dist-info/METADATA")
+        )
+        if metadata["Name"].replace("-", "_") != name or metadata["Version"] != version:
+            raise ValueError(f"Distribution metadata mismatch in {path.name}")
+        tags = BytesHeaderParser().parsebytes(archive.read(f"{prefix}.dist-info/WHEEL"))
+        tag = tags["Tag"]
+        if not tag or path.name != f"{prefix}-{tag}.whl":
+            raise ValueError(f"Wheel tag mismatch in {path.name}")
+        if name == "takler":
+            if tag != "py3-none-any":
+                raise ValueError(f"Expected a portable main wheel in {path.name}")
+            requires = metadata.get_all("Requires-Dist", [])
+            for extra in ("server",) if legacy else ("server", "native"):
+                if (
+                    f'takler-core-native=={core_version}; extra == "{extra}"'
+                    not in requires
+                ):
+                    raise ValueError(
+                        f"Incorrect Core dependency for {extra} in {path.name}"
+                    )
+        else:
+            python = sys.implementation.cache_tag.replace("cpython-", "cp")
+            if not tag.startswith(f"{python}-{python}-"):
+                raise ValueError(f"Wrong Python ABI in {path.name}")
+            if not legacy:
+                lib = Path(record["library"])
+                if lib.parent.name != name or lib.is_absolute() or ".." in lib.parts:
+                    raise ValueError(f"Invalid library path in {path.name}")
+                data = archive.read(f"{name}/{lib.name}")
+                if hashlib.sha256(data).hexdigest() != record["library_sha256"]:
+                    raise ValueError(f"Native payload mismatch in {path.name}")
+
+
+def verify(output, client_only=False, *, legacy=False):
+    """Verify a trusted local manifest. Historical bundles require explicit opt-in."""
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+    records = manifest["packages"]
+    if (legacy and "format" in manifest) or (
+        not legacy and manifest.get("format") != 2
+    ):
+        raise ValueError("Wrong manifest format. Use --verify --legacy only for S4/S5.")
     target = native_target()
     if not client_only and manifest.get("target") != target:
         raise ValueError(
             f"Native wheels target {manifest.get('target')}, expected {target}. "
             "Build a fresh directory with the target Python or use --client-only."
         )
-    for name in selected_packages(summary, client_only):
-        record = manifest["packages"].get(name)
+    expected = {"takler", CORE, LEGACY} if legacy else set(PROJECTS)
+    if set(records) != expected and not (client_only and set(records) == {"takler"}):
+        raise ValueError(f"Unexpected package set: {sorted(records)}")
+    core_version = CORE_VERSION
+    if legacy:
+        core_version = records.get(CORE, {}).get("version", "0.1.5")
+        if core_version not in LEGACY_APIS:
+            raise ValueError("Unknown historical Core version")
+    if CORE in records:
+        core = records[CORE]
+        if core["version"] != core_version or core["service_api"] != (
+            LEGACY_APIS[core_version] if legacy else 10
+        ):
+            raise ValueError("Mismatched Core release or service API")
+        if legacy:
+            if records[LEGACY]["version"] != "0.1.0" or records[LEGACY]["api"] != 1:
+                raise ValueError("Mismatched historical Summary API")
+        elif type(core.get("summary_api")) is not int or core["summary_api"] != 1:
+            raise ValueError("Missing or incompatible combined Summary API")
+    for name in ("takler",) if client_only else records:
+        record = records[name]
         matches = list(output.glob(f"{name}-*.whl"))
-        if not record or len(matches) != 1 or matches[0].name != record["wheel"]:
-            raise ValueError(
-                f"Expected one matching {name} wheel in {output}. "
-                "Build the required packages in a fresh directory."
-            )
+        if len(matches) != 1 or matches[0].name != record["wheel"]:
+            raise ValueError(f"Expected one matching {name} wheel in {output}.")
         path = matches[0]
         if path.is_symlink() or not path.is_file() or sha256(path) != record["sha256"]:
             raise ValueError(f"Cannot verify {path.name}. Check the local build.")
+        _check_wheel(path, name, record, core_version, legacy)
+    extra = {p.name for p in output.glob("*.whl")} - {
+        r["wheel"] for r in records.values()
+    }
+    if extra:
+        raise ValueError(f"Unexpected wheel files: {sorted(extra)}")
+    sums = (output / "SHA256SUMS").read_text().splitlines()
+    if sorted(sums) != sorted(f"{r['sha256']}  {r['wheel']}" for r in records.values()):
+        raise ValueError("SHA256SUMS does not match manifest.json")
+    return manifest
 
 
-def build(output, summary, client_only=False):
+def build(output, client_only=False):
     output.mkdir(parents=True, exist_ok=False)
     python = sys.executable
     subprocess.run(["uv", "lock", "--check", "--python", python], check=True)
     wheels = {}
-    for name in selected_packages(summary, client_only):
+    for name in selected_packages(client_only):
         project = PROJECTS[name]
         subprocess.run(
             [
@@ -145,6 +225,7 @@ def build(output, summary, client_only=False):
     for name, path in wheels.items():
         records[name].update(wheel=path.name, sha256=sha256(path))
     manifest = {
+        "format": 2,
         "python": sys.version.split()[0],
         "target": native_target(),
         "packages": records,
@@ -159,6 +240,7 @@ def build(output, summary, client_only=False):
         "".join(f"{item['sha256']}  {item['wheel']}\n" for item in records.values()),
         encoding="utf-8",
     )
+    verify(output, client_only)
 
 
 if __name__ == "__main__":
@@ -177,9 +259,29 @@ if __name__ == "__main__":
             action="store_true",
             help="check an existing build without installing",
         )
+        parser.add_argument(
+            "--legacy",
+            action="store_true",
+            help="verify an archived S4 or S5 wheel set",
+        )
         args = parser.parse_args()
-        operation = verify if args.verify else build
+        if args.without_summary:
+            parser.error(
+                "Core now includes Summary. Omit --without-summary or use --client-only."
+            )
+        if args.legacy and not args.verify:
+            parser.error("--legacy is only supported with --verify")
         try:
-            operation(args.output.resolve(), not args.without_summary, args.client_only)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            if args.verify:
+                verify(args.output.resolve(), args.client_only, legacy=args.legacy)
+            else:
+                build(args.output.resolve(), args.client_only)
+        except (
+            OSError,
+            BadZipFile,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ) as error:
             parser.error(f"Invalid wheel directory or manifest. {error}")

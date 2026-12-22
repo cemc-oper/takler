@@ -58,12 +58,14 @@ def check_socket(port, root, mode, receiver_mode):
         with patch.object(query_client, "create_receiver", observed):
             view = client.run_query_snapshot()
         assert view.ordered_paths == ("/", "/release", "/release/preserved")
-        if receiver_mode == "native":
+        if receiver_mode in {"combined", "standalone"}:
             assert len(receivers) == 1 and receivers[0].kernel.counts() == (1, 0)
+            if receiver_mode == "combined":
+                assert receivers[0].source == "combined"
+                assert "takler_summary_kernel" not in sys.modules
         else:
             assert not receivers
-            if receiver_mode == "absent":
-                assert find_spec("takler_summary_kernel") is None
+            assert client.query_client._last_summary.source == "python"
     finally:
         client.close_channel()
 
@@ -92,13 +94,15 @@ async def exercise(root, mode, receiver_mode):
             takler_core_native.SERVICE_API = -1
     if mode == "missing":
         assert find_spec("takler_core_native") is None
-    if receiver_mode != "absent":
+    if receiver_mode == "standalone":
         import takler_summary_kernel
 
         assert Path(takler_summary_kernel.__file__).is_relative_to(sys.prefix)
         assert takler_summary_kernel.API_VERSION == 1
+    if receiver_mode in {"combined", "mismatched"}:
+        assert takler_core_native.SUMMARY_API == 1
         if receiver_mode == "mismatched":
-            takler_summary_kernel.API_VERSION = -1
+            takler_core_native.SUMMARY_API = -1
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -128,13 +132,12 @@ async def exercise(root, mode, receiver_mode):
             assert probe.connect_ex(("127.0.0.1", port)) != 0
         return
     assert mode not in REJECTED
+    assert server.scheduler.core_backend.name == "rust"
+    assert server.scheduler.core_backend.state_owner == "takler_core_native.LiveCore"
     if mode == "old":
-        assert not hasattr(server.scheduler, "core_backend")
+        assert version("takler-core-native") == "0.1.5"
     else:
-        assert server.scheduler.core_backend.name == "rust"
-        assert (
-            server.scheduler.core_backend.state_owner == "takler_core_native.LiveCore"
-        )
+        assert version("takler-core-native") == "0.1.6"
     # The announced host and the transport listener are separate settings.
     server.grpc_transport.host = "127.0.0.1"
     await server.start()
@@ -153,14 +156,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("mode", choices=["old", "default", "rust", *sorted(REJECTED)])
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument(
-        "--native-client", dest="receiver", action="store_const", const="native"
-    )
-    group.add_argument(
-        "--mismatched-client", dest="receiver", action="store_const", const="mismatched"
-    )
-    parser.set_defaults(receiver="absent")
+    parser.add_argument("--receiver", choices=("standalone", "combined", "mismatched"))
     args = parser.parse_args()
     os.umask(0o077)
     asyncio.run(exercise(args.root, args.mode, args.receiver))
