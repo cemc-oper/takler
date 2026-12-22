@@ -84,3 +84,18 @@ class FakeClock:
 def fake_clock() -> FakeClock:
     """A fresh :class:`FakeClock` starting at logical time 0.0."""
     return FakeClock()
+
+
+@pytest.fixture(scope="module")
+def native_summary():
+    """Only a deliberately pure client job may omit the native differential suite."""
+    import os
+    from takler._native.query import select_receiver
+
+    expected = os.environ.get("TAKLER_TEST_RECEIVER", "combined")
+    selected = select_receiver()
+    assert expected in ("combined", "standalone", "python")
+    assert selected.source == expected, selected.reason
+    if expected == "python":
+        pytest.skip("explicit Python-only summary job")
+    return selected.source

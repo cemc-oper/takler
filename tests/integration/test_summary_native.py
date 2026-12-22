@@ -10,16 +10,17 @@ from tests.integration.test_query_client_b import (
     test_query_since_sparse_and_structure_reset as test_query_since_sparse_and_structure_reset,
 )
 
-pytest.importorskip("takler_summary_kernel")
+pytestmark = pytest.mark.usefixtures("native_summary")
 
 
 @pytest.fixture(autouse=True)
-def require_native_path(monkeypatch):
+def require_native_path(monkeypatch, native_summary):
     original = _summary_receiver._Receiver.decode
     counts = []
 
     def decode(self, raw):
         result = original(self, raw)
+        assert self.source == native_summary
         counts.append(self.kernel.counts())
         return result
 

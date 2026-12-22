@@ -73,6 +73,7 @@ struct Kernel {
     order: Py<PyList>,
     assembly: Assembly,
     node_class: Py<PyAny>,
+    prepared_native: bool,
     native_pages: usize,
     fallback_pages: usize,
 }
@@ -94,6 +95,7 @@ impl Kernel {
             order: PyList::empty(py).unbind(),
             assembly: Assembly::new(scope, depth, old_size, limit),
             node_class,
+            prepared_native: false,
             native_pages: 0,
             fallback_pages: 0,
         }
@@ -103,6 +105,7 @@ impl Kernel {
     // actual nodes are checked here, retained privately, and consumed by append.
     fn prepare<'py>(&mut self, py: Python<'py>, raw: &[u8]) -> PyResult<Bound<'py, PyAny>> {
         self.pending.clear();
+        self.prepared_native = false;
         let page = decode_page(raw).map_err(|_| fallback())?;
         let mut header = page.header;
         let pending = page.nodes;
@@ -113,6 +116,7 @@ impl Kernel {
             vec![serde_json::json!({"path":"/", "node_kind":"bunch", "type_id":"header-witness", "status":"unknown", "suspended":false})]
         }));
         self.pending = pending;
+        self.prepared_native = true;
         self.native_pages += 1;
         to_py(py, &Value::Object(header))
     }
@@ -122,11 +126,18 @@ impl Kernel {
         for n in nodes.try_iter()? {
             self.pending.push(from_model(&n?)?);
         }
+        // A header rejected by Python can still pass strict decoding of the
+        // original bytes (for example, the integer token -0). Count it once.
+        if self.prepared_native {
+            self.native_pages -= 1;
+            self.prepared_native = false;
+        }
         self.fallback_pages += 1;
         Ok(())
     }
 
     fn append(&mut self, py: Python<'_>) -> PyResult<()> {
+        self.prepared_native = false;
         let nodes = self.nodes.bind(py);
         let order = self.order.bind(py);
         for n in self.pending.drain(..) {

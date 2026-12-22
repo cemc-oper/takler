@@ -13,7 +13,7 @@ from takler.exceptions import QueryResponseError, ServerResponseError, Transport
 from takler.protocol.query_v1 import decode_query_document, encode_query_document
 from takler.protocol.wire import WireError
 
-pytest.importorskip("takler_summary_kernel")
+pytestmark = pytest.mark.usefixtures("native_summary")
 
 
 class PureClient(qc.QueryClient):
@@ -581,3 +581,21 @@ def test_valid_cross_page_layouts(count, chunk, stem):
         for i in range(0, len(nodes), chunk)
     ]
     assert equal(pages)[0] == "ok"
+
+
+def test_strict_fallback_counts_one_page_and_never_retries(native_summary):
+    # Python decodes the JSON integer -0 as 0. serde_json returns a float
+    # which the original strict page model rejects before accepting raw bytes.
+    valid = raw(page()).replace(b'"page_index":0', b'"page_index":-0')
+    malformed = valid.replace(b'"path":"/"', b'"path":"/","path":"/"')
+    assert malformed != valid
+    client = RustQueryClient(RawTransport(valid, malformed))
+    view = client.read_snapshot()
+    assert view == PureClient(RawTransport(valid)).read_snapshot()
+    assert client._last_summary == (native_summary, 0, 0, 1)
+    if native_summary == "combined":
+        assert client.transport.kernel_counts == (0, 1)
+    with pytest.raises((WireError, ValueError)):
+        client.read_snapshot()
+    assert client.current is view and len(client.transport.requests) == 2
+    assert client._last_summary == (native_summary, 0, 0, 1)

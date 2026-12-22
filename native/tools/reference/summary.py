@@ -58,14 +58,19 @@ class PageSource:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["native", "python"])
+    parser.add_argument("mode", choices=["native", "python", "combined", "standalone"])
     args = parser.parse_args()
     source = PageSource()
     client = QueryClient(source)
     result = client.read_snapshot()
     if result.ordered_paths != ("/", "/流", "/流/任务"):
         raise SystemExit("unexpected paths")
-    if args.mode == "native":
+    if (
+        args.mode in {"combined", "standalone"}
+        and client._last_summary.source != args.mode
+    ):
+        raise SystemExit("wrong receiver")
+    if args.mode != "python":
         if source.counts != (1, 0):
             raise SystemExit("native receiver did not process the page")
     elif source.counts is not None:
