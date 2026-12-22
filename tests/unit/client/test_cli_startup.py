@@ -247,3 +247,56 @@ assert client.query_client is client.query_client
         ],
         check=True,
     )
+
+
+@pytest.mark.parametrize("entry", ["client", "server", "tui"])
+def test_entry_help_and_connection_without_native_extensions(entry, tmp_path):
+    """Importing public APIs and reading configuration must work on client hosts."""
+    path = tmp_path / "connect.yaml"
+    data = connection()
+    data["server"]["http"] = {"port": "3210"}
+    path.write_text(yaml.safe_dump(data))
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            """
+import sys
+sys.modules["takler_core_native"] = None
+sys.modules["takler_summary_kernel"] = None
+
+from takler.client._config import load_client_config
+from takler.client.grpc_transport import GrpcTransport
+from takler.client.recovery import RecoveryDocumentPayload
+from takler.core import Flow
+from takler.server import ConnectConfig
+from takler.server.protocol import takler_pb2
+
+assert RecoveryDocumentPayload is takler_pb2.RecoveryDocumentPayload
+assert Flow("test").add_task("job").name == "job"
+config = load_client_config(sys.argv[1])
+assert isinstance(config, ConnectConfig)
+assert config.server.address.hostname == "localhost"
+assert "takler.server.scheduler" not in sys.modules
+
+entry = sys.argv[2]
+if entry == "client":
+    from takler.client._console import main
+elif entry == "server":
+    from takler.server.cli import main
+else:
+    from takler.tui.__main__ import app as main
+sys.argv = [entry, "--help"]
+try:
+    main()
+except SystemExit as exc:
+    assert exc.code == 0
+assert "takler.server.scheduler" not in sys.modules
+""",
+            str(path),
+            entry,
+        ],
+        check=True,
+        timeout=20,
+    )

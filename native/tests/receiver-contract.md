@@ -35,3 +35,21 @@ incomplete interfaces. SERVICE_API 10 and the top-level API_VERSION 1
 prove nothing about the receiver. Preserve the single writer, original
 attempt identities, v3 validation and recovery hold. Cancellation
 acceptance alone cannot release a slot or authorize a retry.
+
+## Connection and protocol imports
+
+| Consumer | Imported at runtime | Type-only or deferred work |
+| --- | --- | --- |
+| client._console, service_client, transport, credentials | Connection fields, transport choice and credential builders | ConnectConfig is a typing import. client._config loads the model only for settings outside its strict subset, including nested HTTP settings |
+| client.grpc_transport | server.protocol.request and generated service and query stubs | Load query_adapter for query documents and adapter for command results. ProtocolModel and QueryModel are typing imports |
+| client._monitor_transport, client.recovery | Generated query and recovery payloads and stubs | The monitor and recovery wire contracts stay separate from initial summary decoding |
+| tui.__main__, tui.service | ConnectConfig and client calls. The entry point also loads the connection file | TUI delegates its wire traffic to the client |
+| server.cli, server.grpc_transport | Connection model, exception policy, generated bindings, adapter and query_adapter | server.__init__ retains deferred named exports for Scheduler and ConnectConfig |
+
+Address, transport selection, peer trust and operator credential locations
+are shared inputs. Server listener credentials, authentication, audit,
+recovery and job execution policy stay under server control. Keep the
+configuration precedence, public aliases, protocol file location and Go
+copy unchanged. If shared models or generated stubs are moved later,
+provide import compatibility and rerun the [startup checks](../../tests/unit/client/test_cli_startup.py)
+with the client extras and no Takler native libraries.
