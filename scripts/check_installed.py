@@ -33,6 +33,7 @@ def rejected(checkpoint, *, missing=False):
             assert sysconfig.get_platform() in str(error)
             assert f"{sys.version_info.major}.{sys.version_info.minor}" in str(error)
         assert not checkpoint.exists()
+        print("WHEEL_REJECT", str(error))
     else:
         raise AssertionError("accepted an unavailable binding")
 
@@ -47,7 +48,7 @@ def check_preview():
         flow.add_parameter("TAKLER_HOME", str(root / "jobs"))
         flow.add_task(ShellScriptTask("exit", script))
         report = preflight(flow, template_roots=[root])
-        assert report.ok and len(report.jobs) == 1
+        assert report.ok and len(report.jobs) == 1, report
         assert report.jobs[0].node == "/preview/exit"
         assert not (root / "jobs").exists()
 
@@ -205,6 +206,22 @@ def check(variant, checkpoint):
     assert Path(native.takler_core_native.__file__).resolve().is_relative_to(sys.prefix)
     asyncio.run(smoke_server(checkpoint))
     asyncio.run(smoke_recovery(checkpoint))
+    print(
+        "WHEEL_SERVICE",
+        json.dumps(
+            dict(
+                variant=variant,
+                owner="takler_core_native.LiveCore",
+                service_api=native.SERVICE_API,
+                summary_api=native.SUMMARY_API,
+                library=str(native.takler_core_native.__file__),
+                sha256=sha256(
+                    Path(native.takler_core_native.__file__).read_bytes()
+                ).hexdigest(),
+                recovery="verified" if sys.platform.startswith("linux") else "held",
+            )
+        ),
+    )
 
 
 if __name__ == "__main__":
