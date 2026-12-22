@@ -152,13 +152,27 @@ def test_release_workflow_checks_before_publish():
         "ci (Python 3.12)",
         "install smoke (Python 3.11)",
         "install smoke (Python 3.12)",
+        "install smoke (Python 3.13)",
+        "install smoke (Python 3.14)",
         "paired protocol and CLI contracts",
     ):
         assert job in build_commands
     assert '--expected-sha "$GITHUB_SHA"' in build_commands
     assert "release_gate.py manifest" in build_commands
     assert "release_gate.py verify" in build_commands
-    assert publish["needs"] == "build"
+    pairs = workflow["jobs"]["paired"]
+    assert pairs["needs"] == "build"
+    assert pairs["strategy"]["matrix"]["python"] == ["3.11", "3.12", "3.13", "3.14"]
+    pair_commands = "\n".join(step.get("run", "") for step in pairs["steps"])
+    assert "release_gate.py verify" in pair_commands
+    assert "build_wheels.py pair --main-wheel" in pair_commands
+    bundle = workflow["jobs"]["bundle"]
+    assert bundle["needs"] == ["build", "paired"]
+    assert "release_bundle.py linux-x86_64 --tagged" in "\n".join(
+        step.get("run", "") for step in bundle["steps"]
+    )
+    assert publish["needs"] == ["build", "bundle"]
+    assert "dist/*.whl dist/*.tar.gz dist/packages/" in publish_commands
     assert "dry_run" in publish["if"]
     assert "release_gate.py verify" in publish_commands
     assert next(

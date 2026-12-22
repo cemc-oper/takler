@@ -7,6 +7,7 @@ from importlib import import_module, metadata
 import json
 import os
 from pathlib import Path
+from shutil import copyfile
 import subprocess
 import sys
 import sysconfig
@@ -69,7 +70,7 @@ def selected_packages(client_only):
     return ("takler",) if client_only else tuple(PROJECTS)
 
 
-def _check_wheel(path, name, record, core_version, legacy):
+def _check_wheel(path, name, record, core_version, legacy, target):
     with ZipFile(path) as archive:
         version = record["version"]
         prefix = f"{name}-{version}"
@@ -95,7 +96,7 @@ def _check_wheel(path, name, record, core_version, legacy):
                         f"Incorrect Core dependency for {extra} in {path.name}"
                     )
         else:
-            python = sys.implementation.cache_tag.replace("cpython-", "cp")
+            python = "cp" + target["python"].replace(".", "")
             if not tag.startswith(f"{python}-{python}-"):
                 raise ValueError(f"Wrong Python ABI in {path.name}")
             if not legacy:
@@ -107,7 +108,7 @@ def _check_wheel(path, name, record, core_version, legacy):
                     raise ValueError(f"Native payload mismatch in {path.name}")
 
 
-def verify(output, client_only=False, *, legacy=False):
+def verify(output, client_only=False, *, legacy=False, expected_target=None):
     """Verify a trusted local manifest. Historical bundles require explicit opt-in."""
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
     records = manifest["packages"]
@@ -115,7 +116,7 @@ def verify(output, client_only=False, *, legacy=False):
         not legacy and manifest.get("format") != 2
     ):
         raise ValueError("Wrong manifest format. Use --verify --legacy only for S4/S5.")
-    target = native_target()
+    target = expected_target or native_target()
     if not client_only and manifest.get("target") != target:
         raise ValueError(
             f"Native wheels target {manifest.get('target')}, expected {target}. "
@@ -148,7 +149,7 @@ def verify(output, client_only=False, *, legacy=False):
         path = matches[0]
         if path.is_symlink() or not path.is_file() or sha256(path) != record["sha256"]:
             raise ValueError(f"Cannot verify {path.name}. Check the local build.")
-        _check_wheel(path, name, record, core_version, legacy)
+        _check_wheel(path, name, record, core_version, legacy, target)
     extra = {p.name for p in output.glob("*.whl")} - {
         r["wheel"] for r in records.values()
     }
@@ -160,12 +161,21 @@ def verify(output, client_only=False, *, legacy=False):
     return manifest
 
 
-def build(output, client_only=False):
+def build(output, client_only=False, *, main_wheel=None):
     output.mkdir(parents=True, exist_ok=False)
     python = sys.executable
     subprocess.run(["uv", "lock", "--check", "--python", python], check=True)
     wheels = {}
     for name in selected_packages(client_only):
+        if name == "takler" and main_wheel is not None:
+            if (
+                not main_wheel.match("takler-*-py3-none-any.whl")
+                or main_wheel.is_symlink()
+            ):
+                raise ValueError("Expected a portable Takler wheel from the main build")
+            wheels[name] = output / main_wheel.name
+            copyfile(main_wheel, wheels[name])
+            continue
         project = PROJECTS[name]
         subprocess.run(
             [
@@ -233,6 +243,10 @@ def build(output, client_only=False):
             name: sha256(Path(name)) for name in ("uv.lock", "native/Cargo.lock")
         },
     }
+    if Path(".git").exists():
+        manifest["commit"] = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True
+        ).strip()
     (output / "manifest.json").write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
     )
@@ -251,6 +265,11 @@ if __name__ == "__main__":
         parser.add_argument(
             "output", type=Path, help="wheel directory outside the checkout"
         )
+        parser.add_argument(
+            "--main-wheel",
+            type=Path,
+            help="reuse a verified main build when building a native pair",
+        )
         selection = parser.add_mutually_exclusive_group()
         selection.add_argument("--without-summary", action="store_true")
         selection.add_argument("--client-only", action="store_true")
@@ -265,6 +284,8 @@ if __name__ == "__main__":
             help="verify an archived S4 or S5 wheel set",
         )
         args = parser.parse_args()
+        if args.main_wheel and (args.verify or args.client_only):
+            parser.error("--main-wheel is only for building native pairs")
         if args.without_summary:
             parser.error(
                 "Core now includes Summary. Omit --without-summary or use --client-only."
@@ -275,7 +296,9 @@ if __name__ == "__main__":
             if args.verify:
                 verify(args.output.resolve(), args.client_only, legacy=args.legacy)
             else:
-                build(args.output.resolve(), args.client_only)
+                build(
+                    args.output.resolve(), args.client_only, main_wheel=args.main_wheel
+                )
         except (
             OSError,
             BadZipFile,

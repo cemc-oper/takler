@@ -77,6 +77,7 @@ jobs:
             --ci-event workflow_dispatch
             --required-job 'ci (Python 3.11)' --required-job 'ci (Python 3.12)'
             --required-job 'install smoke (Python 3.11)' --required-job 'install smoke (Python 3.12)'
+            --required-job 'install smoke (Python 3.13)' --required-job 'install smoke (Python 3.14)'
             --required-job 'paired protocol and CLI contracts')
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             args+=(--expected-sha "$GITHUB_SHA")
@@ -182,9 +183,76 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  paired:
+    name: Native wheels (linux-x86_64, CPython ${{ matrix.python }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.0.1
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Pair the verified main wheel with the matching Core build
+        run: |
+          set -euo pipefail
+          python scripts/release_gate.py verify --tag "$TAG_NAME" --repository "$GITHUB_REPOSITORY" --check-remote --expected-sha "${{ needs.build.outputs.commit }}" --dist dist --manifest dist/release-manifest.json
+          python scripts/build_wheels.py pair --main-wheel dist/takler-*-py3-none-any.whl
+          python scripts/build_wheels.py pair --verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64-${{ matrix.python }}
+          path: pair/
+          if-no-files-found: error
+
+  bundle:
+    name: Check paired release index
+    needs: [build, paired]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: linux-x86_64/main
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-x86_64-*
+          path: pairs
+      - name: Verify source, ABI pairs and locks before publishing
+        run: |
+          set -euo pipefail
+          for minor in 3.11 3.12 3.13 3.14; do
+            mv "pairs/linux-x86_64-$minor" "linux-x86_64/$minor"
+          done
+          python scripts/release_gate.py verify --tag "$TAG_NAME" --repository "$GITHUB_REPOSITORY" --check-remote --expected-sha "${{ needs.build.outputs.commit }}" --dist linux-x86_64/main --manifest linux-x86_64/main/release-manifest.json
+          python scripts/release_bundle.py linux-x86_64 --tagged --commit "${{ needs.build.outputs.commit }}"
+          python scripts/release_bundle.py linux-x86_64 --tagged --commit "${{ needs.build.outputs.commit }}" --verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paired-linux-x86_64
+          path: linux-x86_64/
+          if-no-files-found: error
+
   publish:
     name: publish to PyPI
-    needs: build
+    needs: [build, bundle]
     if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
     runs-on: ubuntu-latest
 

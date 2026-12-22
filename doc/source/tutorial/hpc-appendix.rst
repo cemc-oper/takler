@@ -19,17 +19,54 @@
 离线安装
 ------------
 
-在与目标平台和 Python 版本匹配的联网构建机上，使用 uv 和 Rust 在
-Takler 仓库根目录构建服务所需的 wheel，并一并下载 Python 依赖。
+在与目标机的 CPython 版本、架构和系统库匹配的联网构建机上，从同一提交准备
+主包、Core 和第三方依赖。下例需要 uv、Rust 和带 pip 的目标 Python。
+在仓库根目录执行，输出目录要全新，并按平台和 Python 版本分开存放。
 
 .. code-block:: bash
 
-    python scripts/build_wheels.py ../wheels --without-summary
-    wheel=$(find ../wheels -name 'takler-*.whl' -print -quit)
-    python -m pip download --only-binary=:all: --find-links ../wheels -d ../wheels "${wheel}[server]"
+    set -euo pipefail
+    out=../linux-x86_64/3.12
+    mkdir -p "$out"
+    python scripts/build_wheels.py "$out/pair"
+    cp scripts/build_wheels.py "$out/"
+    uv export --locked --no-default-groups --extra http --extra tui --extra log \
+        --no-emit-project -o "$out/runtime.txt" >/dev/null
+    python -m pip download --require-hashes --only-binary=:all: \
+        -r "$out/runtime.txt" -d "$out/deps"
+    (cd "$out" && sha256sum build_wheels.py runtime.txt pair/*whl pair/manifest.json \
+        pair/SHA256SUMS deps/*.whl > SHA256SUMS)
 
-    # 将整个 wheels 目录传输到目标机后，在已激活的虚拟环境中执行
-    python -m pip install --no-index --find-links ./wheels 'takler[server]'
+通过可信渠道核对顶层清单的摘要。将整个版本目录复制到目标机，在该目录下
+激活干净虚拟环境，先核验清单及本机 ABI，再安装。不要混放其他 wheel。
+
+.. code-block:: bash
+
+    set -euo pipefail
+    sha256sum -c SHA256SUMS
+    python -IB build_wheels.py pair --verify
+    python -m pip install --no-index --only-binary=:all: --find-links pair \
+        --find-links deps 'takler[server,http]'
+    python -m pip check
+    takler-server --help
+
+只读客户端可选择 ``takler`` 或 ``takler[tui]``。需要原生摘要时选
+``takler[native]``。它与 ``takler[server]`` 使用同一份 Core。
+纯客户端构建与核验都可加 ``--client-only``。旧版的独立 Summary
+不属于新交付目录。
+
+从 Linux x86-64 源码仓库一次准备四个版本时，先预热 uv 与 Cargo 缓存，
+在干净提交上执行 ``bash native/tools/release/build.sh ../linux-x86_64``。
+``main/`` 保存主包和源码包，源码包不包含可直接安装的原生库。
+各版本子目录复用同一主包。用下列命令核对同一提交的锁文件与配套索引。
+
+.. code-block:: bash
+
+    python scripts/release_bundle.py ../linux-x86_64 --commit "$(git rev-parse HEAD)" --verify
+
+发布工作流另行检查标签、对应提交的 CI 和主包清单，并为各 ABI 构建原生包。
+下载 CI 配套制品后，上述核验命令还应加 ``--tagged``。
+PyPI 上传步骤仅处理主 wheel 和源码包，目标机还需取得匹配的原生制品与第三方依赖。
 
 若脚本使用 Go 客户端，另行准备相应平台的 ``takler_client``。
 上述步骤是离线安装方法，实际集群作业仍需在目标环境验证。
