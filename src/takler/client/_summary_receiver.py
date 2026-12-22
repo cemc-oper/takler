@@ -6,14 +6,11 @@ always made of the original Python QueryNode and QuerySnapshot objects.
 """
 
 import sys
+from typing import NamedTuple
 
+from takler._native.query import select_receiver
 from takler.exceptions import QueryResponseError, ServerResponseError
 from takler.protocol import query_v1 as wire
-
-try:
-    import takler_summary_kernel as _native
-except (ImportError, OSError):
-    _native = None
 
 _PAGE = wire.PageReply
 _PAGE_VALIDATOR = _PAGE.__pydantic_validator__
@@ -25,20 +22,18 @@ _KINDS = frozenset(wire.KINDS)
 _STATUSES = frozenset(wire.STATUSES)
 
 
+class SummaryUsage(NamedTuple):
+    """Counts for the last published initial summary, private to the reader."""
+
+    source: str
+    python_pages: int
+    native_pages: int
+    fallback_pages: int
+
+
 def create_receiver(transport, scope, depth, old_size, limit, node_class, page_class):
-    if _native is None or getattr(_native, "API_VERSION", None) != 1:
-        return None
-    query = getattr(transport, "query_summary", None)
-    # Built-in transports opt out when their ordinary query has been replaced.
-    # Custom transports may explicitly implement the callback contract instead.
-    original_query = getattr(query, "_original_query", None)
     if (
-        not callable(query)
-        or (
-            original_query is not None
-            and getattr(transport.query, "__func__", None) is not original_query
-        )
-        or page_class is not _PAGE
+        page_class is not _PAGE
         or wire.MODEL_BY_KIND.get("page") is not _PAGE
         or _PAGE.__pydantic_validator__ is not _PAGE_VALIDATOR
         or wire.SummaryNode.__pydantic_validator__ is not _NODE_VALIDATOR
@@ -54,25 +49,47 @@ def create_receiver(transport, scope, depth, old_size, limit, node_class, page_c
         or not 0 <= limit <= sys.maxsize
     ):
         return None
-    return _Receiver(query, scope, depth, old_size, limit, node_class)
+    selected = select_receiver()
+    if selected.api is None:
+        return None
+    query = getattr(transport, "query_summary", None)
+    if not callable(query):
+        return None
+    # Built-in transports opt out when their ordinary query has been replaced.
+    # Custom transports may explicitly implement the callback contract instead.
+    original_query = getattr(query, "_original_query", None)
+    if (
+        original_query is not None
+        and getattr(transport.query, "__func__", None) is not original_query
+    ):
+        return None
+    return _Receiver(selected, query, scope, depth, old_size, limit, node_class)
 
 
 class _Receiver:
-    def __init__(self, query, scope, depth, old_size, limit, node_class):
+    def __init__(self, selected, query, scope, depth, old_size, limit, node_class):
         self.query_summary = query
-        self.native = _native
+        self.native = selected.api
+        self.source = selected.source
         self.kernel = self.native.Kernel(scope, depth, old_size, limit, node_class)
+        self.native_pages = self.fallback_pages = 0
+
+    def usage(self):
+        return SummaryUsage(self.source, 0, self.native_pages, self.fallback_pages)
 
     def decode(self, raw):
         try:
-            return _PAGE.model_validate(self.kernel.prepare(raw))
+            reply = _PAGE.model_validate(self.kernel.prepare(raw))
         except ValueError:
             # Unsupported/noncanonical native input must pass the original
             # strict decoder. Never treat native rejection as accepted input.
             reply = wire.decode_query_document(raw)
             if isinstance(reply, _PAGE):
                 self.kernel.stage_validated(reply.nodes)
-            return reply
+                self.fallback_pages += 1
+        else:
+            self.native_pages += 1
+        return reply
 
     def query(self, request):
         return self.query_summary(request, self.decode)

@@ -1,15 +1,13 @@
 """Small transport-boundary checks, without performance measurements."""
 
-import builtins
 import json
-from pathlib import Path
-import runpy
 from types import SimpleNamespace
 
 import grpc
 import pytest
 
-from takler.client import _summary_receiver as native
+from takler._native import binding
+from takler._native.query import select_receiver
 from takler.client.grpc_transport import GrpcTransport
 from takler.client.query_client import QueryClient
 from takler.exceptions import (
@@ -242,7 +240,7 @@ def test_subclass_query_is_not_bypassed(wire):
 
 @pytest.mark.parametrize("module", [None, SimpleNamespace(API_VERSION=999)])
 def test_unavailable_backend_uses_original_path(wire, monkeypatch, module):
-    monkeypatch.setattr(native, "_native", module)
+    monkeypatch.setattr(binding, "load_core", lambda: module)
     monkeypatch.setattr(
         wire.transport, "query_summary", lambda *a: pytest.fail("native callback used")
     )
@@ -251,20 +249,30 @@ def test_unavailable_backend_uses_original_path(wire, monkeypatch, module):
 
 @pytest.mark.parametrize("exception", [ImportError, OSError])
 def test_unloadable_optional_module(exception, monkeypatch):
-    original = builtins.__import__
+    def broken():
+        raise exception("unavailable extension")
 
-    def imported(name, *args, **kwargs):
-        if name == "takler_summary_kernel":
-            raise exception("unavailable extension")
-        return original(name, *args, **kwargs)
+    monkeypatch.setattr(binding, "load_core", broken)
+    selected = select_receiver()
+    assert selected.api is None
+    assert "unavailable extension" in selected.reason
 
-    monkeypatch.setattr(builtins, "__import__", imported)
-    module = runpy.run_path(str(Path(native.__file__)))
-    assert module["_native"] is None
+
+def test_observe_only_published_reads(wire):
+    client = QueryClient(wire.transport)
+    assert client._last_summary is None
+    result = client.read_snapshot()
+    usage = client._last_summary
+    assert usage.source == select_receiver().source
+    assert usage.python_pages + usage.native_pages == 1 and usage.fallback_pages == 0
+    wire.answers[:] = [b"{}"]
+    with pytest.raises(ServerResponseError):
+        client.read_snapshot()
+    assert client.current is result and client._last_summary is usage
 
 
 def test_absent_native_does_not_probe_optional_transport_attributes(monkeypatch):
-    monkeypatch.setattr(native, "_native", None)
+    monkeypatch.setattr(binding, "load_core", lambda: None)
 
     class Custom:
         @property

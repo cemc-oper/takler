@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Callable, Mapping
 
-from takler.client._summary_receiver import create_receiver
+from takler.client._summary_receiver import SummaryUsage, create_receiver
 from takler.exceptions import QueryResponseError, ServerResponseError, TransportError
 from takler.protocol.query_v1 import (
     CapabilitiesReply,
@@ -125,6 +125,7 @@ class QueryClient:
     def __init__(self, transport):
         self.transport = transport
         self.current: QuerySnapshot | None = None
+        self._last_summary: SummaryUsage | None = None
         from takler.client.full_snapshot import FullSnapshotClient
 
         self.full_snapshots = FullSnapshotClient(transport)
@@ -290,6 +291,9 @@ class QueryClient:
             flow_generations=MappingProxyType(generations),
             estimated_bytes=size,
             revision=identity[3],
+        )
+        self._last_summary = (
+            receiver.usage() if receiver else SummaryUsage("python", index + 1, 0, 0)
         )
         self.current = snapshot
         return snapshot
