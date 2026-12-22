@@ -25,15 +25,20 @@ def supports_summary(native, *, standalone=False):
     ) and len(set(errors)) == len(errors)
 
 
+def supports_recovery(native):
+    return _version(native, "SERVICE_API", 10) and callable(
+        getattr(native, "validate_recovery", None)
+    )
+
+
 def supports_service(native):
-    if not _version(native, "SERVICE_API", 10) or not all(
+    if not supports_recovery(native) or not all(
         callable(getattr(native, name, None))
         for name in (
             "LiveCore",
             "accepts_report",
             "PublicVersion",
             "delta_paths",
-            "validate_recovery",
         )
     ):
         return False

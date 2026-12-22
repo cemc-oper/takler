@@ -73,3 +73,30 @@ def test_only_absent_core_allows_standalone(monkeypatch):
     assert query.select_receiver() == ("standalone", legacy, None)
     legacy.API_VERSION = 2
     assert query.select_receiver().api is None
+
+
+def test_checkpoint_does_not_depend_on_summary(monkeypatch):
+    from takler._native.checkpoint import recovery_validator
+    from takler.exceptions import CoreBindingError
+
+    module = SimpleNamespace(SERVICE_API=10, validate_recovery=native.validate_recovery)
+    monkeypatch.setitem(sys.modules, binding.CORE, module)
+    assert recovery_validator() is native.validate_recovery
+    assert not supports_summary(module)
+    module.SERVICE_API = 9
+    with pytest.raises(CoreBindingError, match="recovery API"):
+        recovery_validator()
+
+
+def test_replaced_module_cannot_publish_a_recovered_tree(monkeypatch, tmp_path):
+    from takler.server import TaklerServer
+    from takler.server.checkpoint import CheckpointRestoreError
+
+    server = TaklerServer(checkpoint_file=tmp_path / "state")
+    tree = server.bunch._native_tree
+    assert tree.native is native and binding.is_current(native)
+    monkeypatch.setitem(sys.modules, binding.CORE, SimpleNamespace(**vars(native)))
+    assert not binding.is_current(tree.native)
+    with pytest.raises(CheckpointRestoreError, match="binding changed"):
+        server.checkpoint_manager._restore_into_bunch({})
+    assert not server.bunch.flows

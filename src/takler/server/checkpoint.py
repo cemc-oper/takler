@@ -1791,8 +1791,11 @@ class CheckpointManager:
         """
         tree = getattr(self.bunch, "_native_tree", None)
         if tree is not None:
+            from takler._native.binding import is_current
             from takler.serialization.checkpoint import _restore_checkpoint
 
+            if not is_current(tree.native):
+                raise CheckpointRestoreError("Core binding changed during recovery")
             candidate = _restore_checkpoint(snapshot, native=True)
         else:
             candidate = restore_checkpoint(snapshot)

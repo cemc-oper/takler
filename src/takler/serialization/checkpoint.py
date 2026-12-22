@@ -528,8 +528,9 @@ def _validate_checkpoint_nodes(
         for path, items in in_limits.items()
     }
     if native:
-        from takler_core_native import validate_recovery
+        from takler._native.checkpoint import recovery_validator
 
+        validate_recovery = recovery_validator()
         error = validate_recovery(
             [
                 (

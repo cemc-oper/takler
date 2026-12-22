@@ -27,7 +27,7 @@ def _service_module():
         raise ValueError("Unset TAKLER_CORE_BACKEND or use rust")
     try:
         native = load_core()
-    except (ImportError, OSError):
+    except (ImportError, OSError) as exc:
         import sys
         import sysconfig
 
@@ -37,7 +37,7 @@ def _service_module():
             f"Select a matching wheel for {sys.implementation.name} "
             f"{sys.version_info.major}.{sys.version_info.minor} "
             f"on {sysconfig.get_platform()}."
-        ) from None
+        ) from exc
     if not supports_service(native):
         raise CoreBindingError(_INCOMPATIBLE)
     return native

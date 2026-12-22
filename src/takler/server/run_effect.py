@@ -13,6 +13,7 @@ import weakref
 from takler.core import Bunch, Flow, NodeContainer, Task
 from takler.core._fields import Field
 from takler.core import _fixed
+from takler._native.binding import is_current
 from takler._native.tree import LiveTree, Reference, RegistryOwner
 from takler.logging.backends import stdlib_backend
 from takler.core._run_effect import CONTROL_FIELDS, CORE_CLASSES, CORE_HELPERS
@@ -445,7 +446,7 @@ def _control_target(scheduler, target):
         or type(tree.owner.target) is not weakref.ReferenceType
         or tree.owner.target() is not tree
         or type(tree.serial) is not int
-        or tree.native is not sys.modules.get("takler_core_native")
+        or not is_current(tree.native)
         or type(tree.core) is not tree.native.LiveCore
         or _fixed._source.get() is not None
     ):
