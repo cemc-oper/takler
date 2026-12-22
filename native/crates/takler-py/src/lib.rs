@@ -4,6 +4,7 @@ mod fields;
 mod fixed;
 mod live;
 mod service;
+mod summary;
 mod version;
 use pyo3::exceptions::{PyLookupError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -106,6 +107,7 @@ impl Core {
 #[pymodule]
 fn takler_core_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     service::register(m)?;
+    summary::register(m)?;
     m.add_class::<version::PublicVersion>()?;
     m.add("API_VERSION", 1)?;
     m.add_class::<Core>()?;
