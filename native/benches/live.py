@@ -51,9 +51,9 @@ def read(scheduler, client, pure):
         timed(stack, stats, scheduler.query_service, "_snapshot_page", "page_lookup")
         timed(stack, stats, q.transport, "_query", "rpc")
         if pure:
-            assert _summary_receiver._native is None
-            # The client resolves the decoder on demand. The running server
-            # already holds its own reference for incoming requests.
+            # Counting the ordinary query overrides the built-in transport's
+            # native callback. The server still runs against the installed Core.
+            timed(stack, stats, q.transport, "query", "python_page")
             timed(stack, stats, query_adapter, "query_from_pb2", "decode")
             timed(stack, stats, query_client.QueryNode, "from_wire", "objects")
         else:
@@ -63,6 +63,15 @@ def read(scheduler, client, pure):
         view = q.read_snapshot()
         stats["snapshot"] = now() - t
     assert len(view.ordered_paths) == 2050 and stats["rpc_calls"] >= 2
+    assert len(receivers) == int(not pure)
+    assert stats["python_page_calls"] == (stats["rpc_calls"] if pure else 0)
+    assert q._last_summary == (
+        "python" if pure else "combined",
+        stats["python_page_calls"],
+        0 if pure else stats["rpc_calls"],
+        0,
+    )
+    stats["source"] = q._last_summary.source
     assert stats["capture_calls"] == 1 and stats["decode_calls"] == stats["rpc_calls"]
     assert stats["pin_calls"] == 1
     assert stats["rows_calls"] == stats["rpc_calls"]
@@ -296,21 +305,24 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receiver", choices=["python", "old", "new"])
     parser.add_argument(
-        "--kernel-dir", type=Path, help="Trusted extracted Summary wheel"
+        "--kernel-dir", type=Path, help="Trusted extracted combined Core wheel"
     )
     args = parser.parse_args()
-    if args.receiver == "python":
-        sys.modules["takler_summary_kernel"] = None
-    else:
-        if args.kernel_dir:
-            sys.path.insert(0, str(args.kernel_dir.resolve(strict=True)))
-        import takler_summary_kernel
+    if args.receiver == "old":
+        parser.error(
+            "Use native/tools/reference/compare_receivers.py for isolated legacy clients"
+        )
+    if args.kernel_dir:
+        sys.path.insert(0, str(args.kernel_dir.resolve(strict=True)))
+    import takler_core_native
 
-        if args.kernel_dir:
-            assert Path(takler_summary_kernel.__file__).is_relative_to(
-                args.kernel_dir.resolve()
-            )
-        print("Kernel", takler_summary_kernel.__file__)
+    if args.kernel_dir:
+        assert (
+            Path(takler_core_native.__file__)
+            .resolve()
+            .is_relative_to(args.kernel_dir.resolve())
+        )
+    print("Core", takler_core_native.__file__)
     with tempfile.TemporaryDirectory() as work:
         directory = Path(work)
         measurements = query(directory, args.receiver == "python")

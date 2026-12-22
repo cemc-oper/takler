@@ -21,6 +21,7 @@ from ..checkpoint import (
     MAX_CHECKPOINT_OUTPUT_BYTES,
 )
 from ..connect_config import RecoverySettings
+from ._handoff_builds import releases
 from .evidence import MAX_BYTES, read_history
 from .ledger import Ledger
 from .storage import EvidenceError, digest, private_read, require
@@ -44,6 +45,13 @@ class Handoff:
     revision: str = ""
 
 
+@dataclass(frozen=True, kw_only=True)
+class ReleaseHandoff(Handoff):
+    source_build: str
+    source_release: str
+    target_release: str
+
+
 def _checksum(path, limit):
     try:
         return sha256(private_read(path, limit)).hexdigest()
@@ -61,15 +69,39 @@ def check(
     source_stopped: bool,
     final_saved: bool,
     expected: str | None = None,
+    source_build: str | None = None,
+    source_manifest: Path | None = None,
+    target_manifest: Path | None = None,
 ) -> Handoff:
-    """API 9 is S4, API 10 is S5. The build digest pins the entire target pairing."""
-    if (source_api, target_api) not in ((9, 10), (10, 9)) or not re.fullmatch(
-        "[a-f0-9]{64}", target_build
+    """Keep API 9 transfers unchanged. Two API 10 endpoints need both release pins."""
+    refused = Handoff(
+        "blocked", source_api, target_api, "", blockers=("incompatible_target",)
+    )
+    if (
+        type(source_api) is not int
+        or type(target_api) is not int
+        or not isinstance(target_build, str)
+        or not re.fullmatch("[a-f0-9]{64}", target_build)
     ):
-        return Handoff(
-            "blocked", source_api, target_api, "", blockers=("incompatible_target",)
-        )
+        return refused
     base = dict(source_api=source_api, target_api=target_api, target_build=target_build)
+    response = Handoff
+    if source_api == target_api == 10:
+        direction = releases(
+            source_manifest, source_build, target_manifest, target_build
+        )
+        if direction is None:
+            return refused
+        base.update(
+            source_build=source_build,
+            source_release=direction[0],
+            target_release=direction[1],
+        )
+        response = ReleaseHandoff
+    elif (source_api, target_api) not in ((9, 10), (10, 9)) or any(
+        value is not None for value in (source_build, source_manifest, target_manifest)
+    ):
+        return refused
     manager = CheckpointManager(
         Bunch(), checkpoint_file=checkpoint.absolute(), expect_recovery=True
     )
@@ -152,7 +184,7 @@ def check(
             else:
                 status = "blocked"
             problems.update(differences)
-        return Handoff(
+        return response(
             status,
             **base,
             selected=selected.source,
@@ -167,7 +199,7 @@ def check(
         )
     except (CheckpointRestoreError, OSError, ValueError) as exc:
         code = exc.code if isinstance(exc, EvidenceError) else "unreadable_source"
-        return Handoff("blocked", **base, blockers=(code,))
+        return response("blocked", **base, blockers=(code,))
 
 
 def main(argv=None):
@@ -180,6 +212,9 @@ def main(argv=None):
     parser.add_argument("--source-api", type=int, required=True)
     parser.add_argument("--target-api", type=int, required=True)
     parser.add_argument("--target-build", required=True)
+    parser.add_argument("--source-build")
+    parser.add_argument("--source-manifest", type=Path)
+    parser.add_argument("--target-manifest", type=Path)
     parser.add_argument("--source-stopped", action="store_true")
     parser.add_argument("--final-saved", action="store_true")
     parser.add_argument("--expected")

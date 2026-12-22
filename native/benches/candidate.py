@@ -7,17 +7,44 @@ import runpy
 import sys
 
 
+def installed_modules():
+    import takler
+    import takler_core_native as native
+
+    modules = (takler, native.takler_core_native)
+    core = version("takler-core-native")
+    if core in {"0.1.4", "0.1.5"}:
+        import takler_summary_kernel as summary
+
+        if (
+            native.SERVICE_API != {"0.1.4": 9, "0.1.5": 10}[core]
+            or summary.API_VERSION != 1
+        ):
+            raise RuntimeError("unexpected legacy pairing")
+        return (*modules, summary.takler_summary_kernel)
+
+    from takler._native.query import select_receiver
+
+    selected = select_receiver()
+    if (
+        core != "0.1.6"
+        or native.SERVICE_API != 10
+        or selected.source != "combined"
+        or selected.api is not native.summary
+    ):
+        raise RuntimeError("expected the combined receiver")
+    return modules
+
+
 def main():
     if "TAKLER_CORE_BACKEND" in os.environ:
         raise RuntimeError("the default-owner check requires an unset backend")
-    import takler
     import takler_core_native as native
-    import takler_summary_kernel as summary
     from takler.server import scheduler
     from takler.server.cli import main as serve
 
     site = Path(sys.prefix).resolve()
-    modules = (takler, native.takler_core_native, summary.takler_summary_kernel)
+    modules = installed_modules()
     files = [Path(module.__file__).resolve().relative_to(site) for module in modules]
     print("candidate", version("takler"), native.SERVICE_API, site, *files, flush=True)
 

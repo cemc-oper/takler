@@ -78,24 +78,27 @@ def test_malformed_layout_never_discloses_private_values():
 @pytest.mark.parametrize(
     "pure", [True, False], ids=["python-receiver", "native-receiver"]
 )
-def test_live_costs_track_the_first_pin_and_each_client_page(
-    monkeypatch, tmp_path, pure
-):
+def test_live_costs_track_the_first_pin_and_each_client_page(tmp_path, pure):
     from native.benches.live import query
-    from takler.client import _summary_receiver
-
-    if pure:
-        monkeypatch.setattr(_summary_receiver, "_native", None)
-    elif _summary_receiver._native is None:
-        pytest.skip("requires the optional Summary receiver")
 
     result = query(tmp_path, pure)
     assert result["server"] == "rust"
+    assert result["source"] == ("python" if pure else "combined")
     assert result["pin_calls"] == result["capture_calls"] == 1
     assert result["decode_calls"] == result["rpc_calls"] == result["page_lookup_calls"]
     assert result["native"] == (0 if pure else result["rpc_calls"])
     assert result["fallback"] == 0
     assert result["checkpoint_pin_calls"] == result["publish_calls"] == 1
+
+
+def test_scenario_launch_checks_the_installed_core_and_summary(monkeypatch):
+    import takler
+    from native.benches.candidate import installed_modules
+
+    assert installed_modules() == (takler, native.takler_core_native)
+    monkeypatch.setattr(native, "SUMMARY_API", -1)
+    with pytest.raises(RuntimeError, match="combined receiver"):
+        installed_modules()
 
 
 def test_prepared_fields_are_visible_without_rewriting_identity(monkeypatch):

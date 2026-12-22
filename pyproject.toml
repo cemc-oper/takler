@@ -154,6 +154,9 @@ takler-core-native = { path = "native/crates/takler-py" }
 # `tests/unit/logging/` package would otherwise shadow the stdlib `logging` module
 # under the default "prepend" import mode and break collection.
 addopts = "--import-mode=importlib"
+# Spawned checkpoint workers must also find test helpers when pytest is
+# invoked through its console script. Keep tests/unit off the search path.
+pythonpath = ["."]
 testpaths = ["tests/unit", "tests/integration", "tests/extended"]
 markers = [
     "slow: tests that spawn real processes or otherwise take a long time to run",
