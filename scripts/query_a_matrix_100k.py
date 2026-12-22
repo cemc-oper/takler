@@ -116,7 +116,7 @@ def summary_digest(output):
     return digest.hexdigest()
 
 
-def install_tree(runner, bunch):
+def install_tree(runner, bunch, *, halt=False):
     """Publish the fixture on the server's writer loop in one transaction."""
 
     async def install():
@@ -129,6 +129,13 @@ def install_tree(runner, bunch):
                 scheduler.query_changes.end()
             scheduler.version_store.flush()
             scheduler.version_store.pin()
+            if halt:
+                # Keep the scheduler from advancing the fixture between publication
+                # and the caller's next turn on the writer loop.
+                from takler.protocol.commands import ServerHaltCommand
+
+                scheduler.run_command_server_halt(ServerHaltCommand())
+                assert scheduler.version_store.pin().native is not None
 
     asyncio.run_coroutine_threadsafe(install(), runner._loop).result(timeout=90)
 

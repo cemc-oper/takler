@@ -5,7 +5,6 @@ service repository root. No page target, decoder or product module is replaced.
 """
 
 import argparse
-import asyncio
 from dataclasses import dataclass
 from hashlib import sha256
 import gzip
@@ -270,7 +269,6 @@ def save(directory, index, observation, cell):
 
 def measure(cell, directory, clients):
     from takler.server import query_service
-    from takler.protocol.commands import ServerHaltCommand
     from takler.server.connect_config import (
         Address,
         ConnectConfig,
@@ -314,14 +312,8 @@ def measure(cell, directory, clients):
     thread = runner._thread
     observations = []
     try:
-        helpers["install_tree"](runner, bunch)
+        helpers["install_tree"](runner, bunch, halt=True)
         scheduler = runner.server.scheduler
-
-        async def halt():
-            scheduler.run_command_server_halt(ServerHaltCommand())
-            assert scheduler.version_store.pin().native is not None
-
-        asyncio.run_coroutine_threadsafe(halt(), runner._loop).result(25)
         capture = Capture(scheduler.query_service)
         order = (
             [cell["client"], cell["client"]]

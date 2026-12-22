@@ -1,8 +1,10 @@
 """Keep the installed page benchmark paired and independent of native imports."""
 
+import asyncio
 from collections import Counter
 from pathlib import Path
 import runpy
+from types import SimpleNamespace
 
 import pytest
 
@@ -74,3 +76,45 @@ def test_diagnostics_are_not_timing_samples():
     )
     with pytest.raises(ValueError):
         probe["plan"]("mixed")
+
+
+@pytest.mark.parametrize("halt", [True, False])
+def test_fixed_tree_stops_before_the_next_scheduler_turn(halt):
+    install = runpy.run_path(str(TOOLS.parents[2] / "scripts/query_a_matrix_100k.py"))[
+        "install_tree"
+    ]
+
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        lock = asyncio.Lock()
+        events = []
+
+        def add(flows):
+            assert flows == ("flow",) and lock.locked()
+            loop.call_soon(events.append, "next turn")
+
+        def stop(command):
+            assert lock.locked()
+            events.append("halt")
+
+        scheduler = SimpleNamespace(
+            query_state_lock=lock,
+            query_changes=SimpleNamespace(begin=lambda: None, end=lambda: None),
+            version_store=SimpleNamespace(
+                flush=lambda: events.append("flush"),
+                pin=lambda: SimpleNamespace(native=True),
+            ),
+            run_command_server_halt=stop,
+        )
+        server = SimpleNamespace(scheduler=scheduler, add_flows=add)
+        runner = SimpleNamespace(server=server, _loop=loop)
+        bunch = SimpleNamespace(flows={"flow": "flow"})
+        await asyncio.to_thread(
+            install, runner, bunch, **({"halt": True} if halt else {})
+        )
+        await asyncio.sleep(0)
+        assert events == (
+            ["flush", "halt", "next turn"] if halt else ["flush", "next turn"]
+        )
+
+    asyncio.run(exercise())

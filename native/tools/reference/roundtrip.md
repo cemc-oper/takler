@@ -36,3 +36,9 @@ Use the same single warmup, four formal rounds and alternating order for the fol
 Match trials on shape, transport, cache state, operation, control client and round, as applicable. Compute savings as control minus candidate. Publish each pair, the median, full range and number faster. The noise bound for an untargeted metric is the largest absolute difference of its four equivalent control pairs. A direction is supported only when the median lies beyond this bound and at least three of four individual differences have that sign. Investigate sustained regressions and keep unresolved ones open. Within the bound or with inconsistent signs, report no demonstrated benefit. Do not infer a percentile from four pairs.
 
 Treat broken inputs, wrong binaries, missing samples, mismatched fields, mixed phases, unexpected client work or failed cleanup as separate evidence failures. Retain raw clock, process, machine and storage observations including interference. Supplemental observations never replace the original denominator. These measurements do not substitute for full monitoring, scheduling, checkpoint or long-duration acceptance.
+
+## Fixture and review
+
+The roundtrip fixture publishes the tree and halts the service in one writer turn. Returning to the scheduler between those operations can advance the revision and change the encoded byte count on every page. Keep the exact byte checks and preserve interrupted batches separately. When changing setup, rerun the controls from warmup, freeze their repeat ranges and repeat the whole comparison with that setup.
+
+See [the paired cost calculator](paired_costs.md) for observation fields, commands and decision tables.
