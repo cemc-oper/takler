@@ -1,0 +1,123 @@
+{
+  "revisions": {
+    "takler": "8fe4afcb84a7869743f182461b883333aae58fd6",
+    "takler-client": "844d5ebe7a62c8bd4c1a11420eb37bff61cafef3",
+    "takler-test-suite": "aa230c6f05fb4ea7cd9de6d4eaaca7642451e94d"
+  },
+  "capacity_service": "6ebc2581f5c3711c23b51b3fda5c34bd3a6bb83f",
+  "bundle_index_sha256": "96a99560664e299fe238a89df9dddd77d1ad83054deebc0b0537028b072b9686",
+  "files": {
+    "s5/bin/monitor_probe": "8065c3e4a4036f72052113608a3315a52d48c40606c41ac7dbfa9fd6b31546a3",
+    "s5/bin/query_probe": "3d8ed29d6162e5758a8d04346863312454cbab65be89fcc716fc898c924aa789",
+    "s5/bin/takler_client": "c8cefd9f43a022326c2a1b26e23f897723ad3ec3707db6f52f5feb130a3b8e1a",
+    "s5/sources/takler-8fe4afcb84a7.tar": "1d4825c549554c1a27fa599da357a5ca5e9f40d100e82099cbf132059bd159db",
+    "s5/sources/takler-client-844d5ebe7a62.tar": "a29961518035d943270366624131e745718af44600be8a1f66d28ca1ac202867",
+    "s5/sources/takler-test-suite-aa230c6f05fb.tar": "83b471f1dae75e524578a213c8fb23dc3df9168eb26495969ba7d5e7d404b836",
+    "shared/bin/orvix": "966c2453f1f4fdf499677a7c32fa6fbfb82cfe9f10b1710bca0a8610e5bdbf42",
+    "shared/sources/orvix-c984e2fc72e0.tar": "f50aedd7a0fd5c2f610a6ce4cc3a30601fb77bdeb3ffdf2619cafbe409dfab35",
+    "shared/sources/takflow-1e108ecdfa9e.tar": "d27d7b5bd319afb163e1c83ef2f410d8158b25fe0c2abe6b31627c0665759417"
+  },
+  "locks": {
+    "go_lock": "766877e165fec2f8ef0dc05f27e31a0fdce00f9f0b81d313b1ec6ce465c681a9",
+    "native_lock": "8e0cfe1d27952f06a3aaac63ef5c442abad4545cde6f3de8064a601e48fb5526",
+    "service_lock": "087a0f73bfef9a0cd79a5a9efae15c958fa999924e78b1ddfb1903c358e02066",
+    "suite_lock": "daea917f9beeadfcddb6029bf565a3b98a9776ec237d48ff25f623ef299bcc7d"
+  },
+  "distributions": {
+    "takler": "0.1.1.dev517+g8fe4afcb8",
+    "takler_core_native": "0.1.5",
+    "takler_summary_kernel": "0.1.0"
+  },
+  "targets": {
+    "3.11": {
+      "python": "3.11.15",
+      "abi": "cpython-311-x86_64-linux-gnu",
+      "packages": {
+        "takler": {
+          "wheel": "takler-0.1.1.dev517+g8fe4afcb8-py3-none-any.whl",
+          "sha256": "d91536b56742979868fdaa78b05bcbb053ce91d7deb35bcb8a50705d02bcc223"
+        },
+        "takler_core_native": {
+          "wheel": "takler_core_native-0.1.5-cp311-cp311-linux_x86_64.whl",
+          "sha256": "eda9e622a61d9bec89299e7435b9b04bdff16b4f6a539329a48d3fdd38bd2cfe",
+          "library_sha256": "826b1118360106ce6c37578425860d268db6b125939513f229648f5b93efd6ca"
+        },
+        "takler_summary_kernel": {
+          "wheel": "takler_summary_kernel-0.1.0-cp311-cp311-linux_x86_64.whl",
+          "sha256": "d5feba4eb45955cc12008e1013fb0d507ac8e134fae48dc0696e66e693adc6bd",
+          "library_sha256": "b80fe0b9078ddc20a6762915689f4350a3bb3adc2cdfe814ccc3b5bcb22608af"
+        }
+      }
+    },
+    "3.12": {
+      "python": "3.12.3",
+      "abi": "cpython-312-x86_64-linux-gnu",
+      "packages": {
+        "takler": {
+          "wheel": "takler-0.1.1.dev517+g8fe4afcb8-py3-none-any.whl",
+          "sha256": "e81f82ff86115b4c602044735509c31933e7dbd7747b3c68a8cb0537dd9b404f"
+        },
+        "takler_core_native": {
+          "wheel": "takler_core_native-0.1.5-cp312-cp312-linux_x86_64.whl",
+          "sha256": "8511faeb44624b73fc41e4ca8e30ba26a7e3b106b9a35986510f7679db8bc96c",
+          "library_sha256": "2fe2662e7939db84c895fe8630d0d1b0ee2cd41e140a502fb057fc73c4b00423"
+        },
+        "takler_summary_kernel": {
+          "wheel": "takler_summary_kernel-0.1.0-cp312-cp312-linux_x86_64.whl",
+          "sha256": "c423ae35919e0fcbb439f28b9dd360ea4c2c02c915152b810083f35c0526ccf0",
+          "library_sha256": "cf1b7440b54e097b895571e0e463ea70f75e65ff82a1f94f657d37c1f17c7f86"
+        }
+      }
+    },
+    "3.13": {
+      "python": "3.13.12",
+      "abi": "cpython-313-x86_64-linux-gnu",
+      "packages": {
+        "takler": {
+          "wheel": "takler-0.1.1.dev517+g8fe4afcb8-py3-none-any.whl",
+          "sha256": "a111992d9b57c8dacb34c3f56659ee023a492bc0e154fd2de1ae4996fd247065"
+        },
+        "takler_core_native": {
+          "wheel": "takler_core_native-0.1.5-cp313-cp313-linux_x86_64.whl",
+          "sha256": "d807231ef0dc6d4dd7213636c802acbd18c5a41c4db1b8923d06522d242254dc",
+          "library_sha256": "7fc68932958b185bf807679728c34b00067c20527b8fdb777da050375806ba68"
+        },
+        "takler_summary_kernel": {
+          "wheel": "takler_summary_kernel-0.1.0-cp313-cp313-linux_x86_64.whl",
+          "sha256": "d188b047c7de25b7505fbed0e47eea7ee31a2849c656bbc53432f1f368b4a045",
+          "library_sha256": "35ec5badc62ae890618beb57d3cc3b1a7c9c2e1379695ae7a67fd165212d0ff3"
+        }
+      }
+    },
+    "3.14": {
+      "python": "3.14.3",
+      "abi": "cpython-314-x86_64-linux-gnu",
+      "packages": {
+        "takler": {
+          "wheel": "takler-0.1.1.dev517+g8fe4afcb8-py3-none-any.whl",
+          "sha256": "f718d03e89a57b561182a5d96561999c4e5edca0c906ccb60c941bf942ccdf03"
+        },
+        "takler_core_native": {
+          "wheel": "takler_core_native-0.1.5-cp314-cp314-linux_x86_64.whl",
+          "sha256": "c2c563b9d979e498c40f0ef31713ddfd20c4404dd99b6267139d27c3bab42bdf",
+          "library_sha256": "d75b50137cf48eb437488265f6434733c338eb69d2458b70467d25122363d20f"
+        },
+        "takler_summary_kernel": {
+          "wheel": "takler_summary_kernel-0.1.0-cp314-cp314-linux_x86_64.whl",
+          "sha256": "59900b7b2e6c81f387193cb2cd6d9cd57f15e588b14eb4f2707b7cf4546f94ec",
+          "library_sha256": "9451e4d8ede68eef0ab43619be0ebb3eb7de947d6f30373102c4a9a74c6cecd9"
+        }
+      }
+    },
+    "pure": {
+      "python": "3.11.15",
+      "abi": "none",
+      "packages": {
+        "takler": {
+          "wheel": "takler-0.1.1.dev517+g8fe4afcb8-py3-none-any.whl",
+          "sha256": "2c5c0b2199253723a0d36139821b602556c9d5c35d9e39e76748f9c20b434a2b"
+        }
+      }
+    }
+  }
+}
