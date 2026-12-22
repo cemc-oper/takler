@@ -1,9 +1,10 @@
 """Validate the service binding and host the Rust scheduling cursor."""
 
 from datetime import datetime
-from importlib import import_module
 import os
 
+from takler._native.binding import load_core
+from takler._native.capabilities import supports_service
 from takler.core import Flow, ServerStatus
 from takler.exceptions import CoreBindingError
 
@@ -25,7 +26,7 @@ def _service_module():
     if setting not in (None, "rust"):
         raise ValueError("Unset TAKLER_CORE_BACKEND or use rust")
     try:
-        native = import_module("takler_core_native")
+        native = load_core()
     except (ImportError, OSError):
         import sys
         import sysconfig
@@ -37,55 +38,8 @@ def _service_module():
             f"{sys.version_info.major}.{sys.version_info.minor} "
             f"on {sysconfig.get_platform()}."
         ) from None
-    if getattr(native, "SERVICE_API", None) != 10 or not all(
-        callable(getattr(native, name, None))
-        for name in (
-            "LiveCore",
-            "accepts_report",
-            "PublicVersion",
-            "delta_paths",
-            "validate_recovery",
-        )
-    ):
+    if not supports_service(native):
         raise CoreBindingError(_INCOMPATIBLE)
-    if not callable(getattr(native.PublicVersion, "monitor_rows", None)):
-        raise CoreBindingError(_INCOMPATIBLE)
-    for method in (
-        "read",
-        "pin",
-        "audit_recovery",
-        "edit_limit",
-        "write",
-        "service",
-        "set_service",
-        "protect_attempt",
-        "release_attempt",
-        "protect_recovery",
-        "release_recovery",
-        "resolve_missing",
-        "commit",
-        "commit_schedule",
-        "command",
-        "candidate_ready",
-        "observations",
-        "prepare_candidate",
-        "prepare",
-        "authorize",
-        "settled",
-        "release",
-        "report",
-        "child_attribute",
-        "accepts",
-        "can_launch",
-        "pending",
-        "ready",
-        "evaluate",
-        "next_boundary",
-        "walk",
-        "visit",
-    ):
-        if not callable(getattr(native.LiveCore, method, None)):
-            raise CoreBindingError(_INCOMPATIBLE)
     return native
 
 
