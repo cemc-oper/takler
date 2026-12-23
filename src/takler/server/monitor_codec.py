@@ -122,14 +122,20 @@ def _checked_shell(shells, version, row, groups, homes, fact):
     return None
 
 
-def _baseline(version, selection):
+def _selected_rows(version, selection, delta):
+    if delta is not None:
+        for op, path, before in operations(delta, selection, version):
+            yield path, None if op == "remove" else version.node(path), before
+        return
     stack = [selection.scope_path]
     while stack:
         path = stack.pop()
-        yield "put", path, None
-        children = version.node(path).children
-        if children and (selection.depth is None or visible(selection, children[0])):
-            stack.extend(reversed(children))
+        row = version.node(path)
+        yield path, row, None
+        if row.children and (
+            selection.depth is None or visible(selection, row.children[0])
+        ):
+            stack.extend(reversed(row.children))
 
 
 def records(transfer, selection, *, native=True, cancelled=None):
@@ -145,43 +151,45 @@ def records(transfer, selection, *, native=True, cancelled=None):
             scope_guard(version, scope),
         ]
     )
-    changes = (
-        _baseline(version, selection)
-        if transfer.delta is None
-        else operations(transfer.delta, selection, version)
-    )
+    changes = _selected_rows(version, selection, transfer.delta)
     view = version.native if native else None
+    # One None slot per native row. Keep intervening Python records in
+    # place so short runs can share a native call without changing order.
     block = []
+    slots: list[bytes | None] = []
     held = 0
 
     def flush():
         nonlocal held
         held = 0
         result = view.monitor_rows(scope, selection.depth, groups, block)
+        if cancelled is not None and cancelled.is_set():
+            raise BuildFailure("cancelled")
         # Only literal LF is a delimiter. Parameter values may contain other
         # line separators, including U+2028.
         parts = result.split(b"\n")
         if parts[-1] or len(parts) != len(block) + 1:
             raise BuildFailure("internal_error")
         block.clear()
-        for item in parts[:-1]:
-            yield item + b"\n"
+        rows = iter(parts)
+        for line in slots:
+            yield next(rows) + b"\n" if line is None else line
+        slots.clear()
 
     homes = _ShellHomes(version)
     shells = getattr(transfer, "shell_rows", None) if native else None
     if shells is not None and shells.selection_hash != selection.digest():
         shells = None
-    for op, path, before in changes:
+    for path, row, before in changes:
         if cancelled is not None and cancelled.is_set():
             raise BuildFailure("cancelled")
         if len(path.encode()) > 4096:
             raise BuildFailure("field_too_large")
-        if op == "remove":
+        if row is None:
             if block:
                 yield from flush()
             yield _line(["remove", path, *before])
             continue
-        row = version.node(path)
         fact = transfer.evidence.get(row)
         children = row.children
         if (
@@ -198,32 +206,39 @@ def records(transfer, selection, *, native=True, cancelled=None):
         ):
             held += len(path) + sum(map(len, children))
             block.append((path, children, row.public_identity[0]))
-            if len(block) >= NATIVE_ROWS or held >= PAGE_PAYLOAD:
+            slots.append(None)
+            if len(slots) >= NATIVE_ROWS or held >= PAGE_PAYLOAD:
                 yield from flush()
             continue
-        if block:
-            yield from flush()
+        data = None
         if shells is not None and fact is not None:
             data = _checked_shell(shells, version, row, groups, homes, fact)
-            if data is not None:
-                yield data
-                continue
-        record = _full_node(version, path, groups, monitor=True, homes=homes)
-        if not children:
-            record["child_paths"] = []
-        extension = (
-            json.loads(row.extension)
-            if row.extension is not None and "runtime" in groups
-            else None
-        )
-        yield _line(
-            [
-                "put",
-                pack_node(record, groups),
-                fact.record() if fact else None,
-                extension,
-            ]
-        )
+        if data is None:
+            record = _full_node(version, path, groups, monitor=True, homes=homes)
+            if not children:
+                record["child_paths"] = []
+            extension = (
+                json.loads(row.extension)
+                if row.extension is not None and "runtime" in groups
+                else None
+            )
+            data = _line(
+                [
+                    "put",
+                    pack_node(record, groups),
+                    fact.record() if fact else None,
+                    extension,
+                ]
+            )
+        if block and held + len(data) > PAGE_PAYLOAD:
+            yield from flush()
+        if not block:
+            yield data
+        else:
+            slots.append(data)
+            held += len(data)
+            if len(slots) >= NATIVE_ROWS:
+                yield from flush()
     if block:
         yield from flush()
 
