@@ -79,7 +79,8 @@ Python 嵌入和扩展
 升级前检查配套环境
 ------------------
 
-本版服务使用 ``takler-core-native==0.1.5`` 和 ``SERVICE_API=10``。
+本版使用 ``takler-core-native==0.1.6``，同时提供 ``SERVICE_API=10``
+和 ``SUMMARY_API=1``。先按 :doc:`packages` 校验包和加载路径。
 在单独的虚拟环境中安装同批 ``takler[server]`` 与目标 Python、平台匹配的
 原生包。保留旧环境及其扩展、作业模板、配置和启动参数。先在新环境验证，
 此步骤只构造服务对象，不启动监听或保存检查点。
@@ -91,12 +92,14 @@ Python 嵌入和扩展
     import takler_core_native as native
     from takler.server import TaklerServer
 
-    print(version("takler"), version("takler-core-native"), native.SERVICE_API)
+    print(version("takler"), version("takler-core-native"), native.SERVICE_API, native.SUMMARY_API)
+    print(native.takler_core_native.__file__)
     print(TaklerServer().scheduler.core_backend.state_owner)
     PY
 
-确认输出包含 ``0.1.5 10`` 和 ``takler_core_native.LiveCore``。混装旧绑定会在
-构造服务时失败。定义 v1、公开查询 v1、检查点 v3、客户端命令和 RPC 均沿用
+确认输出包含 ``0.1.6 10 1`` 和 ``takler_core_native.LiveCore``，并核对实际动态库。
+服务接口不全时拒绝构造。旧 Core 0.1.5 也支持服务 API 10，单看服务启动
+无法发现这种错配。定义 v1、公开查询 v1、检查点 v3、客户端命令和 RPC 均沿用
 原接口。先核对自定义类型和外部执行器所需文件，避免只验证内置节点。
 
 暂停、切换与回退

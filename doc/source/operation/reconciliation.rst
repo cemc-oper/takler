@@ -329,10 +329,43 @@ attempt=..., operation=..., reason=...)`` 和
 独立收据到属主独占的目录，文件权限设为 0600。使用隔离副本运行检查。
 使用过受控取消的实例还要保留执行器目录，检查时加上
 ``--cancel-directory "$COPY/controlled"``，复核原件时使用原目录。
-以下命令以原生接口 10 回退到 9 为例，升级时交换两个接口号。
-``TARGET_BUILD`` 是已核实目标配套清单的 SHA-256。检查只绑定给定的
-构建标识，安装包、实际加载的接口与该标识须另行核对。
-只有独立核实源端停止和最终保存成功后才传入两个对应的开关。
+
+先按 :doc:`packages` 复核实际安装和解释器。只有独立核实源端停止及最终
+保存成功后才能传入 ``--source-stopped`` 和 ``--final-saved``。这两个开关
+记录已核实的事实，检查器不会代为停机或保存。
+
+两个 API 10 构建之间
+~~~~~~~~~~~~~~~~~~~~
+
+S5 到 S6 及 S6 到 S5 均用 S6 安装环境中的检查器。``S6_PY`` 指向该环境的
+Python。按方向把两份已核实的 ``manifest.json`` 复制为私有目录中的
+``source.json`` 与 ``target.json``，保留原件。两份清单须对应相同目标 ABI。
+S6 清单在 ``linux-x86_64/<次版本>/``，S5 在 ``rollback/s5/wheels/<次版本>/``。
+
+从独立可信的 ``native/tests/s6-release.json`` 中，按 ``targets`` 下的
+次版本与方向分别取得 ``SOURCE_BUILD`` 和 ``TARGET_BUILD``。它们是
+两份清单各自的 SHA-256，不能填 Git 提交号、单个 wheel 摘要或总索引摘要。
+回切时重新核实来源，并交换两端清单及对应摘要。以下命令假定没有使用受控取消。
+
+.. code-block:: bash
+
+    "$S6_PY" -IB -m takler.server.recovery.handoff --checkpoint "$COPY/state" \
+        --receipt-file "$COPY/receipts" --submitter "$SUBMITTER" --scope "$SCOPE" \
+        --source-api 10 --target-api 10 \
+        --source-manifest "$COPY/source.json" --source-build "$SOURCE_BUILD" \
+        --target-manifest "$COPY/target.json" --target-build "$TARGET_BUILD" \
+        --source-stopped --final-saved
+
+确认结果中的 ``source_release`` 和 ``target_release`` 与实际方向一致。
+缺少任一清单、混用 ABI 或同版冒充跨版均应停止。检查器只读取清单和
+交接证据。实际进程加载了哪个文件，须独立确认。
+
+API 9 与 10 之间
+~~~~~~~~~~~~~~~~
+
+以下以原生接口 10 回退到 9 为例，升级时交换两个接口号。
+``TARGET_BUILD`` 是已核实的目标清单摘要。这条路径只绑定给定的目标构建标识，
+不传入源构建和两端清单参数。
 
 .. code-block:: bash
 
@@ -341,7 +374,10 @@ attempt=..., operation=..., reason=...)`` 和
         --source-api 10 --target-api 9 --target-build "$TARGET_BUILD" \
         --source-stopped --final-saved
 
-``blocked`` 退出 3，禁止交接。``protected_only`` 退出 1，仅允许新版在保护下
+复查并保持暂停
+~~~~~~~~~~~~~~
+
+``blocked`` 退出 3，禁止交接。``protected_only`` 退出 1，仅允许目标 API 10 在保护下
 核查，不授予提交权。``eligible`` 退出 0，表示所检查输入满足交接前提。
 检查不会启动或授权目标。保持提交方隔离，对原件重新执行并加上
 ``--expected "$REVISION"``，使用上次返回的 ``revision``。文件、收据、

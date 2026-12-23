@@ -45,12 +45,24 @@ uv run --no-sync takler-client-py ping --host 127.0.0.1
 Stop the server with `Ctrl+C`, then define and run your first workflow in the
 [getting-started tutorial](https://takler.readthedocs.io/zh-cn/latest/tutorial/getting-started/index.html).
 
-For [wheel installations](native/README.md#install-the-scheduler-or-just-the-client),
-select `takler[server]` with its [matching binding](native/tests/installation-matrix.md).
-The base package supports
-a client without native modules. Install `takler[tui]` for the terminal
-interface. The Go client is available
-separately from [takler-client](https://github.com/cemc-oper/takler-client).
+## Choose a wheel installation
+
+| Install | Use |
+| --- | --- |
+| `takler` or `takler[tui]` | Define Flows and query a remote service using the Python receiver. The TUI extra provides the terminal interface. |
+| `takler[native]` or `takler[tui,native]` | Accelerate the built-in initial summary read with the combined Core binding. |
+| `takler[server]` or `takler[server,http]` | Run the Rust scheduler in the Python service. The HTTP extra adds the optional transport dependencies. |
+
+The native and server extras both select `takler-core-native==0.1.6`.
+Installing this binding makes service construction possible. Reading a
+summary does not start a service. The Go client is available separately
+from [takler-client](https://github.com/cemc-oper/takler-client).
+
+See the [local build instructions](native/README.md#build-a-local-wheel-set)
+and [installation matrix](native/tests/installation-matrix.md). For the
+pinned Linux wheel set, follow the [offline installation and verification guide](doc/source/operation/packages.rst).
+Keep the previous environment intact and review the
+[handoff procedure](doc/source/operation/handoff.rst) before switching a running service.
 
 ## Event-driven scheduling
 

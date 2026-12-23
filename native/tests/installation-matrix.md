@@ -1,23 +1,32 @@
 # Local installation matrix
 
-The Python wheel provides the client and Flow definitions. The server
-requires the Core binding in the Python process. The optional Summary
-receiver belongs to the client and has its own interface.
+The Python wheel supplies Flow definitions and the Python client. The
+current full installation pairs it with one `takler-core-native==0.1.6`
+wheel for the target ABI. Core exposes service API 10 and summary API 1.
+Both extras use this same library. Explicit service construction is
+required to start scheduling.
 
-| Requested environment | Local packages | Additional dependencies |
-| --- | --- | --- |
-| Python client | `takler` | Base |
-| Client with Summary | `takler`, `takler-summary-kernel` | Base |
-| Terminal client | `takler[tui]` | Textual |
-| Python server | `takler[server]` | `takler-core-native==0.1.5`, service API 10 |
-| HTTP server and client | `takler[server,http]` | Core and HTTP extras |
-| Python server and Summary client | `takler[server]`, `takler-summary-kernel` | Core and Summary API 1 |
+| Installation | Requirement | Initial summary | Local service |
+| --- | --- | --- | --- |
+| Base | `takler` | Python | Refused |
+| Terminal | `takler[tui]` | Python | Refused |
+| HTTP client | `takler[http]` | Python | Refused |
+| Accelerated client | `takler[native]` | Combined | Available |
+| Accelerated terminal | `takler[tui,native]` | Combined | Available |
+| Server | `takler[server]` | Combined | Available |
+| HTTP server | `takler[server,http]` | Combined | Available |
+| All options | `takler[server,native,tui,http,log]` | Combined | Available |
+
+The receiver column applies to the built-in initial query in a clean
+environment. A customized model or transport may require Python. See
+the [receiver contract](receiver-contract.md) and the
+[offline installation guide](../../doc/source/operation/packages.rst).
 
 ## Build and verify
 
 Use the [source checkout](../README.md#build-a-local-wheel-set) with
-Git history, uv and a Python interpreter for the target machine. Run
-from the repository root. Point `dir` at a new directory for each build.
+Git history, uv, Rust and the target interpreter. From the repository
+root, select a new output directory for each interpreter.
 
 ```bash
 py=$(uv python find --system 3.12)
@@ -27,24 +36,58 @@ dir=../wheels-312
 TAKLER_WHEEL_DIR="$dir" TAKLER_INSTALL_PYTHON="$py" bash scripts/check_install_matrix.sh
 ```
 
-The last command needs all three packages. It creates temporary
-environments for each combination, exercises the entry points, starts
-loopback services for server installs, then removes the packages and checks
-the imports and entry points again. To build just the Python wheel, pass
-`--client-only` to both Python commands and skip the matrix. For Core
-without Summary, pass `--without-summary` to both commands.
+The matrix needs the two matching wheels. It checks entry points and
+uninstall behavior, reads from a separate loopback service and tests
+local startup or refusal. Set `TAKLER_DEPENDENCY_DIR` to the matching
+trusted directory of third-party wheels for an offline run. Use
+`--client-only` for both build and verification to produce just the
+main wheel without Rust. Skip the full matrix for that build.
 
-Use a trusted build directory. Verification checks the selected wheel
-names, SHA-256 digests and the local interpreter, ABI and platform for
-native builds. It does not authenticate a manifest or test compatibility
-across different Linux distributions. The installer still checks its
-own platform tags and Python version requirements. For a different
-target, build a fresh set on that target. A Python-only client may reuse
-the main wheel. If server creation reports a missing Core, check the
-interpreter and platform in the error, then install the matching server
-extra into that interpreter's environment.
+Verification compares wheel names, file digests and the local ABI and
+platform to the selected manifest. Obtain trusted digests independently.
+Use `--verify --legacy` for separate S4 and S5 three-package directories.
+Keep each old service paired with its own binding, plugins and executor.
 
-## Results
+## S6 offline verification
+
+Service commit `3533aa881dc8` provides the S6 wheels. Use a trusted
+checkout with the [release verifier](../../scripts/check_offline_release.py)
+and its [pins](s6-release.json). The verifier and documentation were
+added after the release build. From the repository root set `MEDIA` to
+the absolute release directory. Use a fresh private directory for each
+run. The two commands below exercise an accelerated client installation.
+
+```bash
+py=$(uv python find --offline --system 3.14)
+work=$(mktemp -d)
+bash doc/examples/installation/install_offline.sh "$MEDIA" "$py" "$work/native" native
+"$work/native/bin/python" -IB native/tools/reference/summary.py combined
+```
+
+The summary check requires one native page and zero fallbacks. Use
+`client` and `python` respectively for the pure installation and read.
+The operational guide also tests service refusal and a real remote read.
+`--installed client` checks a base installation without Takler native
+packages. `--installed native` checks the S6 client or service pair.
+`--installed s5-service` checks the S5 pair and `--installed s5` checks
+all three [S5 distributions](s5-release.md).
+
+On WSL 2 with Linux x86-64 glibc, all eight clean combinations were
+verified on CPython 3.11.15, 3.12.3, 3.13.12 and 3.14.3. Per interpreter
+there were eleven independent transport reads, three expected local
+service refusals and five protected restarts. The same four interpreters
+also exercised upgrades, removal, rollback and broken installations.
+A separate 3.14 build checked receiver cache invalidation.
+
+A missing Core allows an older standalone receiver during migration.
+With a discoverable Core the client uses its receiver or the strict
+Python path. A service API failure prevents service creation even if
+the receiver works. Missing receiver symbols can leave service startup
+working while the installation fails the release check. Switch to a
+fresh environment to correct either problem. Never uninstall the Core
+from a live service to disable acceleration.
+
+## Historical installation results
 
 Local development build `0.1.1.dev408+gebac9474c.d20261214` included the
 M16 packaging edits on top of `ebac9474c991`. Each row used the locked

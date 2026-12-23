@@ -56,9 +56,17 @@ python -m pip install --find-links ../wheels "${wheel}[server]"
 
 Use `python -m pip install "$wheel"` for a pure Python client. Install `"${wheel}[native]"`
 with the matching wheel directory to enable the receiver. Both native
-and server extras select the same binding. Remove the scheduler
-with `python -m pip uninstall takler takler-core-native`. Installing just
-the Python wheel again leaves the client able to read Summary pages.
+and server extras select `takler-core-native==0.1.6`. Its service API 10
+and summary API 1 are checked independently. Use a fresh environment
+for the base client if you need to exclude the scheduling binding.
+Keep the live service environment and the old installation intact.
+
+For the pinned Linux release, use the
+[offline installation example](../doc/examples/installation/install_offline.sh)
+from a trusted checkout. The [operations guide](../doc/source/operation/packages.rst)
+covers the matching installation profiles and independent read checks.
+When switching between two service API 10 releases, verify both manifests
+with the S6 [handoff checker](../doc/source/operation/reconciliation.rst).
 
 ## Scheduler compatibility
 

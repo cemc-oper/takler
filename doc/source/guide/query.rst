@@ -5,6 +5,11 @@
 Python ``takler-client-py``、Go ``takler_client`` 在 HTTP 和 gRPC 上使用
 同一字段与错误语义。两者默认读取整个 bunch。大树建议先选定范围。
 
+只装主包时使用严格 Python 接收器。``takler[native]`` 和 ``takler[server]``
+共用一份 Core，可加速内置初始摘要。发布的 ``QueryNode`` 和 ``QuerySnapshot``
+类型、分页约束与失败处理保持一致。增量、详情、完整快照以及自定义传输或
+模型按各自接口读取。安装与核验见 :doc:`/operation/packages`。
+
 需要持续跟踪六组同版本公开字段时，使用 :doc:`monitoring`。
 :doc:`tui` 默认使用独立的监控连接。本页涉及 TUI 的摘要、详情、
 倒计时与查询身份仅适用于明确标记为 ``Legacy service`` 的兼容视图。

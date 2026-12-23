@@ -8,13 +8,21 @@ the three console entry points and the existing gRPC and HTTP messages.
 Only an initial summary read may use the receiver.
 
 Run `python -IB native/tools/reference/summary.py python` in a client
-installation without either extension. Run the same command with
-`native` in a second installation with the S5 standalone receiver.
-Both must publish the ordered Unicode paths, reject the wrong total
+installation without either extension. Select `combined` in a second
+installation with Core 0.1.6. For the compatibility check, select
+`standalone` with the S6 main wheel, no Core and the S5 receiver.
+These explicit modes check which receiver actually processed the page.
+Each must publish the ordered Unicode paths, reject the wrong total
 without retrying the request and retain the original view after late
 cancellation. A native success must count one decoded page and zero
 fallbacks. The [transport tests](../../tests/unit/client/test_summary_transport.py)
 exercise strict JSON, retries, permission errors and custom transports.
+
+Core exposes `SUMMARY_API=1` and `summary.Kernel`. The receiver is
+selected independently of the service API. A discoverable Core takes
+precedence over any standalone receiver. If the Core fails to import or
+lacks the receiver contract, use the strict Python reader. The complete
+S6 installation must pass both native capability checks.
 
 The standalone receiver exposes API_VERSION 1 and Kernel methods
 prepare, stage_validated, append, finish and counts. Fallback is a

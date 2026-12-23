@@ -9,8 +9,9 @@ TLS 与鉴权的配置见 :doc:`/operation/security` 。
 安装
 ----
 
-服务端与 Python 客户端共用主包。开发版需同时安装对应 Python 版本和平台的
-Core 绑定。在已激活的环境中使用同一批构建的 wheel（目录中只放一个主包版本）。
+服务端与 Python 客户端共用主包。使用固定离线介质时，先按 :doc:`packages`
+校验文件并建立独立环境。以下命令适用于自行构建的本地 wheel，假定已激活
+新的虚拟环境，第三方依赖可用，目录中仅有一对匹配的主包和 Core。
 
 .. code-block:: bash
 
@@ -19,8 +20,9 @@ Core 绑定。在已激活的环境中使用同一批构建的 wheel（目录中
     python -c 'from takler.server import TaklerServer; print(TaklerServer().scheduler.core_backend.state_owner)'
 
 输出应为 ``takler_core_native.LiveCore``。缺少绑定或接口不匹配时，服务在写入
-检查点前报错。仅作为客户端时可单装主包。可选 Summary 接收器独立安装，
-缺少它时 Python 客户端仍可读取摘要。源码安装见 :doc:`/tutorial/getting-started/index` 。
+检查点前报错。只装主包仍可查询。需要原生摘要接收器时安装
+``takler[native]``，与服务选项共用 Core。服务使用的绑定还须按
+:doc:`packages` 核对版本和文件。源码安装见 :doc:`/tutorial/getting-started/index`。
 
 如果作业会并发启动多个 Python 客户端，尤其是运行环境只读或禁用了字节码写入，
 可在部署时用目标解释器预编译虚拟环境。使用 uv 时，在安装命令中加上
@@ -48,8 +50,8 @@ Core 绑定。在已激活的环境中使用同一批构建的 wheel（目录中
 或发布包再拷贝过去安装，步骤见 :doc:`/tutorial/hpc-appendix` 的
 「离线安装」一节。
 
-安装是否成功用 ``--help`` 验证：它打印全部启动选项并以退出码 ``0``
-结束：
+下列命令只检查入口和参数帮助。缺少 Core 的纯客户端也会退出 0。
+按 :doc:`packages` 单独核验真实的服务构造、监听、查询、停机和受保护恢复。
 
 .. code-block:: bash
 

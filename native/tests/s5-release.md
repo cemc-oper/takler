@@ -13,7 +13,8 @@ wheel bytes, installation prefix, package version and loaded extension
 file against the same row. S5 pairs Core 0.1.5 (service API 10) with
 the main wheel. The optional client receiver is a separate distribution
 at 0.1.0 (receiver API 1). Core also exports API_VERSION 1, with no
-receiver. Reserve 0.1.6 for the combined binding.
+receiver. The [S6 installation](installation-matrix.md) uses 0.1.6
+for the combined binding.
 
 On the reference host, all 43 archived files, 13 wheels and eight
 extension payloads matched. A clean CPython 3.14 installation loaded

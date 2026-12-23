@@ -1,7 +1,8 @@
 运维
 ==================================
 
-本章面向部署与运维 takler 服务的读者。
+本章面向部署与运维 takler 服务的读者。先按 :doc:`packages` 选择纯客户端、
+原生客户端或服务环境，核实安装来源和实际接收路径。
 
 **部署与配置** ：:doc:`deployment` 覆盖 ``takler-server`` 的安装、
 启动前检查、常驻运行与优雅停机； :doc:`connect-config` 是
@@ -32,6 +33,7 @@
    :hidden:
    :maxdepth: 2
 
+   packages
    deployment
    scheduling
    monitor-upgrade
