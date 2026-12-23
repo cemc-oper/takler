@@ -37,6 +37,13 @@ from takler.core._fields import (
     decode,
 )
 
+from takler._run_effect import fingerprint
+from takler.tasks.shell.shell_script_task import (
+    ShellScriptTask,
+    _SCRIPT_PATH_TYPE,
+    _EVENT_CLASSES,
+)
+
 
 _BOUND_TYPES = {
     FLOW: Flow,
@@ -52,6 +59,15 @@ _BOUND_TYPES = {
     EXPRESSION: Expression,
     REPEAT: RepeatDate,
 }
+
+
+# The native adapter owns the set of additional task types it can bind.
+# Consumers still check the lookup path for instance overrides.
+EVENT_TASKS = {ShellScriptTask: _EVENT_CLASSES[ShellScriptTask]}
+
+
+def event_serializers_intact():
+    return all(fingerprint(cls) == expected for cls, expected in _EVENT_CLASSES.items())
 
 
 def _watch_wrapper(obj, expected, ref):
@@ -152,7 +168,14 @@ def capture(layout, node, index, obj, spec, pos):
 
 def bind(obj, fields, ref):
     values = vars(obj)
-    if type(obj) is not _BOUND_TYPES[fields] or "to_dict" in values:
+    builtin = type(obj) is _BOUND_TYPES[fields]
+    if fields is TASK and type(obj) is ShellScriptTask:
+        # ShellScriptTask.to_dict also calls str(script_path). A custom
+        # conversion on any sibling must still take the full snapshot path.
+        ref.owner.has_shell = True
+        path = values.get("script_path", ...)
+        builtin = path is None or type(path) is str or type(path) is _SCRIPT_PATH_TYPE
+    if not builtin or "to_dict" in values:
         ref.owner.custom_serializers = True
     elif fields is NODE or fields is FLOW or fields is TASK:
         _watch_wrappers(obj, ref)
@@ -182,9 +205,9 @@ def detach(obj, fields):
     values.pop("_native_ref", None)
     values.pop("_native_paths", None)
     values.pop("_native_generated", None)
-    if (fields is NODE or fields is FLOW or fields is TASK) and type(
-        obj
-    ) is _BOUND_TYPES[fields]:
+    if (fields is NODE or fields is FLOW or fields is TASK) and (
+        type(obj) is _BOUND_TYPES[fields] or type(obj) is ShellScriptTask
+    ):
         _watch_wrappers(obj, None)
     if fields is FLOW or fields is TASK:
         for param, _ in generated(obj):

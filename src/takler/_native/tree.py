@@ -34,11 +34,12 @@ class _Automatic:
 class RegistryOwner:
     """A prepared, unpublished set of handles can move as one unit."""
 
-    __slots__ = ("target", "custom_serializers")
+    __slots__ = ("target", "custom_serializers", "has_shell")
 
     def __init__(self, tree):
         self.target = weakref.ref(tree)
         self.custom_serializers = False
+        self.has_shell = False
 
     def __call__(self):
         return self.target()
@@ -365,6 +366,7 @@ class LiveTree:
         # A full rebind is the only point at which every possible old
         # instance override has either been detached or checked again.
         self.owner.custom_serializers = False
+        self.owner.has_shell = False
         for obj, fields, ref in staged:
             bind(obj, fields, ref)
         for expr, node in layout.validated_expressions:

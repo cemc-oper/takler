@@ -162,7 +162,7 @@ def _watch_serializers(cls):
                         ref.tree.nodes
                     ):
                         ref.tree.nodes[ref.index]._require_control()
-            if name in ("to_dict", "__class__"):
+            if name in ("to_dict", "__class__", "script_path"):
                 values = vars(obj)
                 ref = values.get("_native_ref", values.get("_serializer_ref"))
                 if ref is not None:

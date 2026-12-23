@@ -4,6 +4,7 @@ import asyncio
 from contextlib import contextmanager, redirect_stderr
 import io
 import logging
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -22,13 +23,14 @@ from takler.protocol.commands import (
 from takler.server import batch, run_effect, scheduler as scheduler_module
 from takler.server.handlers import CommandHandlers
 from takler.server.scheduler import Scheduler
+from takler.tasks.shell import ShellScriptTask
 
 
 pytestmark = pytest.mark.parametrize("backend", ["stdlib", "loguru"])
 
 
 @contextmanager
-def log_tree(kind, monkeypatch):
+def log_tree(kind, monkeypatch, *, shell=None):
     stream = io.StringIO()
     with redirect_stderr(stream):
         if kind == "stdlib":
@@ -54,6 +56,8 @@ def log_tree(kind, monkeypatch):
         monkeypatch.setattr(scheduler_module, "logger", adapter)
         bunch = Bunch()
         flow = bunch.add_flow("f")
+        if shell is not None:
+            flow.add_task(shell)
         task = flow.add_task("t")
         task.add_event("ready")
         other = flow.add_task("other")
@@ -374,3 +378,77 @@ def test_redirected_console_revokes_control_after_write_is_replaced(
             )
         assert output.read_text().count("Force: /f/t:ready clear") == 1
         assert run_effect.controlled_event(scheduler, target) is None
+
+
+@pytest.mark.parametrize("script", [None, "job.sh", Path("job.sh")])
+def test_builtin_shell_sibling_preserves_event_evidence(backend, monkeypatch, script):
+    shell = ShellScriptTask("job", script)
+    shell.add_event("ready")
+    with log_tree(backend, monkeypatch, shell=shell) as (scheduler, task, _, _, _):
+        spy = Mock(wraps=batch._snapshot)
+        monkeypatch.setattr(batch, "_snapshot", spy)
+        command = ForceCommand(
+            paths=["/f/t:ready", "/f/t:ready", "/f/job:ready"], state="set"
+        )
+        reply = scheduler.run_command_force(command)
+        assert not reply.flag
+        assert [r.effect for r in reply.results] == ["applied", "none", "applied"]
+        assert task.events[0].value and shell.events[0].value
+        spy.assert_not_called()
+        # This proof is only about events, never the reset or RUN write set.
+        assert run_effect.controlled_requeue(scheduler, task.node_path) is None
+        assert run_effect.controlled_run(scheduler, task.node_path) is None
+        assert scheduler.run_command_force(command).results[0].effect == "none"
+        spy.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        "subclass",
+        "instance",
+        "late_instance",
+        "class",
+        "path",
+        "late_path",
+        "missing_path",
+        "path_class",
+    ],
+)
+def test_shell_extension_anywhere_requires_snapshots(backend, monkeypatch, override):
+    class CustomShell(ShellScriptTask):
+        pass
+
+    class Script(str):
+        pass
+
+    shell_type = CustomShell if override == "subclass" else ShellScriptTask
+    path = Script("job.sh") if override == "path" else Path("job.sh")
+    shell = shell_type("job", path)
+    serialize = ShellScriptTask.to_dict
+    if override == "instance":
+        shell.to_dict = lambda: serialize(shell)
+    with log_tree(backend, monkeypatch, shell=shell) as (scheduler, task, _, _, _):
+        if override == "late_instance":
+            shell.to_dict = lambda: serialize(shell)
+        elif override == "class":
+            monkeypatch.setattr(
+                ShellScriptTask, "to_dict", lambda self: serialize(self)
+            )
+        elif override == "late_path":
+            shell.script_path = Script("other.sh")
+        elif override == "missing_path":
+            del shell.script_path
+        elif override == "path_class":
+            as_str = type(path).__str__
+            monkeypatch.setattr(type(path), "__str__", lambda self: as_str(self))
+        target = task.node_path + ":ready"
+        assert run_effect.controlled_event(scheduler, target) is None
+        spy = Mock(wraps=batch._snapshot)
+        monkeypatch.setattr(batch, "_snapshot", spy)
+        result = scheduler.run_command_force(ForceCommand(paths=[target], state="set"))
+        assert not result.flag and task.events[0].value
+        # An unregistered type or deleted path makes the first snapshot
+        # unavailable. The adapter then has nothing to compare after success.
+        unavailable = override in ("subclass", "missing_path")
+        assert spy.call_count == (1 if unavailable else 2)

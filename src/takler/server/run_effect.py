@@ -14,6 +14,7 @@ from takler.core import Bunch, Flow, NodeContainer, Task
 from takler.core._fields import Field
 from takler.core import _fixed
 from takler._native.binding import is_current
+from takler._native.fields import EVENT_TASKS, event_serializers_intact
 from takler._native.tree import LiveTree, Reference, RegistryOwner
 from takler.logging.backends import stdlib_backend
 from takler.core._run_effect import CONTROL_FIELDS, CORE_CLASSES, CORE_HELPERS
@@ -66,7 +67,7 @@ _OVERRIDES = {
         for name in members
         if type(inspect.getattr_static(cls, name, None)) is not Field
     )
-    for cls, members in _CLASSES.items()
+    for cls, members in {**_CLASSES, **EVENT_TASKS}.items()
 }
 _SCHEDULER = None
 _HELPERS = ()
@@ -419,7 +420,13 @@ def _plain_root(bunch):
     )
 
 
-def _control_target(scheduler, target):
+def _plain_child(child, owner):
+    if type(child) is NodeContainer or type(child) is Task:
+        return _plain(child, type(child))
+    return owner.has_shell and any(_plain(child, cls) for cls in EVENT_TASKS)
+
+
+def _control_target(scheduler, target, *, event=False):
     """Resolve an ordinary registered path without calling custom lookups."""
     from takler.server import scheduler as scheduler_module
 
@@ -451,6 +458,10 @@ def _control_target(scheduler, target):
         or _fixed._source.get() is not None
     ):
         return None
+    # Shell registration proves only the serializer and event lookup.
+    # Reset and RUN retain their original write-set requirements.
+    if tree.owner.has_shell and (not event or not event_serializers_intact()):
+        return None
     # The batch adapter has already checked path syntax. Check every
     # object the builtin find_node / find_event loops can encounter.
     path = target.partition(":")[0]
@@ -469,8 +480,7 @@ def _control_target(scheduler, target):
             return None
         for child in node.children:
             if (
-                (type(child) is not NodeContainer and type(child) is not Task)
-                or not _plain(child, type(child))
+                not _plain_child(child, tree.owner)
                 or type(child.name) is not str
                 or child.parent is not node
             ):
@@ -532,7 +542,7 @@ def controlled_requeue(scheduler, target):
 
 def controlled_event(scheduler, target):
     """Prove a single native event write without calling a custom lookup."""
-    resolved = _control_target(scheduler, target)
+    resolved = _control_target(scheduler, target, event=True)
     if resolved is None:
         return None
     tree, node, owner = resolved

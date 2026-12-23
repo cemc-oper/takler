@@ -6,6 +6,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from takler._run_effect import fingerprint
 from takler.core import (
     Task,
     Parameter,
@@ -48,6 +49,11 @@ class ShellScriptTask(Task):
         self._submission_token: Optional[object] = None
 
         self.shell_generated_parameters = ShellScriptTaskGeneratedParameters(node=self)
+
+    def __delattr__(self, name):
+        if name == "script_path" and (ref := vars(self).get("_native_ref")) is not None:
+            ref.owner.custom_serializers = True
+        super().__delattr__(name)
 
     # Serialization ---------------------------------------------
 
@@ -559,6 +565,8 @@ def check_job_creation(flow: Flow):
 
 # Capture the shipped implementations before an extension can replace them.
 # Rendering and before/after hooks still run inside the normal task template.
+_SCRIPT_PATH_TYPE = type(Path())
+_EVENT_CLASSES = {cls: fingerprint(cls) for cls in (ShellScriptTask, _SCRIPT_PATH_TYPE)}
 _AUTOMATIC = {
     name: (getattr(ShellScriptTask, name), getattr(ShellScriptTask, name).__code__)
     for name in ("run", "do_run", "submit")
