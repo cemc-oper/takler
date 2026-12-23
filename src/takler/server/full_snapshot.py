@@ -48,6 +48,8 @@ MAX_ENCODED_BYTES = 512 * 1024 * 1024
 MAX_PAGE_BYTES = 262_144
 PAGE_TARGET_BYTES = 230_000
 COMPACT_PAGE_TARGET_BYTES = 160_000
+NATIVE_MIN_PATHS = 4096
+NATIVE_BLOCK = 128
 COMPACT_PUBLIC_MEDIAN_BYTES = 1600
 MAX_FIELD_BYTES = 16 * 1024 * 1024
 BLOB_THRESHOLD = 32_768
@@ -152,8 +154,50 @@ def _service_context(version: StateVersion) -> dict:
     }
 
 
+class _ShellHomes:
+    """Memoize the nearest public TAKLER_HOME for one pinned projection."""
+
+    def __init__(self, version: StateVersion):
+        self.version = version
+        self.values = {}
+
+    def inherited(self, version, parent):
+        if version is not self.version:
+            raise ValueError("different shell projection version")
+        # Walk even beyond an explicit home. An unavailable ancestor must
+        # still reject the projection, as it does for public_node().
+        lineage = []
+        while parent is not None and parent not in self.values:
+            row = version.node(parent)
+            if row.public is None:
+                raise VersionUnavailable("unsupported_plugin_detail")
+            source = json.loads(row.public)
+            item = next(
+                (p for p in source["user_parameters"] if p["name"] == "TAKLER_HOME"),
+                None,
+            )
+            lineage.append((parent, item))
+            parent = row.parent
+        home = self.values.get(parent)
+        for path, item in reversed(lineage):
+            if item is not None:
+                home = item["value"]
+            # Bound temporary references. Never retain decoded parent records
+            # or a giant parameter from a plugin in the worker.
+            if len(self.values) >= 1024:
+                self.values.clear()
+            if home is None or isinstance(home, str) and len(home) <= 1024:
+                self.values[path] = home
+        return home
+
+
 def _full_node(
-    version: StateVersion, path: str, groups: tuple[str, ...], *, monitor=False
+    version: StateVersion,
+    path: str,
+    groups: tuple[str, ...],
+    *,
+    monitor=False,
+    homes: _ShellHomes | None = None,
 ) -> dict:
     row = version.node(path)
     if row.definition == b"{}" and row.runtime == b"{}":
@@ -176,6 +220,11 @@ def _full_node(
             for value in public.get("generated_parameters", [])
             if value["name"] not in {"TAKLER_JOB", "TAKLER_JOBOUT"}
         ]
+    elif own_public["type_id"] == "takler.shell" and homes is not None:
+        public = own_public
+        public["generated_parameters"] = version.generated_parameters(
+            path, public, homes.inherited(version, row.parent)
+        )
     else:
         public = version.public_node(path)
     if not public["type_id"].startswith("takler.") and not (
@@ -436,12 +485,93 @@ def _node_cache_key(lease, row):
     return digest.digest()
 
 
+class _ShellRows:
+    """Bind immutable shell projections to one monitor selection and owner."""
+
+    def __init__(self, cache, owner, selection_hash, cwd):
+        self.cache = cache
+        self.selection_hash = selection_hash
+        self.node_cache_prefix = hashlib.sha256(
+            _canonical(["monitor.shell", owner, selection_hash, cwd])
+        ).digest()
+
+    def key(self, version, row, homes):
+        if (
+            not self.cache.limit
+            or row.extension is not None
+            or row.public_identity[1] is not None
+            or row.summary_encoding is None
+            or row.summary_encoding.type_id != "takler.shell"
+        ):
+            return None
+        key = _node_cache_key(self, row)
+        if key is None:
+            return None
+        home = homes.inherited(version, row.parent)
+        if home is not None and (not isinstance(home, str) or len(home) > 1024):
+            return None
+        return hashlib.sha256(key + _canonical(home)).digest()
+
+
+def _plain_task(row):
+    return (
+        row.simple
+        and not row.children
+        and row.public is not None
+        and row.summary_encoding is not None
+        and row.summary_encoding.type_id == "takler.task"
+        and row.summary_encoding.path == row.path
+        and row.summary_encoding.data is row.summary
+        and row.parent == (row.path.rpartition("/")[0] or "/")
+        and not (row.definition == b"{}" and row.runtime == b"{}")
+        and row.public_identity[1] is None
+        and row.extension is None
+    )
+
+
+def _compact_tasks(lease, start, native):
+    """Project a bounded block of plain leaves with the pinned Core encoder.
+
+    The monitor and full-snapshot protocols use the same compact node row.
+    Strip only the monitor envelope, checking the path and the absence of
+    scheduling observations and extensions. The snapshot still owns page
+    boundaries, canonical serialization, content keys and completion proofs.
+    """
+    block = []
+    for path in lease.paths[start : start + NATIVE_BLOCK]:
+        source = lease.version.node(path)
+        if _plain_task(source) and len(path.encode()) <= 4096:
+            block.append((path, (), source.public_identity[0]))
+    if not block:
+        return {}
+    encoded = native.monitor_rows(lease.scope, lease.depth, lease.groups, block)
+    lines = encoded.split(b"\n")
+    if lines.pop() or len(lines) != len(block):
+        raise ValueError("invalid native snapshot row count")
+    result = {}
+    for (path, _, _), line in zip(block, lines, strict=True):
+        kind, row, fact, extra = json.loads(line)
+        if (
+            kind != "put"
+            or not isinstance(row, list)
+            or len(row) != 5
+            or row[0] != path
+            or fact is not None
+            or extra is not None
+        ):
+            raise ValueError("invalid native snapshot row")
+        raw = _canonical(row)
+        if len(raw) <= BLOB_THRESHOLD:
+            result[path] = raw
+    return result
+
+
 def _encode_full_page(page: FullSnapshotPage, rows: list[bytes]) -> bytes:
     """Join internally encoded rows without decoding their nested containers.
 
     The page validates the envelope and every row path using lightweight path
-    rows. Actual rows come only from pack_node + _canonical, or the content-keyed
-    immutable cache populated by that same path. Public page() still decodes
+    rows. Canonical compact rows come from pack_node, validated native leaf
+    blocks, or the immutable cache they populate. Public page() still decodes
     the complete wire document into an independent, fully populated model.
     """
     if len(rows) != len(page.nodes):
@@ -503,6 +633,10 @@ class FullSnapshotService:
         self._workers = asyncio.Semaphore(MAX_WORKERS)
         self._waiting = 0
         self._node_cache = _NodeCache()
+
+    def shell_rows(self, owner, selection_hash, cwd):
+        # Deltas and snapshots share the existing optional LRU and its byte cap.
+        return _ShellRows(self._node_cache, owner, selection_hash, cwd)
 
     def _cache_budget(self, additional=0):
         self._node_cache.resize(
@@ -732,6 +866,15 @@ class FullSnapshotService:
             if lease.next_page == 0 and "service" in lease.groups
             else None
         )
+        native = (
+            version.native
+            if len(lease.paths) >= NATIVE_MIN_PATHS
+            and lease.scope == "/"
+            and lease.depth is None
+            else None
+        )
+        projected = {}
+        through = position
         while position < len(lease.paths) and len(nodes) < 2048:
             path = lease.paths[position]
             source = version.node(path)
@@ -742,6 +885,18 @@ class FullSnapshotService:
                 else None
             )
             cached = self._node_cache.get(cache_key) if cache_key is not None else None
+            if (
+                cached is None
+                and native is not None
+                and cache_key is not None
+                and _plain_task(source)
+            ):
+                if position >= through:
+                    projected = _compact_tasks(lease, position, native)
+                    through = position + NATIVE_BLOCK
+                cached = projected.get(path)
+                if cached is not None:
+                    self._node_cache.put(cache_key, cached)
             if cached is not None:
                 raw = cached
                 record = {}

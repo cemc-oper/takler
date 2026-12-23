@@ -11,7 +11,13 @@ import secrets
 from takler.protocol import monitor_v1 as wire
 from takler.protocol.full_snapshot_codec import pack_node
 from takler.serialization.version import VersionUnavailable
-from takler.server.full_snapshot import _ancestor_context, _full_node, _service_context
+from takler.server.full_snapshot import (
+    BLOB_THRESHOLD,
+    _ShellHomes,
+    _ancestor_context,
+    _full_node,
+    _service_context,
+)
 from takler.server.monitor_changes import operations, visible
 from takler.server.monitor_facts import scope_guard
 
@@ -95,6 +101,27 @@ def _line(record):
     return data
 
 
+def _checked_shell(shells, version, row, groups, homes, fact):
+    """Reuse only the compact node. Emit each fresh scheduling check in full."""
+    key = shells.key(version, row, homes)
+    if key is None:
+        return None
+    packed = shells.cache.get(key)
+    if packed is None:
+        node = _full_node(version, row.path, groups, monitor=True, homes=homes)
+        packed = _line(pack_node(node, groups))[:-1]
+        if len(packed) > BLOB_THRESHOLD:
+            return None
+        shells.cache.put(key, packed)
+    # The cache excludes extensions, child lists and active attempts. Keep
+    # envelopes, timestamps and cursors out of the cache even across retries.
+    observed = _line(fact.record())[:-1]
+    data = b'["put",' + packed + b"," + observed + b",null]\n"
+    if len(data) <= min(wire.MAX_FIELD_BYTES, wire.MAX_RECORD_BYTES):
+        return data
+    return None
+
+
 def _baseline(version, selection):
     stack = [selection.scope_path]
     while stack:
@@ -140,6 +167,10 @@ def records(transfer, selection, *, native=True, cancelled=None):
         for item in parts[:-1]:
             yield item + b"\n"
 
+    homes = _ShellHomes(version)
+    shells = getattr(transfer, "shell_rows", None) if native else None
+    if shells is not None and shells.selection_hash != selection.digest():
+        shells = None
     for op, path, before in changes:
         if cancelled is not None and cancelled.is_set():
             raise BuildFailure("cancelled")
@@ -172,7 +203,12 @@ def records(transfer, selection, *, native=True, cancelled=None):
             continue
         if block:
             yield from flush()
-        record = _full_node(version, path, groups, monitor=True)
+        if shells is not None and fact is not None:
+            data = _checked_shell(shells, version, row, groups, homes, fact)
+            if data is not None:
+                yield data
+                continue
+        record = _full_node(version, path, groups, monitor=True, homes=homes)
         if not children:
             record["child_paths"] = []
         extension = (

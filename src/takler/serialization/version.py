@@ -248,8 +248,26 @@ class StateVersion:
             if root.public is None:
                 raise VersionUnavailable("unsupported_plugin_detail")
             result["service_context"] = json.loads(root.public)["server_status"]
-        # Anticipated shell paths depend on inherited TAKLER_HOME. Compute
-        # them from frozen ancestors, never from a live parent or process cwd.
+        inherited = None
+        if result.get("type_id") == "takler.shell":
+            inherited = next(
+                (
+                    v["value"]
+                    for a in ancestors
+                    for v in a["user"]
+                    if v["name"] == "TAKLER_HOME"
+                ),
+                None,
+            )
+        result["generated_parameters"] = self.generated_parameters(
+            path, result, inherited
+        )
+        return result
+
+    def generated_parameters(
+        self, path: str, result: dict, inherited_home
+    ) -> list[dict]:
+        """Rebuild anticipated shell paths from frozen, already redacted fields."""
         generated = result.get("generated_parameters", [])
         generated = [
             value
@@ -258,19 +276,14 @@ class StateVersion:
         ]
         if result.get("type_id") == "takler.shell":
             hidden = query_hidden_parameters(result.get("redacted_parameters", ()))
-            home_item = next(
+            home = next(
                 (
-                    value
-                    for source in [
-                        {"user": result["user_parameters"]},
-                        *ancestors,
-                    ]
-                    for value in source["user"]
-                    if value["name"] == "TAKLER_HOME"
+                    v["value"]
+                    for v in result["user_parameters"]
+                    if v["name"] == "TAKLER_HOME"
                 ),
-                None,
+                inherited_home,
             )
-            home = None if home_item is None else home_item["value"]
             if home is not None:
                 suffix = result.get("attempt_id") or str(result.get("try_no"))
                 for name, explicit, extension in (
@@ -286,8 +299,7 @@ class StateVersion:
                         )
                     )
                     generated.append({"name": name, "value": value})
-        result["generated_parameters"] = generated
-        return result
+        return generated
 
     def checkpoint_document(
         self, *, saved_at: str | None = None, registry: TypeRegistry | None = None

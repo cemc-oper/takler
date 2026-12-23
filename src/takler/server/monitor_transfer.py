@@ -12,6 +12,7 @@ from threading import Event, Lock
 from takler.protocol import monitor_v1 as wire
 from takler.serialization.version import StateVersion
 from takler.server import monitor_codec
+from takler.server.full_snapshot import _ShellRows
 from takler.server.monitor_changes import Pending
 from takler.server.monitor_codec import BuildFailure, Encoded
 from takler.server.monitor_facts import Evidence
@@ -110,6 +111,7 @@ class Transfer:
     blobs: dict[str, tuple[int, int]] = field(default_factory=dict)
     reserved: int = 0
     reused_from: str | None = field(default=None, repr=False)
+    shell_rows: _ShellRows | None = field(default=None, repr=False)
 
     def __post_init__(self):
         self.budget.pin(self)

@@ -343,6 +343,9 @@ class MonitorService:
                 self.budget,
                 self.clock(),
                 reader.pending,
+                shell_rows=self.query.full_snapshots.shell_rows(
+                    reader.owner, header.selection_hash, version.cwd
+                ),
             )
         except BuildFailure as exc:
             self.discard(request.monitor_id, str(exc))
