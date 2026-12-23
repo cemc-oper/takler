@@ -17,13 +17,17 @@ from takler.server.full_snapshot import (
     _ancestor_context,
     _full_node,
     _service_context,
+    _update_digest,
 )
 from takler.server.monitor_changes import operations, visible
 from takler.server.monitor_facts import scope_guard
 
 # Leave room for the largest legal envelope, including its completion proof.
 PAGE_PAYLOAD = (wire.MAX_PAGE_BYTES - 1536) // 4 * 3
-NATIVE_ROWS = 256
+# Bound projection work separately from wire page packing. The existing
+# payload bound still applies to paths and intervening Python records.
+NATIVE_ROWS = wire.MAX_PAGE_NODES
+NATIVE_CHILDREN = 256
 
 
 class BuildFailure(RuntimeError):
@@ -183,7 +187,8 @@ def records(transfer, selection, *, native=True, cancelled=None):
     for path, row, before in changes:
         if cancelled is not None and cancelled.is_set():
             raise BuildFailure("cancelled")
-        if len(path.encode()) > 4096:
+        path_bytes = len(path.encode())
+        if path_bytes > 4096:
             raise BuildFailure("field_too_large")
         if row is None:
             if block:
@@ -202,9 +207,12 @@ def records(transfer, selection, *, native=True, cancelled=None):
             view is not None
             and row.simple
             and fact is None
-            and len(children) <= NATIVE_ROWS
+            and len(children) <= NATIVE_CHILDREN
         ):
-            held += len(path) + sum(map(len, children))
+            weight = path_bytes + sum(len(child.encode()) for child in children)
+            if block and held + weight > PAGE_PAYLOAD:
+                yield from flush()
+            held += weight
             block.append((path, children, row.public_identity[0]))
             slots.append(None)
             if len(slots) >= NATIVE_ROWS or held >= PAGE_PAYLOAD:
@@ -266,7 +274,7 @@ def assemble(lines, *, reserve=None):
             raise BuildFailure("resource_exhausted")
         if reserve is not None:
             reserve(total)
-        digest.update(line)
+        _update_digest(digest, line)
         if len(buffer) + size > PAGE_PAYLOAD or items == wire.MAX_PAGE_NODES:
             flush()
         if size > PAGE_PAYLOAD:

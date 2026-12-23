@@ -102,3 +102,37 @@ def test_cancellation_during_the_last_native_call_discards_the_mixed_block():
         assert calls == [("/f/t0000", "/f/t0002")]
     finally:
         server.query_service.close()
+
+
+def test_native_run_respects_a_utf8_path_budget(monkeypatch):
+    server, flow = _service(0)
+    try:
+        for i in range(3):
+            flow.add_task(f"测试{i}")
+        flow.begin()
+        monitors = server.query_service.monitors
+        reader = monitors.find(monitors.open(request()))
+        calls = capture(reader.current)
+        monkeypatch.setattr(codec, "PAGE_PAYLOAD", 2 * len("/f/测试0".encode()) - 1)
+        expected = list(codec.records(reader.current, reader.selection, native=False))
+        assert list(codec.records(reader.current, reader.selection)) == expected
+        assert calls == [(f"/f/测试{i}",) for i in range(3)]
+    finally:
+        server.query_service.close()
+
+
+def test_wider_projection_batches_keep_child_lists_bounded():
+    server, flow = _service(0)
+    try:
+        group = flow.add_container("group")
+        for i in range(257):
+            group.add_task(f"t{i}")
+        flow.begin()
+        monitors = server.query_service.monitors
+        reader = monitors.find(monitors.open(request()))
+        calls = capture(reader.current)
+        expected = codec.build(reader.current, reader.selection, native=False)
+        assert codec.build(reader.current, reader.selection) == expected
+        assert calls == [tuple(f"/f/group/t{i}" for i in range(257))]
+    finally:
+        server.query_service.close()

@@ -54,6 +54,7 @@ COMPACT_PUBLIC_MEDIAN_BYTES = 1600
 MAX_FIELD_BYTES = 16 * 1024 * 1024
 BLOB_THRESHOLD = 32_768
 CHUNK_BYTES = 65_536
+_HASH_UPDATE_BYTES = 2047
 GC_TUNE_MIN_PATHS = 50_000
 GC_TUNE_ALLOCATIONS = 16_000
 GC_TUNE_OLD_SCAN = 1000
@@ -446,6 +447,21 @@ class _NodeCache:
             )
 
 
+def _update_digest(digest, data: bytes) -> None:
+    """Feed identical bytes while avoiding a lock handoff for each wide row.
+
+    CPython can release the GIL on a 2048-byte hashlib update. Repeated
+    handoffs from a projection worker to a busy scheduler can stall a first
+    page. Keep ordinary updates allocation-free and slice wide rows in place.
+    """
+    if len(data) <= _HASH_UPDATE_BYTES:
+        digest.update(data)
+        return
+    view = memoryview(data)
+    for offset in range(0, len(view), _HASH_UPDATE_BYTES):
+        digest.update(view[offset : offset + _HASH_UPDATE_BYTES])
+
+
 def _node_cache_key(lease, row):
     if (
         type(row.public) is not bytes
@@ -477,11 +493,11 @@ def _node_cache_key(lease, row):
             len(row.runtime),
         )
     )
-    digest.update(path)
-    digest.update(parent)
-    digest.update(row.public)
-    digest.update(row.definition)
-    digest.update(row.runtime)
+    _update_digest(digest, path)
+    _update_digest(digest, parent)
+    _update_digest(digest, row.public)
+    _update_digest(digest, row.definition)
+    _update_digest(digest, row.runtime)
     return digest.digest()
 
 
@@ -963,7 +979,7 @@ class FullSnapshotService:
                         "service": candidate_service,
                     }
                 )
-                digest.update(metadata)
+                _update_digest(digest, metadata)
                 digest.update(b"\n")
                 total_bytes += len(metadata)
                 payload_bytes += len(metadata)
@@ -976,7 +992,7 @@ class FullSnapshotService:
             if candidate_service is not None:
                 service = candidate_service
             page_bytes += len(raw)
-            digest.update(raw)
+            _update_digest(digest, raw)
             digest.update(b"\n")
             total_bytes += len(raw)
             payload_bytes += len(raw) + sum(
