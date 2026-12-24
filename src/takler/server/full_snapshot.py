@@ -172,11 +172,19 @@ class _ShellHomes:
             row = version.node(parent)
             if row.public is None:
                 raise VersionUnavailable("unsupported_plugin_detail")
-            source = json.loads(row.public)
-            item = next(
-                (p for p in source["user_parameters"] if p["name"] == "TAKLER_HOME"),
-                None,
-            )
+            # The native plain-row capture excludes user parameters.
+            # Still traverse every ancestor and reject unavailable records.
+            item = None
+            if not row.simple:
+                source = json.loads(row.public)
+                item = next(
+                    (
+                        p
+                        for p in source["user_parameters"]
+                        if p["name"] == "TAKLER_HOME"
+                    ),
+                    None,
+                )
             lineage.append((parent, item))
             parent = row.parent
         home = self.values.get(parent)
@@ -526,7 +534,9 @@ class _ShellRows:
         home = homes.inherited(version, row.parent)
         if home is not None and (not isinstance(home, str) or len(home) > 1024):
             return None
-        return hashlib.sha256(key + _canonical(home)).digest()
+        return hashlib.sha256(
+            key + (b"null" if home is None else _canonical(home))
+        ).digest()
 
 
 def _plain_task(row):

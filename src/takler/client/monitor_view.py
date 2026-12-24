@@ -411,7 +411,7 @@ def receive_batch(
                 _budget(draft.held + page.blob.size <= wire.MAX_ASSEMBLED_BYTES)
                 data = _blob(call, address, page.blob)
             else:
-                data = wire.payload_bytes(page.payload, wire.MAX_PAGE_BYTES)
+                data = page.inline_bytes()
             size += len(data)
             _budget(size <= wire.MAX_BATCH_BYTES)
             digest.update(data)

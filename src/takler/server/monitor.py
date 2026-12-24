@@ -158,10 +158,11 @@ class MonitorService:
         ):
             return
         hints = self.observations.commit(version)
-        if hints:
+        if hints and self.readers:
+            position = self._position(version)
             for reader in self.readers.values():
                 if not reader.failure:
-                    self._collect(reader, version, version, hints)
+                    self._collect(reader, version, version, hints, position)
 
     def open(self, request: wire.Open) -> wire.Batch | wire.Error:
         """Reserve V and subscribe to its successor without yielding to a write."""
@@ -286,7 +287,7 @@ class MonitorService:
                 continue
             self._collect(reader, previous, version, hints)
 
-    def _collect(self, reader, previous, version, hints):
+    def _collect(self, reader, previous, version, hints, position=None):
         available = MAX_TOTAL_PENDING_BYTES - sum(
             r.pending.size for r in self.readers.values() if r is not reader
         )
@@ -295,7 +296,9 @@ class MonitorService:
                 reader.selection, previous, version, hints, available
             )
             self._account()
-            reader.latest = self._position(version)
+            reader.latest = (
+                position if position is not None else self._position(version)
+            )
         except (PendingOverflow, BuildFailure) as exc:
             reader.invalidate(str(exc))
             self._account()

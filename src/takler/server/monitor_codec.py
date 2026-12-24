@@ -51,16 +51,17 @@ class Encoded:
             raise BuildFailure("conflict")
         page = self.pages[index]
         final = index + 1 == len(self.pages)
-        return wire.Data(
+        fields = dict(
             **header.batch_address(),
             op="data",
             index=index,
             count=page.count,
-            payload=None if page.blob else base64.b64encode(page.data).decode("ascii"),
-            blob=page.blob,
             next_cursor=None if final else next_cursor,
             proof=self.proof if final else None,
         )
+        if page.blob is None:
+            return wire.Data.inline(page.data, **fields)
+        return wire.Data(**fields, payload=None, blob=page.blob)
 
     def chunk(self, header, index, offset):
         if not 0 <= index < len(self.pages):
@@ -130,6 +131,11 @@ def _selected_rows(version, selection, delta):
     if delta is not None:
         for op, path, before in operations(delta, selection, version):
             yield path, None if op == "remove" else version.node(path), before
+        return
+    if selection.scope_path == "/" and selection.depth is None:
+        # The fixed version already stores its shards in tree preorder.
+        for row in version.iter_nodes():
+            yield row.path, row, None
         return
     stack = [selection.scope_path]
     while stack:

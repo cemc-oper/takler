@@ -7,11 +7,20 @@ proof independent of the receiving language's JSON re-encoding of numbers.
 from __future__ import annotations
 
 import base64
+from dataclasses import dataclass
 import hashlib
 import json
 from typing import Annotated, Literal
 
-from pydantic import Field, StrictInt, StrictStr, field_validator, model_validator
+from pydantic import (
+    Field,
+    PrivateAttr,
+    StrictInt,
+    StrictStr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from .query_v1 import (
     FULL_DEFAULT_GROUPS,
@@ -201,6 +210,20 @@ def payload_bytes(text: str, limit: int) -> bytes:
     return data
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class _Inline:
+    """A page encoded here from immutable bytes, never from a wire field."""
+
+    raw: bytes
+    text: str
+
+    def __init__(self, raw: bytes):
+        if type(raw) is not bytes or not 0 < len(raw) <= MAX_PAGE_BYTES:
+            raise ValueError("invalid payload")
+        object.__setattr__(self, "raw", raw)
+        object.__setattr__(self, "text", base64.b64encode(raw).decode("ascii"))
+
+
 class Data(BatchIdentity):
     op: Literal["data"]
     index: Index
@@ -210,16 +233,41 @@ class Data(BatchIdentity):
     next_cursor: Token | None
     proof: Proof | None
 
+    _inline_body: tuple[str, bytes] | None = PrivateAttr(default=None)
+
+    def inline_bytes(self) -> bytes:
+        """Reuse this page's validated bytes only while it has the same payload."""
+        if self.payload is None:
+            raise ValueError("missing inline payload")
+        if self._inline_body is not None and self._inline_body[0] is self.payload:
+            return self._inline_body[1]
+        return payload_bytes(self.payload, MAX_PAGE_BYTES)
+
+    @classmethod
+    def inline(cls, raw: bytes, **fields):
+        body = _Inline(raw)
+        return cls.model_validate(
+            dict(fields, payload=body.text, blob=None), context=body
+        )
+
     @model_validator(mode="after")
-    def page(self):
+    def page(self, info: ValidationInfo):
         if (self.next_cursor is None) != (self.proof is not None):
             raise ValueError("missing or premature proof")
         if (self.blob is None) == (self.payload is None):
             raise ValueError("need one page body")
         if self.payload is not None:
-            data = payload_bytes(self.payload, MAX_PAGE_BYTES)
+            # Validate counts using the original bytes only for this exact
+            # local encoding. Received documents always take the strict path.
+            body = info.context
+            data = (
+                body.raw
+                if type(body) is _Inline and body.text is self.payload
+                else payload_bytes(self.payload, MAX_PAGE_BYTES)
+            )
             if not data.endswith(b"\n") or data.count(b"\n") != self.count:
                 raise ValueError("incorrect page count")
+            self._inline_body = self.payload, data
         elif self.count != 1:
             raise ValueError("wide records use a dedicated page")
         return self

@@ -84,7 +84,7 @@ class Budget:
 
     def set_pending(self, size):
         with self.lock:
-            if self._total() - self.pending + size > self.limit and size > self.pending:
+            if size > self.pending and self._total() - self.pending + size > self.limit:
                 raise BuildFailure("resource_exhausted")
             self.pending = size
 

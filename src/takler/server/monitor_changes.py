@@ -52,6 +52,12 @@ def affected(selection, old, version, hints):
         "parameters" in selection.field_groups or "artifacts" in selection.field_groups
     )
     for path, invalidate in hints.items():
+        # An observation-only commit has not changed any node identity,
+        # child list or inherited path. Keep selection filtering on each reader.
+        if old is version and not invalidate:
+            if path in version.index and visible(selection, path):
+                yield path, False
+            continue
         ancestor = path != scope and contains(path, scope)
         if not ancestor and not visible(selection, path):
             continue
@@ -142,6 +148,12 @@ class Pending:
 
 def operations(pending, selection: Selection, version: StateVersion):
     """Return deletion roots first and replacement rows in target preorder."""
+    if not any(change.subtree for change in pending.changes.values()):
+        # The common delta contains independent changes and no deletions.
+        paths = (p for p in pending.changes if p in version.index)
+        for path in sorted(paths, key=version.index.__getitem__):
+            yield "put", path, None
+        return
     roots = set()
     paths = set()
     for path, change in sorted(pending.changes.items(), key=lambda item: len(item[0])):
