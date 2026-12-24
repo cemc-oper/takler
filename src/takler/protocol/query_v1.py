@@ -53,15 +53,16 @@ ERROR_CODES = frozenset(
     }
 )
 _SEGMENT = re.compile(r"^[^/\x00-\x1f]+$")
+# Match only forbidden components and controls. A dot inside a name is valid.
+_INVALID_PATH = re.compile(r"[\x00-\x1f]|//|/\.{1,2}(?:/|\Z)")
 
 
 def valid_path(path: str) -> str:
-    if path != "/" and (not path.startswith("/") or path.endswith("/")):
-        raise ValueError("invalid path")
-    if path != "/" and any(
-        segment in {"", ".", ".."} or not _SEGMENT.fullmatch(segment)
-        for segment in path[1:].split("/")
-    ):
+    if path == "/":
+        return path
+    # Summary pages validate every node on both sides of the wire. Scan the
+    # original string without allocating a list and a string for each segment.
+    if not path.startswith("/") or path.endswith("/") or _INVALID_PATH.search(path):
         raise ValueError("invalid path")
     return path
 
