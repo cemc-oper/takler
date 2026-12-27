@@ -854,3 +854,45 @@ def test_newer_calendar_write_wins_a_queued_tick_but_real_clock_jumps_still_appl
         assert flow.calendar.last_real_time == old
     finally:
         scheduler.query_service.close()
+
+
+def test_long_native_pass_still_rotates_before_resuming_or_rescanning():
+    from takler._native.service import NATIVE_VISITS_PER_SLICE
+    from takler._native.timing import ScheduleTiming
+    from takler.server.schedule_work import Rotation
+
+    async def scenario():
+        bunch = Bunch()
+        large = bunch.add_flow("large")
+        other = bunch.add_flow("other")
+        first = large.add_task("first")
+        first.suspend()
+        for i in range(NATIVE_VISITS_PER_SLICE):
+            large.add_task(f"waiting{i}").suspend()
+        last = large.add_task("last")
+        peer = other.add_task("peer")
+        large.begin()
+        other.begin()
+        scheduler = Scheduler(bunch)
+        timing = scheduler.core_backend.tree.timing = ScheduleTiming()
+        work = Rotation()
+        work.schedule("large", large)
+        work.schedule("other", other)
+        try:
+            assert await scheduler._next_slice(work)
+            assert timing.counts["visits"] == NATIVE_VISITS_PER_SLICE
+            assert not first.try_no and not last.try_no and not peer.try_no
+            assert not scheduler.query_state_lock.locked()
+            first.resume()
+            work.schedule("large", large)
+            assert await scheduler._next_slice(work)
+            assert peer.try_no == 1 and not last.try_no and not first.try_no
+            async with asyncio.timeout(5):
+                while work:
+                    assert await scheduler._next_slice(work)
+            assert first.try_no == last.try_no == peer.try_no == 1
+        finally:
+            await scheduler.stop()
+            scheduler.query_service.close()
+
+    asyncio.run(scenario())
