@@ -45,7 +45,7 @@ def _service_module():
 
 # Pure scans can visit more waiting nodes than the per-slice host action
 # budget. Rust stops at every executable task, extension or budget boundary.
-NATIVE_VISITS_PER_SLICE = 1024
+NATIVE_VISITS_PER_SLICE = 256
 
 
 class ServiceCore:
