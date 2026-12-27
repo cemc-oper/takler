@@ -1,10 +1,11 @@
+from functools import lru_cache
 import os
 import posixpath
 import shlex
 from typing import Union, List, Dict, Any, Optional, TYPE_CHECKING
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader, nodes
 from jinja2.loaders import split_template_path
 
 from .constant import (
@@ -20,6 +21,31 @@ if TYPE_CHECKING:
 MAX_TEMPLATE_BYTES = 1024 * 1024
 MAX_JOB_SCRIPT_BYTES = 1024 * 1024
 MAX_SUBMIT_COMMAND_BYTES = 64 * 1024
+
+MAX_CACHED_SOURCE = 4096
+
+
+def _command_environment():
+    env = Environment()
+    env.filters["shquote"] = lambda value: shlex.quote(str(value))
+    return env
+
+
+@lru_cache(maxsize=64)
+def _simple_template(source, name=None, filename=None):
+    """Share only literal text and direct substitutions, never a render context."""
+    env = _command_environment() if name is None else Environment()
+    parsed = env.parse(source, name=name, filename=filename)
+    for statement in parsed.body:
+        if not isinstance(statement, nodes.Output):
+            return None
+        for part in statement.nodes:
+            if not isinstance(part, (nodes.TemplateData, nodes.Name)):
+                return None
+    # No includes, calls, filters, imports or template-local mutable state.
+    # Use the regular Jinja compiler so escaping and whitespace stay identical.
+    code = env.compile(parsed, name=name, filename=filename)
+    return env.template_class.from_code(env, code, env.make_globals(None), None)
 
 
 class _BoundedFileSystemLoader(FileSystemLoader):
@@ -72,8 +98,18 @@ class ShellRender(object):
         file_loader = _BoundedFileSystemLoader(loader_paths)
         env = Environment(loader=file_loader)
 
-        # TODO: may raise exception
-        template = env.get_template(script_path.name)
+        # Re-read and validate the source on every attempt, even when the
+        # filename, size and modification time remain unchanged.
+        name = script_path.name
+        source, filename, current = file_loader.get_source(env, name)
+        template = None
+        if len(source) <= MAX_CACHED_SOURCE and "{{" in source:
+            template = _simple_template(source, name, filename)
+        if template is None:
+            code = env.compile(source, name=name, filename=filename)
+            template = env.template_class.from_code(
+                env, code, env.make_globals(None), current
+            )
         parts = []
         size = 0
         for part in template.generate(**template_params):
@@ -112,9 +148,15 @@ class ShellRender(object):
         """
         template_params = self.template_params()
 
-        env = Environment()
-        env.filters["shquote"] = lambda value: shlex.quote(str(value))
-        template = env.from_string(command)
+        template = None
+        if (
+            type(command) is str
+            and len(command) <= MAX_CACHED_SOURCE
+            and "{{" in command
+        ):
+            template = _simple_template(command)
+        if template is None:
+            template = _command_environment().from_string(command)
 
         parts = []
         size = 0
