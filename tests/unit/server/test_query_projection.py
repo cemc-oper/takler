@@ -1,6 +1,9 @@
 """Show projects public live fields without executing codecs or mutating state."""
 
+import gc
 import json
+import sys
+import weakref
 
 import pytest
 
@@ -16,6 +19,29 @@ from takler.serialization.registry import (
     using_registry,
 )
 from takler.tasks.shell import ShellScriptTask
+
+
+@pytest.mark.skipif(sys.implementation.name != "cpython", reason="reference counting")
+@pytest.mark.parametrize("shallow", [True, False])
+def test_projection_releases_per_call_status_without_cyclic_collection(shallow):
+    class Status(dict):
+        pass
+
+    bunch = Bunch()
+    bunch.add_flow(Flow("f")).append_child(Task("t"))
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        status = Status(message="one version")
+        ref = weakref.ref(status)
+        result = project_show(bunch, server_status=status, shallow=shallow)
+        assert result["server_status"] is status
+        assert ("flows" in result) != shallow
+        del result, status
+        assert ref() is None
+    finally:
+        if enabled:
+            gc.enable()
 
 
 def test_projection_filters_all_parameter_sources_without_mutation(

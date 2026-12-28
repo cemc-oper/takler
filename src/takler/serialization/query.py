@@ -29,7 +29,19 @@ def query_node_type(node):
 
 
 def query_hidden_parameters(redacted_parameters=()):
-    return SENSITIVE_PARAMETERS | {name.lower() for name in redacted_parameters}
+    extra = {name.lower() for name in redacted_parameters}
+    return SENSITIVE_PARAMETERS | extra if extra else SENSITIVE_PARAMETERS
+
+
+def _project_tree(node, project):
+    # Keep recursion out of the per-call closure. Even a shallow version
+    # capture would otherwise retain its context until cyclic collection.
+    result = project(node)
+    if isinstance(node, Bunch):
+        result["flows"] = [_project_tree(flow, project) for flow in node.flows.values()]
+    else:
+        result["children"] = [_project_tree(child, project) for child in node.children]
+    return result
 
 
 def project_show(bunch, redacted_parameters=(), server_status=None, *, shallow=False):
@@ -197,12 +209,6 @@ def project_show(bunch, redacted_parameters=(), server_status=None, *, shallow=F
             ]
         }
         result["times"] = [{"time": t.time.strftime("%H:%M")} for t in node.times]
-        if shallow:
-            return result
-        if isinstance(node, Bunch):
-            result["flows"] = [project(flow) for flow in node.flows.values()]
-        else:
-            result["children"] = [project(child) for child in node.children]
         return result
 
-    return project(bunch)
+    return project(bunch) if shallow else _project_tree(bunch, project)
