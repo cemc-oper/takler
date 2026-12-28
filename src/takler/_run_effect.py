@@ -40,7 +40,7 @@ class _Identity:
 
 
 def stamp(value, parents=()):
-    if type(value) in (staticmethod, classmethod):
+    if type(value) is staticmethod or type(value) is classmethod:
         value = value.__func__
     if type(value) is property:
         return (_Identity(value), stamp(value.fget), stamp(value.fset))
@@ -77,3 +77,48 @@ def stamp(value, parents=()):
 
 def fingerprint(cls):
     return {name: stamp(value) for name, value in class_members(cls).items()}
+
+
+def _matches(value, expected):
+    """Compare common members directly, keeping stamp() for complex metadata."""
+    if type(value) is FunctionType and not value.__dict__:
+        if len(expected) != 5:
+            return False
+        metadata, function, code, defaults, kwdefaults = expected
+        return (
+            not metadata
+            and value is function.value
+            and value.__code__ is code.value
+            and value.__defaults__ is defaults.value
+            and value.__kwdefaults__ is kwdefaults.value
+        )
+    if type(value) is property:
+        return (
+            len(expected) == 3
+            and value is expected[0].value
+            and _matches(value.fget, expected[1])
+            and _matches(value.fset, expected[2])
+        )
+    if (
+        type(value) is FunctionType
+        or type(value) is staticmethod
+        or type(value) is classmethod
+    ):
+        return stamp(value) == expected
+    return (
+        len(expected) == 1
+        and type(expected[0]) is _Identity
+        and value is expected[0].value
+    )
+
+
+def matches_class(cls, expected):
+    """Recheck inherited members on every command without rebuilding all stamps."""
+    members = class_members(cls)
+    if len(members) != len(expected):
+        return False
+    for name, value in members.items():
+        saved = expected.get(name)
+        if saved is None or not _matches(value, saved):
+            return False
+    return True

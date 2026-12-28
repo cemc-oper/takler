@@ -37,7 +37,7 @@ from takler.core._fields import (
     decode,
 )
 
-from takler._run_effect import fingerprint
+from takler._run_effect import matches_class
 from takler.tasks.shell.shell_script_task import (
     ShellScriptTask,
     _SCRIPT_PATH_TYPE,
@@ -67,7 +67,7 @@ EVENT_TASKS = {ShellScriptTask: _EVENT_CLASSES[ShellScriptTask]}
 
 
 def event_serializers_intact():
-    return all(fingerprint(cls) == expected for cls, expected in _EVENT_CLASSES.items())
+    return all(matches_class(cls, expected) for cls, expected in _EVENT_CLASSES.items())
 
 
 def _watch_wrapper(obj, expected, ref):

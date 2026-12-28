@@ -7,13 +7,13 @@ formatter or a user-provided equality method to decide eligibility.
 import io
 import sys
 
-from takler._run_effect import fingerprint
+from takler._run_effect import matches_class
 
 
 def original(value, cls, members, *, allowed=()):
     return (
         type(value) is cls
-        and fingerprint(cls) == members
+        and matches_class(cls, members)
         and (vars(value).keys() & members.keys()) <= set(allowed)
     )
 

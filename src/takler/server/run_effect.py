@@ -18,7 +18,12 @@ from takler._native.fields import EVENT_TASKS, event_serializers_intact
 from takler._native.tree import LiveTree, Reference, RegistryOwner
 from takler.logging.backends import stdlib_backend
 from takler.core._run_effect import CONTROL_FIELDS, CORE_CLASSES, CORE_HELPERS
-from takler._run_effect import class_members as _methods, stamp as _stamp, fingerprint
+from takler._run_effect import (
+    class_members as _methods,
+    stamp as _stamp,
+    fingerprint,
+    matches_class,
+)
 from takler.core.bunch import ServerState, ServerConfig
 from takler.core.calendar import Calendar
 from takler.core.state import State, NodeStatus
@@ -330,7 +335,7 @@ def _controlled_bunch(scheduler, target):
     ):
         return None
     for cls, expected in _CLASSES.items():
-        if {name: _stamp(value) for name, value in _methods(cls).items()} != expected:
+        if not matches_class(cls, expected):
             return None
     if not _plain(scheduler, _SCHEDULER):
         return None
@@ -440,7 +445,9 @@ def _control_target(scheduler, target, *, event=False):
     tree = vars(bunch).get("_native_tree")
     if (
         type(tree) is not LiveTree
-        or any(fingerprint(cls) != expected for cls, expected in _TREE_METHODS.items())
+        or any(
+            not matches_class(cls, expected) for cls, expected in _TREE_METHODS.items()
+        )
         or not vars(tree).keys().isdisjoint(_TREE_METHODS[LiveTree])
         or tree.bunch is not bunch
         or tree.builtin_nodes is not True
