@@ -231,6 +231,53 @@ fn failure_reaches_a_terminal_result_despite_a_blocked_successor() {
 }
 
 #[test]
+fn a_late_error_is_inspectable_but_never_overwrites_a_child_result() {
+    use takler_runtime::{CommandExit, CommandReceipt};
+    let mut s = Service::new(0, 1).unwrap();
+    s.register(
+        Implementation {
+            type_id: "site.submit".into(),
+            version: 1,
+        },
+        Channel::Shell,
+        false,
+    )
+    .unwrap();
+    let doc = json!({
+        "flow":{"type_id":"takler.flow","name":"f","children":[{"name":"job","type_id":"takler.shell"}]},
+        "actions":[["/f/job",{"kind":"shell","implementation":{"type_id":"site.submit","version":1}}]]
+    });
+    let definition = exec(&mut s, json!({"op":"load","document":doc})).unwrap();
+    let run = exec(&mut s, json!({"op":"begin","definition":definition})).unwrap();
+    let n = pending(&mut s)[0];
+    let work = s.launch(n).unwrap().unwrap();
+    s.progress(
+        n.attempt,
+        &work.grant.password,
+        Progress::Complete { result: json!(3) },
+    )
+    .unwrap();
+    let receipt = CommandReceipt {
+        outcome: CommandExit::Unknown,
+        code: Some(42),
+        failure: Some("exit".into()),
+        prepare_us: 80,
+        command_us: 1320,
+    };
+    s.command_receipt(n, receipt).unwrap();
+    assert!(s.command_exit(n, CommandExit::Success).is_err());
+    let command = json!({"op":"inspect","path":"/f/job"});
+    let view = exec(&mut s, command.clone()).unwrap();
+    assert_eq!(view["state"], "complete");
+    assert_eq!(view["command"]["attempt"], n.attempt);
+    assert_eq!(view["command"]["receipt"]["code"], 42);
+    assert_eq!(view["command"]["receipt"]["command_us"], 1320);
+    assert!(!view.to_string().contains(work.grant.password.expose()));
+    exec(&mut s, json!({"op":"begin","definition":run,"force":true})).unwrap();
+    assert_eq!(exec(&mut s, command).unwrap()["command"], Value::Null);
+}
+
+#[test]
 fn management_cannot_install_code_grant_execution_or_forge_a_worker_exit() {
     for op in ["register", "install", "launch", "command_exit", "report"] {
         assert!(serde_json::from_value::<Request>(json!({"op":op})).is_err());

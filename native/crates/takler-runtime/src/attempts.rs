@@ -59,11 +59,33 @@ struct Entry {
     cancelled: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CommandExit {
     NotStarted,
     Success,
     Unknown,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CommandReceipt {
+    pub outcome: CommandExit,
+    pub code: Option<i32>,
+    pub failure: Option<String>,
+    pub prepare_us: u64,
+    pub command_us: u64,
+}
+
+impl From<CommandExit> for CommandReceipt {
+    fn from(outcome: CommandExit) -> Self {
+        Self {
+            outcome,
+            code: None,
+            failure: None,
+            prepare_us: 0,
+            command_us: 0,
+        }
+    }
 }
 
 pub struct Attempts {

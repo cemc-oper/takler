@@ -3,8 +3,8 @@
 
 mod mailbox;
 use crate::{
-    Channel, CommandExit, Implementation, MAX_PAYLOAD, Moment, Notice, Progress, Request, Service,
-    Work,
+    Channel, CommandExit, CommandReceipt, Implementation, MAX_PAYLOAD, Moment, Notice, Progress,
+    Request, Service, Work,
 };
 use mailbox::{BUSY, CLOSED, Mailbox, Permit};
 use serde::Serialize;
@@ -27,7 +27,7 @@ enum Action {
     Command(Request, bool),
     Register(Implementation, Channel, bool),
     Launch(Notice),
-    Exit(Notice, CommandExit),
+    Exit(Notice, CommandReceipt),
     Update(u64, JobPassword, Progress),
     Cancelled(u64),
     Close,
@@ -119,7 +119,11 @@ impl Endpoint {
     }
 
     pub fn command_exit(&self, notice: Notice, exit: CommandExit) -> Result<(), Error> {
-        self.call(Action::Exit(notice, exit), None).map(drop)
+        self.command_receipt(notice, exit.into())
+    }
+
+    pub fn command_receipt(&self, notice: Notice, receipt: CommandReceipt) -> Result<(), Error> {
+        self.call(Action::Exit(notice, receipt), None).map(drop)
     }
 
     pub fn progress(
@@ -256,8 +260,8 @@ impl Driver {
             Action::Launch(notice) => {
                 return Ok(Answer::Work(self.service.launch(notice)?.map(Box::new)));
             }
-            Action::Exit(notice, exit) => {
-                self.service.command_exit(notice, exit)?;
+            Action::Exit(notice, receipt) => {
+                self.service.command_receipt(notice, receipt)?;
                 Value::Null
             }
             Action::Update(id, password, message) => {

@@ -2,8 +2,8 @@
 //! outside its transactions. Times are explicit for deterministic tests.
 
 use crate::{
-    Attempts, Catalog, Channel, CommandExit, Document, Grant, Handle, Implementation, Notice,
-    Progress, Request, Rotation, Stage,
+    Attempts, Catalog, Channel, CommandExit, CommandReceipt, Document, Grant, Handle,
+    Implementation, Notice, Progress, Request, Rotation, Stage,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -38,6 +38,7 @@ struct Run {
     due: Option<u64>,
     outputs: BTreeMap<String, Value>,
     output_bytes: usize,
+    commands: BTreeMap<String, (u64, CommandReceipt)>,
 }
 
 #[derive(Default, Serialize)]
@@ -216,6 +217,7 @@ impl Service {
                 due: None,
                 outputs: BTreeMap::new(),
                 output_bytes: 0,
+                commands: BTreeMap::new(),
             },
         );
         Ok(json!(handle))
@@ -247,6 +249,7 @@ impl Service {
         run.cancelled = false;
         run.outputs.clear();
         run.output_bytes = 0;
+        run.commands.clear();
         self.checks.retain(|key, _| owner(key) != path);
         self.engine.control(
             path,
@@ -470,7 +473,24 @@ impl Service {
     }
 
     pub fn command_exit(&mut self, notice: Notice, exit: CommandExit) -> Result<(), Error> {
-        self.attempts.command_exit(&mut self.engine, notice, exit)?;
+        self.command_receipt(notice, exit.into())
+    }
+
+    pub fn command_receipt(
+        &mut self,
+        notice: Notice,
+        receipt: CommandReceipt,
+    ) -> Result<(), Error> {
+        let path = self.attempts.path(notice.attempt)?.to_owned();
+        let run = self
+            .runs
+            .get_mut(owner(&path))
+            .ok_or(Error::AttemptMismatch)?;
+        self.attempts
+            .command_exit(&mut self.engine, notice, receipt.outcome)?;
+        // Keep the latest command per path and run, including the case
+        // where a business result reached the owner before command exit.
+        run.commands.insert(path, (notice.attempt, receipt));
         self.publish(true, true)
     }
 

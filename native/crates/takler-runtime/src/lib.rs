@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod attempts;
-pub use attempts::{Attempts, Channel, CommandExit, Grant, Notice, Stage};
+pub use attempts::{Attempts, Channel, CommandExit, CommandReceipt, Grant, Notice, Stage};
 
 mod catalog;
 pub use catalog::{Catalog, Compiled, Document, Implementation, MAX_PAYLOAD};

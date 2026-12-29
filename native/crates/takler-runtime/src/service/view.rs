@@ -59,6 +59,11 @@ impl Service {
 
     pub(super) fn inspect(&self, path: &str) -> Result<Value, Error> {
         let node = self.engine.node(path)?;
+        let command = self
+            .runs
+            .get(owner(path))
+            .and_then(|r| r.commands.get(path))
+            .map(|(attempt, receipt)| json!({"attempt":attempt,"receipt":receipt}));
         let spec = node.attributes();
         let events: BTreeMap<_, _> = spec
             .events
@@ -77,7 +82,7 @@ impl Service {
             .collect();
         Ok(
             json!({"path":path,"state":node.status(),"suspended":node.suspended(),"revision":self.engine.revision(),
-            "execution":node.execution(),"events":events,"meters":meters,"limits":limits,"observation":self.checks.get(path)}),
+            "execution":node.execution(),"command":command,"events":events,"meters":meters,"limits":limits,"observation":self.checks.get(path)}),
         )
     }
 
