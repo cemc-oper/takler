@@ -315,6 +315,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "takler-runtime"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "takler-core",
+]
+
+[[package]]
 name = "target-lexicon"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

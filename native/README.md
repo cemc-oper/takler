@@ -14,9 +14,15 @@ the original Python behavior in an isolated checkout. Record the imported
 package path and revision when comparing builds.
 
 The [Cargo workspace](Cargo.toml) contains `takler-core`, `takler-protocol`,
-`takler-query` and `takler-py`. The last crate binds the service and
+`takler-query`, `takler-runtime` and `takler-py`. The last crate binds the service and
 [summary receiver](tests/receiver-contract.md) to Python.
 Keep scheduling state transitions free of I/O.
+
+The experimental [runtime](crates/takler-runtime/src/rotation.rs) drives
+one bounded slice at a time. Each flow keeps one cursor and one follow-up
+bit. Workers can receive staged attempts after the writer commits the
+slice. Run `cargo test --manifest-path native/Cargo.toml --locked -p takler-runtime`
+to check rotation, capacity and replacement in isolation.
 
 Run repository commands from the root of the Takler checkout. Build artifacts, virtual environments, credentials and private scenario evidence stay out of version control.
 

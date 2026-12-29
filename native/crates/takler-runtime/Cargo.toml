@@ -1,0 +1,12 @@
+[package]
+name = "takler-runtime"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+takler-core = { path = "../takler-core" }
+
+[dev-dependencies]
+serde_json.workspace = true
