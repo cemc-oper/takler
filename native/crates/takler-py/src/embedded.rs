@@ -4,15 +4,29 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::{sync::Mutex, time::Duration};
 use takler_core::{Error, JobPassword};
 use takler_runtime::{Channel, Endpoint, Implementation, Listener, MAX_PAYLOAD, Runtime};
+
+use takler_runtime::{ShellPool, ShellTemplate};
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    script: String,
+    job_cmd: String,
+    environment: std::collections::BTreeMap<String, String>,
+    timeout_ms: u64,
+}
 
 #[pyclass(frozen, module = "takler_core_native")]
 pub struct EmbeddedServer {
     runtime: Runtime,
     endpoint: Endpoint,
     listener: Mutex<Option<Listener>>,
+    shell: Mutex<Option<ShellPool>>,
+    shell_workers: usize,
 }
 
 fn bind(endpoint: &Endpoint, addr: &str, token: String) -> Result<Listener, Error> {
@@ -27,15 +41,16 @@ fn bind(endpoint: &Endpoint, addr: &str, token: String) -> Result<Listener, Erro
 #[pymethods]
 impl EmbeddedServer {
     #[new]
-    #[pyo3(signature = (workers=4, listen=None, token=None))]
+    #[pyo3(signature = (workers=4, listen=None, token=None, shell_workers=0))]
     fn new(
         py: Python<'_>,
         workers: usize,
         listen: Option<String>,
         token: Option<String>,
+        shell_workers: usize,
     ) -> PyResult<Self> {
         py.detach(move || {
-            let runtime = Runtime::start(workers, 0)?;
+            let runtime = Runtime::start(workers, shell_workers)?;
             let endpoint = runtime.endpoint();
             let listener = match (listen, token) {
                 (Some(addr), Some(key)) => Some(bind(&endpoint, &addr, key)?),
@@ -46,6 +61,8 @@ impl EmbeddedServer {
                 runtime,
                 endpoint,
                 listener: Mutex::new(listener),
+                shell: Mutex::new(None),
+                shell_workers,
             })
         })
         .map_err(exception)
@@ -86,6 +103,57 @@ impl EmbeddedServer {
     fn wait(&self, py: Python<'_>, epoch: u64, timeout_ms: u64) -> PyResult<u64> {
         py.detach(|| self.endpoint.wait(epoch, Duration::from_millis(timeout_ms)))
             .map_err(exception)
+    }
+
+    fn configure_shell(&self, py: Python<'_>, directory: PathBuf, python: PathBuf) -> PyResult<()> {
+        py.detach(|| {
+            let mut shell = self.shell.lock().unwrap_or_else(|e| e.into_inner());
+            if shell.is_some() {
+                return Err(Error::State("shell executor already installed"));
+            }
+            let address = self
+                .listener
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .ok_or(Error::State("shell executor needs a listener"))?
+                .address();
+            *shell = Some(ShellPool::start(
+                self.endpoint.clone(),
+                address,
+                &directory,
+                python,
+                self.shell_workers,
+            )?);
+            Ok(())
+        })
+        .map_err(exception)
+    }
+
+    fn register_shell(
+        &self,
+        py: Python<'_>,
+        type_id: String,
+        version: u32,
+        ephemeral: bool,
+        raw: &[u8],
+    ) -> PyResult<()> {
+        py.detach(|| {
+            let settings: Settings = serde_json::from_slice(raw).map_err(invalid)?;
+            let template = ShellTemplate {
+                script: settings.script,
+                job_cmd: settings.job_cmd,
+                environment: settings.environment,
+                timeout: Duration::from_millis(settings.timeout_ms),
+            };
+            self.shell
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .ok_or_else(|| PyValueError::new_err("missing shell executor"))?
+                .register(Implementation { type_id, version }, ephemeral, template)
+                .map_err(exception)
+        })
     }
 
     fn register_python(
@@ -158,6 +226,7 @@ impl EmbeddedServer {
     fn close(&self, py: Python<'_>) -> PyResult<()> {
         py.detach(|| {
             self.runtime.close()?;
+            self.shell.lock().unwrap_or_else(|e| e.into_inner()).take();
             self.listener
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())

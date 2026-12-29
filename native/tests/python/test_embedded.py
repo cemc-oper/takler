@@ -53,6 +53,30 @@ def test_local_grant_and_notification():
             command(server, "status")
 
 
+def test_shell_registration_requires_a_listener_and_explicit_capacity(tmp_path):
+    import sys
+
+    service = native.EmbeddedServer(0, shell_workers=1)
+    try:
+        with pytest.raises(RuntimeError, match="listener"):
+            service.configure_shell(tmp_path, sys.executable)
+        service.listen("127.0.0.1:0", "d" * 64)
+        service.configure_shell(tmp_path, sys.executable)
+        with pytest.raises(RuntimeError, match="already installed"):
+            service.configure_shell(tmp_path, sys.executable)
+        with pytest.raises(ValueError):
+            service.register_shell("app.s", 1, False, b"{}")
+        assert command(service, "status")["value"]["shell_free"] == 1
+    finally:
+        service.close()
+    service = native.EmbeddedServer(0, "127.0.0.1:0", "d" * 64, shell_workers=0)
+    try:
+        with pytest.raises(RuntimeError, match="configuration"):
+            service.configure_shell(tmp_path, sys.executable)
+    finally:
+        service.close()
+
+
 def test_listener_requires_explicit_secret_and_loopback():
     with pytest.raises(RuntimeError, match="token"):
         native.EmbeddedServer(listen="127.0.0.1:0")
