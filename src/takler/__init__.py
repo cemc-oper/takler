@@ -4,6 +4,7 @@ __all__ = [
     "Flow",
     "Handle",
     "Node",
+    "ResultRejected",
     "Run",
     "RunError",
     "RunResult",

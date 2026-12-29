@@ -182,9 +182,14 @@ impl Endpoint {
         progress: Progress,
     ) -> Result<Response, Error> {
         // Bound feedback separately, including untrusted event names.
-        if password.expose().len() != 64
-            || serde_json::to_vec(&progress).map_or(true, |v| v.len() > MAX_PAYLOAD + 4096)
-        {
+        if password.expose().len() != 64 {
+            return Err(Error::AttemptMismatch);
+        }
+        if matches!(progress, Progress::Complete { .. }) {
+            // Number formatting can expand the submitted JSON. Refuse an
+            // oversized value before queueing, independent of any run state.
+            progress.validate()?;
+        } else if serde_json::to_vec(&progress).map_or(true, |v| v.len() > MAX_PAYLOAD + 4096) {
             return Err(Error::State("invalid task feedback"));
         }
         self.call(Action::Update(attempt, password, progress), None)

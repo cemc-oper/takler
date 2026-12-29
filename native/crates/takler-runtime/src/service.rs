@@ -15,6 +15,7 @@ use takler_core::{Control, Engine, Error, Fields, JobPassword, Report, RuntimeVe
 
 const SLICE: usize = 256;
 const RESULT_BUDGET: usize = 4 * 1024 * 1024;
+pub(crate) const RESULT_FULL: Error = Error::State("run results exceed 4 MiB");
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Moment {
@@ -615,7 +616,10 @@ impl Service {
                     result.to_string().len() + path.len() + 5
                 };
                 if run.output_bytes + bytes > RESULT_BUDGET {
-                    return Err(Error::State("run results exceed 4 MiB"));
+                    // The report has not been applied. Only its owner may
+                    // learn the run's result budget is exhausted.
+                    attempts.verify_report(engine, id, password)?;
+                    return Err(RESULT_FULL);
                 }
                 attempts.report(engine, id, password, Report::Complete)?;
                 if !result.is_null() {

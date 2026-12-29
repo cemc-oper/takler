@@ -28,6 +28,11 @@ pub enum ChildMessage<'a> {
 }
 
 impl Engine {
+    /// Check the current attempt before disclosing a refusal specific to its run.
+    pub fn validate_child(&self, proof: ChildIdentity<'_>) -> Result<(), Error> {
+        self.identify_child(proof).map(drop)
+    }
+
     fn identify_child(&self, proof: ChildIdentity<'_>) -> Result<(usize, u64), Error> {
         let mismatch = Error::AttemptMismatch;
         let id = self.slot(proof.task).map_err(|_| mismatch)?;

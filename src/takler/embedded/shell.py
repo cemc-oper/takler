@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from .definition import Binding, TaskRef, encode
 from .executor import _reason
-from .remote import _key, _target, exchange
+from .remote import ResultRejected, _key, _target, exchange
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -65,13 +65,22 @@ class Child:
             # turn that ambiguity into the opposite report in __exit__.
             if kind == "complete" and len(encode(fields["result"])) > 64 * 1024:
                 raise ValueError("child result exceeds 64 KiB")
+            if kind == "abort":
+                reason = fields["reason"]
+                if not isinstance(reason, str) or not 0 < len(reason.encode()) <= 4096:
+                    raise ValueError("expected a reason of 1 to 4096 UTF-8 bytes")
             self._terminal_sent = True
-        exchange(
-            self._target,
-            b"C",
-            self._key,
-            {"attempt": self._attempt, "progress": {"kind": kind, **fields}},
-        )
+        try:
+            exchange(
+                self._target,
+                b"C",
+                self._key,
+                {"attempt": self._attempt, "progress": {"kind": kind, **fields}},
+            )
+        except ResultRejected:
+            # The owner confirmed that it has not recorded this result.
+            self._terminal_sent = False
+            raise
 
     def init(self, task_id: str | None = None):
         self._report("init", task_id=self.attempt_id if task_id is None else task_id)

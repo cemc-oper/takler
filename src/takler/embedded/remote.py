@@ -20,6 +20,10 @@ _MAX_FRAME = 32 * 1024 * 1024
 _DEADLINE = 4.0
 
 
+class ResultRejected(RuntimeError):
+    """The server explicitly refused a child result before applying it."""
+
+
 def _target(address):
     host, sep, port = address.rpartition(":")
     if (
@@ -87,6 +91,8 @@ def exchange(target, role, key, message):
             raise ConnectionError("invalid reply size")
         reply = json.loads(_read(sock, size, deadline))
     if "error" in reply:
+        if role == b"C" and reply.get("code") == "result_rejected":
+            raise ResultRejected(reply["error"])
         raise RuntimeError(reply["error"])
     return reply
 

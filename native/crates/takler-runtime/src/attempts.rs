@@ -276,6 +276,16 @@ impl Attempts {
         Ok(Some(entry.grant.clone()))
     }
 
+    pub(crate) fn verify_report(
+        &self,
+        engine: &Engine,
+        id: u64,
+        password: &JobPassword,
+    ) -> Result<(), Error> {
+        let entry = self.inflight.get(&id).ok_or(Error::AttemptMismatch)?;
+        engine.validate_child(entry.identity(engine, password)?)
+    }
+
     /// Authenticating a child never grants command or control authority.
     pub fn report(
         &mut self,
@@ -285,9 +295,6 @@ impl Attempts {
         report: Report,
     ) -> Result<(), Error> {
         let entry = self.inflight.get_mut(&id).ok_or(Error::AttemptMismatch)?;
-        if matches!(entry.stage, Stage::Reserved | Stage::ChildFinished) {
-            return Err(Error::AttemptMismatch);
-        }
         let terminal = !matches!(report, Report::Init { .. });
         engine.apply_child(
             entry.identity(engine, password)?,
@@ -318,9 +325,6 @@ impl Attempts {
         update: Update<'_>,
     ) -> Result<(), Error> {
         let entry = self.inflight.get(&id).ok_or(Error::AttemptMismatch)?;
-        if matches!(entry.stage, Stage::Reserved | Stage::ChildFinished) {
-            return Err(Error::AttemptMismatch);
-        }
         let identity = entry.identity(engine, password)?;
         let target = identity.task;
         engine.apply_child(
@@ -385,6 +389,9 @@ impl Entry {
         engine: &Engine,
         password: &'a JobPassword,
     ) -> Result<ChildIdentity<'a>, Error> {
+        if matches!(self.stage, Stage::Reserved | Stage::ChildFinished) {
+            return Err(Error::AttemptMismatch);
+        }
         Ok(ChildIdentity {
             task: engine.key(&self.grant.ticket.path)?,
             generation: &self.grant.generation,

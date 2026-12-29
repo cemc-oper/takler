@@ -49,10 +49,8 @@ def wait_command(server):
     raise AssertionError("command did not exit")
 
 
-@pytest.mark.parametrize("terminal", ["complete", "abort"])
-def test_lost_terminal_reply_never_triggers_a_second_report(monkeypatch, terminal):
-    from takler.embedded import shell
-
+@pytest.fixture
+def child_environment(monkeypatch):
     for key, value in {
         "ADDRESS": "127.0.0.1:1",
         "ATTEMPT": "1",
@@ -62,6 +60,14 @@ def test_lost_terminal_reply_never_triggers_a_second_report(monkeypatch, termina
         "PATH": "/example/one",
     }.items():
         monkeypatch.setenv("TAKLER_" + key, value)
+
+
+@pytest.mark.parametrize("terminal", ["complete", "abort"])
+def test_lost_terminal_reply_never_triggers_a_second_report(
+    monkeypatch, child_environment, terminal
+):
+    from takler.embedded import shell
+
     seen = []
 
     def lose_reply(target, role, key, payload):
@@ -76,6 +82,98 @@ def test_lost_terminal_reply_never_triggers_a_second_report(monkeypatch, termina
     assert seen == ["init", terminal]
     with pytest.raises(RuntimeError, match="terminal"):
         child.complete()
+
+
+@pytest.mark.parametrize("substitute", [False, True])
+def test_authenticated_result_refusal_can_be_handled_without_stranding_the_task(
+    tmp_path, monkeypatch, substitute
+):
+    @tk.task
+    def large(ctx):
+        return "x" * 65280
+
+    flow = tk.Flow("example").limit("jobs", 1)
+    batch = flow.group("existing")
+    for index in range(64):
+        batch.task(f"t{index}", large)
+    flow.shell("one", tk.Shell(script=CAPTURE), after=batch).needs("jobs")
+    with tk.Server(job_root=tmp_path, shell_workers=1) as server:
+        run = server.begin(server.load(flow))
+        assert wait_command(server)["code"] == 0
+        (directory,) = tmp_path.iterdir()
+        for key, value in json.loads((directory / "env").read_text()).items():
+            monkeypatch.setenv(key, value)
+        payload = "x" * 32768
+        try:
+            with monkeypatch.context() as patch:
+                patch.setenv("TAKLER_JOB_PASSWORD", "0" * 64)
+                with pytest.raises(RuntimeError, match="denied"):
+                    tk.child().complete(payload)
+            if substitute:
+                with tk.child() as job:
+                    with pytest.raises(tk.ResultRejected, match="4 MiB"):
+                        job.complete(payload)
+                    assert server.inspect("/example")["limits"]["jobs"] == 1
+                    job.complete("stored separately")
+            else:
+                with pytest.raises(tk.ResultRejected, match="4 MiB"):
+                    with tk.child() as job:
+                        job.complete(payload)
+            result = run.wait(TIMEOUT)
+            assert server.status()["inflight"] == 0
+            assert server.inspect("/example")["limits"]["jobs"] == 0
+            assert (directory / "receipt").read_text() == "one\n"
+            if substitute:
+                result.raise_for_status()
+                assert result.outputs["/example/one"] == "stored separately"
+            else:
+                assert result.state == "failed"
+                assert "4 MiB" in result.failure["reason"]
+                assert len(result.outputs) == 64
+        finally:
+            if server.status()["inflight"]:
+                tk.child().abort("test cleanup")
+
+
+def test_result_can_exceed_the_limit_after_server_number_formatting(
+    tmp_path, monkeypatch
+):
+    with tk.Server(job_root=tmp_path) as server:
+        flow = example(tk.Shell(script=CAPTURE))
+        run = server.begin(server.load(flow))
+        assert wait_command(server)["code"] == 0
+        (directory,) = tmp_path.iterdir()
+        for key, value in json.loads((directory / "env").read_text()).items():
+            monkeypatch.setenv(key, value)
+        # The JSON encoder here writes 1e-05, the owner stores 0.00001.
+        values = [1e-5] * 9800
+        try:
+            with tk.child() as job:
+                with pytest.raises(tk.ResultRejected, match="64 KiB"):
+                    job.complete(values)
+                job.complete("external")
+            assert run.wait(TIMEOUT).outputs == {"/example/one": "external"}
+        finally:
+            if server.status()["inflight"]:
+                tk.child().abort("test cleanup")
+
+
+@pytest.mark.parametrize("reason", ["", "汉" * 1366, None])
+def test_invalid_abort_keeps_the_child_able_to_report(
+    monkeypatch, child_environment, reason
+):
+    from takler.embedded import shell
+
+    seen = []
+
+    def accept(target, role, key, payload):
+        seen.append(payload["progress"]["kind"])
+
+    monkeypatch.setattr(shell, "exchange", accept)
+    with tk.child() as child:
+        with pytest.raises(ValueError, match="reason"):
+            child.abort(reason)
+    assert seen == ["init", "complete"]
 
 
 def test_local_script_needs_no_daemon_or_python_task_workers(monkeypatch):

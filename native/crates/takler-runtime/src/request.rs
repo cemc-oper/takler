@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use takler_core::Error;
 
+pub(crate) const RESULT_SIZE: Error = Error::State("task result exceeds 64 KiB");
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Handle {
@@ -128,7 +130,7 @@ impl Progress {
             Self::Complete { result }
                 if serde_json::to_vec(result).map_or(true, |v| v.len() > MAX_PAYLOAD) =>
             {
-                Err(Error::State("task result exceeds 64 KiB"))
+                Err(RESULT_SIZE)
             }
             _ => Ok(()),
         }

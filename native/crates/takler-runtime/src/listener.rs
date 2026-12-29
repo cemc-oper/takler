@@ -1,7 +1,9 @@
 //! Explicitly enabled loopback transport. One bounded request per connection.
 //! Only a manager can load a definition. A job can only report on its attempt.
 
-use crate::{Endpoint, MAX_PAYLOAD, Progress, Response};
+use crate::{
+    Endpoint, MAX_PAYLOAD, Progress, Response, request::RESULT_SIZE, service::RESULT_FULL,
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::io::{self, Read, Write};
@@ -198,7 +200,10 @@ fn receive(
             let pw = JobPassword::new(std::str::from_utf8(given).map_err(|_| DENIED)?.into());
             client
                 .progress(args.attempt, pw, args.progress)
-                .map_err(|_| DENIED)
+                .map_err(|e| match e {
+                    RESULT_SIZE | RESULT_FULL => e,
+                    _ => DENIED,
+                })
         }
     }
 }
@@ -208,6 +213,9 @@ fn serve(stream: &mut TcpStream, client: &Endpoint, token: &JobPassword) -> io::
     let result = receive(stream, client, token, limit);
     let mut body = match result {
         Ok(answer) => serde_json::to_vec(&answer)?,
+        Err(e @ (RESULT_SIZE | RESULT_FULL)) => {
+            serde_json::to_vec(&json!({"code":"result_rejected","error":e.to_string()}))?
+        }
         Err(e) => serde_json::to_vec(&json!({"error":e.to_string()}))?,
     };
     if body.len() > MAX_FRAME {
