@@ -1,0 +1,138 @@
+//! Capture a tree revision together with exactly the checks published at
+//! that instant. Pagination never calls the scheduler or resolves a trigger.
+
+use super::{Check, Service, owner};
+use crate::Handle;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    hash::{BuildHasher, RandomState},
+    sync::Arc,
+};
+use takler_core::{Error, FrozenNode, Kind, RuntimeVersion};
+
+const BUCKETS: usize = 256;
+pub(crate) const PAGE_SIZE: usize = 256;
+
+#[derive(Clone)]
+pub(super) struct Checks {
+    hash: RandomState,
+    parts: Vec<Arc<BTreeMap<String, Check>>>,
+}
+
+impl Default for Checks {
+    fn default() -> Self {
+        // Empty buckets may share an allocation until the first write.
+        let empty = Arc::new(BTreeMap::new());
+        Self {
+            hash: RandomState::new(),
+            parts: vec![empty; BUCKETS],
+        }
+    }
+}
+
+impl Checks {
+    fn slot(&self, path: &str) -> usize {
+        self.hash.hash_one(path) as usize % BUCKETS
+    }
+
+    pub(super) fn get(&self, path: &str) -> Option<&Check> {
+        self.parts[self.slot(path)].get(path)
+    }
+
+    pub(super) fn insert(&mut self, path: String, check: Check) {
+        let slot = self.slot(&path);
+        Arc::make_mut(&mut self.parts[slot]).insert(path, check);
+    }
+
+    pub(super) fn remove(&mut self, path: &str) {
+        let slot = self.slot(path);
+        if self.parts[slot].contains_key(path) {
+            Arc::make_mut(&mut self.parts[slot]).remove(path);
+        }
+    }
+
+    pub(super) fn clear_flow(&mut self, path: &str) {
+        for bucket in &mut self.parts {
+            if bucket.keys().any(|key| owner(key) == path) {
+                Arc::make_mut(bucket).retain(|key, _| owner(key) != path);
+            }
+        }
+    }
+}
+
+/// The internal tree contains credentials. Only expose an explicit summary,
+/// even to a manager. The scope is immutable for the lifetime of this view.
+pub struct Snapshot {
+    tree: Arc<RuntimeVersion>,
+    facts: Checks,
+    scope: Option<Handle>,
+    epoch: u64,
+    observation: u64,
+}
+
+impl Service {
+    pub fn snapshot(&mut self, scope: Option<Handle>) -> Result<Snapshot, Error> {
+        if let Some(handle) = &scope {
+            self.validate(handle)?;
+        }
+        Ok(Snapshot {
+            tree: self.pin()?,
+            facts: self.checks.clone(),
+            scope,
+            epoch: self.epoch,
+            observation: self.observation,
+        })
+    }
+}
+
+impl Snapshot {
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub fn stamp(&self) -> Value {
+        json!({
+            "epoch":self.epoch,"revision":self.tree.revision,
+            "observation":self.observation,"scope":self.scope,
+        })
+    }
+
+    fn node(&self, offset: usize) -> Option<&FrozenNode> {
+        match &self.scope {
+            Some(v) => self.tree.subtree_at(&v.path, offset),
+            None => self.tree.node_at(offset),
+        }
+    }
+
+    /// Independent requests may retry the same page on the same snapshot.
+    /// Offsets are relative to the requested flow, never live engine slots.
+    pub fn page(&self, start: usize, limit: usize) -> Result<Value, Error> {
+        if !(1..=PAGE_SIZE).contains(&limit) || start.checked_add(limit).is_none() {
+            return Err(Error::State("invalid page bounds"));
+        }
+        let mut rows = Vec::with_capacity(limit);
+        for i in start..start + limit {
+            let Some(node) = self.node(i) else { break };
+            let kind = match node.spec.type_id {
+                Kind::Flow => "flow",
+                Kind::Container => "container",
+                Kind::Task if node.spec.extension.is_some() => "python",
+                Kind::Task => "task",
+                Kind::Shell => "shell",
+                Kind::Bunch => return Err(Error::State("unexpected bunch in flow")),
+            };
+            rows.push(json!({
+                "path":node.path.as_ref(),"kind":kind,"state":node.runtime.status,
+                "suspended":node.runtime.suspended,"try_no":node.runtime.execution.try_no,
+                "observation":self.facts.get(&node.path),
+            }));
+        }
+        if start != 0 && rows.is_empty() {
+            return Err(Error::State("position outside snapshot"));
+        }
+        let after = start + rows.len();
+        let next = self.node(after).map(|_| after);
+        Ok(json!({"stamp":self.stamp(),"start":start,"next":next,"rows":rows}))
+    }
+}

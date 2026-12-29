@@ -94,3 +94,75 @@ fn invalidation_cannot_masquerade_as_a_fresh_dependency_check() {
     assert!(inspect(&mut service, "/f/t0")["observation"].is_null());
     assert!(inspect(&mut service, "/f/t1")["observation"].is_null());
 }
+
+#[test]
+fn pages_pin_check_sequences_even_when_the_tree_is_unchanged() {
+    let (mut service, _) = gated(600);
+    advance(&mut service, 1);
+    let old = service.snapshot(None).unwrap();
+    let page = old.page(0, 256).unwrap();
+    assert_eq!(page["next"], 256);
+    assert_eq!(page["rows"][0]["path"], "/f");
+    assert_eq!(page["rows"][2]["observation"]["sequence"], 1);
+    assert!(old.page(302, 1).unwrap()["rows"][0]["observation"].is_null());
+    advance(&mut service, 10);
+    let current = service.snapshot(None).unwrap();
+    assert_eq!(old.stamp()["revision"], current.stamp()["revision"]);
+    assert_ne!(old.stamp()["observation"], current.stamp()["observation"]);
+    assert!(old.epoch() < current.epoch());
+    assert_eq!(page, old.page(0, 256).unwrap());
+    assert!(old.page(302, 1).unwrap()["rows"][0]["observation"].is_null());
+    assert_eq!(
+        current.page(302, 1).unwrap()["rows"][0]["observation"]["sequence"],
+        2
+    );
+    assert!(current.page(600, 100).unwrap()["next"].is_null());
+    for (start, n) in [(0, 0), (0, 257), (602, 1), (usize::MAX, 2)] {
+        assert!(current.page(start, n).is_err());
+    }
+}
+
+#[test]
+fn flow_scopes_survive_replacement_without_leaking_privileged_data_or_siblings() {
+    let mut service = Service::new(1, 0).unwrap();
+    assert_eq!(
+        service.snapshot(None).unwrap().page(0, 4).unwrap()["rows"],
+        json!([])
+    );
+    let doc = |name: &str, leaf: &str| {
+        json!({
+            "flow":{"type_id":"takler.flow","name":name,"children":[
+                {"type_id":"takler.task","name":leaf,"user_parameters":[{"name":"secret","value":"hidden"}]}
+            ]},
+            "actions":[[format!("/{name}/{leaf}"),{"kind":"inline"}]]
+        })
+    };
+    let handle = request(&mut service, json!({"op":"load","document":doc("a","t")}));
+    request(
+        &mut service,
+        json!({"op":"load","document":doc("ab","secret_sibling")}),
+    );
+    let scope = serde_json::from_value(handle.clone()).unwrap();
+    let old = service.snapshot(Some(scope)).unwrap();
+    let original = old.page(0, 10).unwrap();
+    assert!(original["next"].is_null());
+    assert_eq!(original["rows"].as_array().unwrap().len(), 2);
+    assert!(old.page(2, 2).is_err());
+    assert!(!original.to_string().contains("hidden"));
+    assert!(!original.to_string().contains("secret"));
+    let fresh = request(
+        &mut service,
+        json!({"op":"load","document":doc("a","b"),"replace":handle}),
+    );
+    assert!(
+        service
+            .snapshot(Some(serde_json::from_value(handle).unwrap()))
+            .is_err()
+    );
+    let now = service
+        .snapshot(Some(serde_json::from_value(fresh).unwrap()))
+        .unwrap();
+    assert_eq!(old.page(0, 10).unwrap(), original);
+    assert_eq!(old.page(1, 2).unwrap()["rows"][0]["path"], "/a/t");
+    assert_eq!(now.page(1, 2).unwrap()["rows"][0]["path"], "/a/b");
+}

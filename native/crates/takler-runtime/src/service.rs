@@ -23,6 +23,9 @@ pub struct Moment {
 
 pub(crate) mod history;
 mod recovery;
+mod snapshot;
+use snapshot::Checks;
+pub use snapshot::Snapshot;
 mod view;
 
 pub struct Work {
@@ -54,7 +57,7 @@ struct Metrics {
     ticks: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Check {
     revision: u64,
     sequence: u64,
@@ -74,7 +77,7 @@ pub struct Service {
     metrics: Metrics,
     epoch: u64,
     observation: u64,
-    checks: BTreeMap<String, Check>,
+    checks: Checks,
     missing: Option<BTreeMap<String, Channel>>,
 }
 
@@ -102,7 +105,7 @@ impl Service {
             metrics: Metrics::default(),
             epoch: 1,
             observation: 0,
-            checks: BTreeMap::new(),
+            checks: Checks::default(),
             missing: None,
         })
     }
@@ -222,7 +225,7 @@ impl Service {
             }
             self.require_idle(&path)?;
             self.engine.attach(compiled.flow)?;
-            self.checks.retain(|k, _| owner(k) != path);
+            self.checks.clear_flow(&path);
         } else {
             self.engine.load(compiled.flow)?;
         }
@@ -280,7 +283,7 @@ impl Service {
         run.output_bytes = 0;
         run.commands.clear();
         run.reconciled.clear();
-        self.checks.retain(|key, _| owner(key) != path);
+        self.checks.clear_flow(path);
         self.engine.control(
             path,
             if run.suspended || delay != 0 {
