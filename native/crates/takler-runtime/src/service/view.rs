@@ -17,7 +17,7 @@ impl Service {
         let mut active = false;
         for (ticket, _, stage) in self.attempts.active() {
             if owner(&ticket.path) == path {
-                if stage == Stage::Uncertain {
+                if matches!(stage, Stage::Uncertain | Stage::Detached) {
                     return Ok("uncertain");
                 }
                 active = true;
@@ -52,6 +52,7 @@ impl Service {
         Ok(
             json!({"flows":flows,"running":self.engine.service().running(),"revision":self.engine.revision(),
             "observation":self.observation,"epoch":self.epoch,"metrics":self.metrics,
+            "recovering":self.missing.is_some(),"missing":self.missing,
             "pending_flows":self.rotation.len(),"inflight":self.attempts.active().count(),
             "python_free":self.attempts.free(Channel::Python),"shell_free":self.attempts.free(Channel::Shell)}),
         )
@@ -99,7 +100,9 @@ impl Service {
         let pending: Vec<_> = self
             .attempts
             .active()
-            .filter(|(t, _, s)| owner(&t.path) == handle.path && *s == Stage::Uncertain)
+            .filter(|(t, _, s)| {
+                owner(&t.path) == handle.path && matches!(s, Stage::Uncertain | Stage::Detached)
+            })
             .map(|(t, _, _)| {
                 let id = &self.attempts.grant(t.attempt)?.attempt_id;
                 Ok(json!({"path":t.path,"attempt":t.attempt,"attempt_id":id}))

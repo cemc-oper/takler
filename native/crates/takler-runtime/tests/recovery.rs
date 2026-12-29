@@ -1,0 +1,146 @@
+//! The same recovery barrier is used after one or several interruptions.
+use serde_json::{Value, json};
+use takler_core::Error;
+use takler_runtime::{Channel, CommandExit, Implementation, Moment, Notice, Progress, Service};
+
+fn request(s: &mut Service, msg: Value, local: bool) -> Result<Value, Error> {
+    s.command(
+        serde_json::from_value(msg).unwrap(),
+        local,
+        Moment::default(),
+    )
+}
+
+fn register(s: &mut Service, channel: Channel, version: u32) -> Result<(), Error> {
+    s.register(
+        Implementation {
+            type_id: "test.action".into(),
+            version,
+        },
+        channel,
+        false,
+    )
+}
+
+fn ready(channel: Channel) -> (Service, Value, Notice) {
+    let mut s = Service::new(1, 1).unwrap();
+    register(&mut s, channel, 3).unwrap();
+    let (kind, action) = match channel {
+        Channel::Python => ("takler.task", json!({"kind":"python","inputs":{}})),
+        Channel::Shell => ("takler.shell", json!({"kind":"shell"})),
+    };
+    let mut operation = action;
+    operation["implementation"] = json!({"type_id":"test.action","version":3});
+    let document = json!({
+        "flow":{"name":"f","type_id":"takler.flow","children":[{"name":"a","type_id":kind}]},
+        "actions":[["/f/a",operation]],
+    });
+    let def = request(&mut s, json!({"op":"load","document":document}), true).unwrap();
+    let run = request(&mut s, json!({"op":"begin","definition":def}), true).unwrap();
+    let n = s.advance(Moment::default()).unwrap()[0];
+    (s, run, n)
+}
+
+#[test]
+fn unclaimed_work_loses_its_old_permission_and_requires_real_registration() {
+    let (mut s, run, n) = ready(Channel::Python);
+    s.protect_recovery().unwrap();
+    assert!(!s.busy());
+    assert!(s.launch(n).is_err());
+    let status = request(&mut s, json!({"op":"status"}), true).unwrap();
+    assert_eq!(status["missing"], json!({"test.action@3":"python"}));
+    assert_eq!(status["python_free"], 1);
+    assert_eq!(status["running"], false);
+    assert_eq!(status["recovering"], true);
+    for action in [
+        json!({"op":"restart"}),
+        json!({"op":"cancel","run":run}),
+        json!({"op":"resume","path":"/f"}),
+    ] {
+        assert!(request(&mut s, action, true).is_err());
+    }
+    let release = json!({"op":"finish_recovery"});
+    register(&mut s, Channel::Python, 4).unwrap();
+    assert!(register(&mut s, Channel::Shell, 3).is_err());
+    assert!(request(&mut s, release.clone(), true).is_err());
+    register(&mut s, Channel::Python, 3).unwrap();
+    assert!(request(&mut s, release.clone(), false).is_err());
+    request(&mut s, release, true).unwrap();
+    assert!(!s.pending());
+    request(&mut s, json!({"op":"restart"}), true).unwrap();
+    let fresh = s.advance(Moment::default()).unwrap()[0];
+    assert_ne!(n.attempt, fresh.attempt);
+    assert!(s.launch(n).is_err());
+    assert!(s.launch(fresh).unwrap().is_some());
+}
+
+#[test]
+fn an_interrupted_callback_or_command_cannot_be_issued_again() {
+    for (channel, receipt) in [
+        (Channel::Python, None),
+        (Channel::Shell, None),
+        (Channel::Shell, Some(CommandExit::Unknown)),
+        (Channel::Shell, Some(CommandExit::Success)),
+    ] {
+        let (mut s, run, n) = ready(channel);
+        let grant = s.launch(n).unwrap().unwrap().grant;
+        if let Some(exit) = receipt {
+            s.command_exit(n, exit).unwrap();
+        }
+        for _ in 0..2 {
+            s.protect_recovery().unwrap();
+            register(&mut s, channel, 3).unwrap();
+            let result = request(&mut s, json!({"op":"result","run":run}), true).unwrap();
+            assert_eq!(result["state"], "uncertain");
+            assert_eq!(result["pending"][0]["attempt_id"], grant.attempt_id);
+            assert!(!result.to_string().contains(grant.password.expose()));
+            let status = request(&mut s, json!({"op":"status"}), true).unwrap();
+            assert_eq!(status["shell_free"], 1);
+            assert_eq!(status["python_free"], 1);
+            assert!(request(&mut s, json!({"op":"finish_recovery"}), true).is_err());
+            assert!(s.launch(n).is_err());
+            assert!(s.advance(Moment::default()).unwrap().is_empty());
+        }
+        if channel == Channel::Shell {
+            s.progress(
+                n.attempt,
+                &grant.password,
+                Progress::Init {
+                    task_id: "arrived".into(),
+                },
+            )
+            .unwrap();
+        }
+        s.progress(
+            n.attempt,
+            &grant.password,
+            Progress::Complete { result: json!(42) },
+        )
+        .unwrap();
+        request(&mut s, json!({"op":"finish_recovery"}), true).unwrap();
+        let result = request(&mut s, json!({"op":"result","run":run}), true).unwrap();
+        assert_eq!(result["outputs"]["/f/a"], 42);
+        assert!(!s.busy());
+    }
+}
+
+#[test]
+fn a_reported_terminal_result_survives_the_loss_of_its_command() {
+    let (mut s, run, n) = ready(Channel::Shell);
+    let work = s.launch(n).unwrap().unwrap();
+    s.progress(
+        n.attempt,
+        &work.grant.password,
+        Progress::Complete {
+            result: json!(true),
+        },
+    )
+    .unwrap();
+    assert!(s.busy());
+    s.protect_recovery().unwrap();
+    assert!(!s.busy());
+    assert!(s.command_exit(n, CommandExit::Unknown).is_err());
+    let result = request(&mut s, json!({"op":"result","run":run}), false).unwrap();
+    assert_eq!(result["state"], "complete");
+    assert_eq!(result["outputs"]["/f/a"], true);
+}

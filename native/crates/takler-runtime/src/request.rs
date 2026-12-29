@@ -64,6 +64,7 @@ pub enum Request {
     },
     Halt {},
     Restart {},
+    FinishRecovery {},
 }
 
 #[derive(Debug, Deserialize, Serialize)]

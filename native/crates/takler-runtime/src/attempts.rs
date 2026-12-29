@@ -10,7 +10,8 @@ use takler_core::{
     Outcome, Report, Spec, Status, Ticket, Update,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Channel {
     Python,
     Shell,
@@ -32,6 +33,7 @@ pub enum Stage {
     Running,
     Submitted,
     Uncertain,
+    Detached,
     ChildFinished,
 }
 
@@ -160,10 +162,28 @@ impl Attempts {
 
     pub(crate) fn unresolved(&self, attempt: u64, identity: &str) -> Result<&Grant, Error> {
         let entry = self.inflight.get(&attempt).ok_or(Error::AttemptMismatch)?;
-        if entry.stage != Stage::Uncertain || entry.grant.attempt_id != identity {
+        if !matches!(entry.stage, Stage::Uncertain | Stage::Detached)
+            || entry.grant.attempt_id != identity
+        {
             return Err(Error::AttemptMismatch);
         }
         Ok(&entry.grant)
+    }
+
+    /// Called only after halting and dropping all old executor channels.
+    /// Neither the old launch notice nor the local worker slot survives.
+    pub(crate) fn detached(&mut self, attempt: u64) -> Result<(), Error> {
+        let entry = self
+            .inflight
+            .get_mut(&attempt)
+            .ok_or(Error::AttemptMismatch)?;
+        match (entry.channel, entry.stage) {
+            (Channel::Python, Stage::Running) => self.free[Channel::Python as usize] += 1,
+            (Channel::Shell, Stage::Submitted) | (_, Stage::Uncertain | Stage::Detached) => {}
+            _ => return Err(Error::State("invalid detached attempt")),
+        }
+        entry.stage = Stage::Detached;
+        Ok(())
     }
 
     pub(crate) fn path(&self, id: u64) -> Result<&str, Error> {

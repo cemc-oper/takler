@@ -21,6 +21,7 @@ pub struct Moment {
     pub utc_seconds: u64,
 }
 
+mod recovery;
 mod view;
 
 pub struct Work {
@@ -73,6 +74,7 @@ pub struct Service {
     epoch: u64,
     observation: u64,
     checks: BTreeMap<String, Check>,
+    missing: Option<BTreeMap<String, Channel>>,
 }
 
 fn owner(path: &str) -> &str {
@@ -100,6 +102,7 @@ impl Service {
             epoch: 1,
             observation: 0,
             checks: BTreeMap::new(),
+            missing: None,
         })
     }
 
@@ -111,6 +114,19 @@ impl Service {
     ) -> Result<(), Error> {
         if self.slots[channel as usize] == 0 {
             return Err(Error::State("executor has no configured slots"));
+        }
+        if let Some(missing) = &mut self.missing {
+            let name = implementation.key();
+            if ephemeral
+                || missing
+                    .get(&name)
+                    .is_some_and(|expected| *expected != channel)
+            {
+                return Err(Error::State("incompatible recovery registration"));
+            }
+            self.catalog.register(implementation, channel, false)?;
+            missing.remove(&name);
+            return Ok(());
         }
         self.catalog.register(implementation, channel, ephemeral)
     }
@@ -314,7 +330,19 @@ impl Service {
     /// Local and network commands go through this same validation and commit.
     pub fn command(&mut self, request: Request, local: bool, now: Moment) -> Result<Value, Error> {
         use Request::*;
+        if self.missing.is_some()
+            && !matches!(
+                request,
+                Status {} | Inspect { .. } | Result { .. } | Reconcile { .. } | FinishRecovery {}
+            )
+        {
+            return Err(Error::State("recovery pending"));
+        }
         let answer = match request {
+            FinishRecovery {} => {
+                self.finish_recovery(local)?;
+                Value::Null
+            }
             Status {} => return self.status(),
             Inspect { path } => return self.inspect(&path),
             Result { run } => return self.result(&run),
