@@ -54,6 +54,47 @@ fn state(s: &mut Service, path: &str) -> Value {
 }
 
 #[test]
+fn capabilities_check_only_requested_stable_versions_without_a_commit() {
+    let mut s = Service::new(1, 1).unwrap();
+    for (name, temporary) in [("demo.one", false), ("demo.two", true)] {
+        s.register(
+            Implementation {
+                type_id: name.into(),
+                version: 2,
+            },
+            Channel::Python,
+            temporary,
+        )
+        .unwrap();
+    }
+    let before = s.epoch();
+    let one = json!({"type_id":"demo.one","version":2});
+    let two = json!({"type_id":"demo.two","version":2});
+    let request = |tasks: Vec<Value>| json!({"op":"capabilities","tasks":tasks});
+    let response = exec(&mut s, request(vec![one.clone(), two])).unwrap();
+    assert_eq!(
+        response["tasks"],
+        json!({"demo.one@2":"python","demo.two@2":null})
+    );
+    assert_eq!(response["embedded_api"], takler_runtime::EMBEDDED_API);
+    assert_eq!(
+        response["limits"]["task_bytes"],
+        takler_runtime::MAX_PAYLOAD
+    );
+    assert!(exec(&mut s, request(vec![one.clone(); 256])).is_ok());
+    assert!(exec(&mut s, request(vec![one; 257])).is_err());
+    assert!(
+        exec(
+            &mut s,
+            request(vec![json!({"type_id":"invalid","version":1})])
+        )
+        .is_err()
+    );
+    assert_eq!(before, s.epoch());
+    assert!(!s.pending());
+}
+
+#[test]
 fn event_and_meter_open_an_independent_branch_before_the_function_returns() {
     let mut s = Service::new(1, 0).unwrap();
     assert_eq!(

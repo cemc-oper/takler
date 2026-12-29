@@ -110,7 +110,7 @@ fn takler_core_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     service::register(m)?;
     summary::register(m)?;
     m.add_class::<version::PublicVersion>()?;
-    m.add("EMBEDDED_API", 1)?;
+    m.add("EMBEDDED_API", takler_runtime::EMBEDDED_API)?;
     m.add_class::<embedded::EmbeddedServer>()?;
     m.add("API_VERSION", 1)?;
     m.add_class::<Core>()?;

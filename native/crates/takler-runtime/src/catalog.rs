@@ -103,6 +103,20 @@ impl Catalog {
         retired
     }
 
+    /// Report only versions that can be referenced by a remote definition.
+    pub(crate) fn stable_channel(
+        &self,
+        implementation: &Implementation,
+    ) -> Result<Option<Channel>, Error> {
+        if !implementation.valid() {
+            return Err(Error::State("invalid task type or version"));
+        }
+        Ok(match self.implementations.get(implementation) {
+            Some(&(channel, false)) => Some(channel),
+            _ => None,
+        })
+    }
+
     fn resolve(
         &self,
         implementation: &Implementation,

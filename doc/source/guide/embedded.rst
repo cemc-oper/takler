@@ -103,11 +103,20 @@
    import takler as tk
 
    with tk.connect(address, token_file=credential_file) as client:
+       info = client.capabilities(tk.TaskRef("site.forecast", 2))
+       print(info["slots"], info["limits"], info["tasks"]["site.forecast@2"])
        flow = tk.Flow("health")
        flow.noop("ready")
        handle = client.load(flow)
        run = client.begin(handle)
        run.wait(timeout=10).raise_for_status()
+
+``server.capabilities(...)`` 和 ``client.capabilities(...)`` 都可在装载前查询。
+``slots`` 给出 Python 与 Shell 的配置名额，当前空闲数见 ``status()``。
+``limits`` 列出单次数据与每轮汇总结果的字节上限、每页行数及查询数量上限。
+每次可查询至多 256 个 ``TaskRef``。已注册的稳定版本返回 ``"python"`` 或
+``"shell"``，未安装、版本不符和临时实现均返回 ``None``。省略引用时
+``tasks`` 为空字典。查询不安装实现，也不预留名额。装载时会重新核对。
 
 ``load`` 不会自动开始，``begin`` 返回本轮句柄。关闭客户端连接不会停止服务。
 在空服务终端按 Ctrl+C 停止继续派发，等待已接手的任务结束后退出。

@@ -1,7 +1,7 @@
 //! Data accepted by the service owner. Installation, worker grants and local
 //! command exit are deliberately absent from the management protocol.
 
-use crate::{Document, MAX_PAYLOAD};
+use crate::{Document, Implementation, MAX_PAYLOAD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use takler_core::Error;
@@ -19,6 +19,9 @@ pub struct Handle {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    Capabilities {
+        tasks: Vec<Implementation>,
+    },
     Status {},
     Inspect {
         path: String,
@@ -85,7 +88,8 @@ impl Request {
     pub(crate) fn is_read(&self) -> bool {
         matches!(
             self,
-            Self::Status {}
+            Self::Capabilities { .. }
+                | Self::Status {}
                 | Self::Inspect { .. }
                 | Self::Result { .. }
                 | Self::OpenSnapshot { .. }

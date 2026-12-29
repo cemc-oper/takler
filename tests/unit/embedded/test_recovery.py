@@ -61,6 +61,8 @@ def test_worker_process_dies_after_a_side_effect_without_a_result(tmp_path):
         state = server.status()
         assert state["recovering"] and not state["running"]
         assert state["missing"] == {"site.once@3": "python"}
+        ref = tk.TaskRef("site.once", 3)
+        assert server.capabilities(ref)["tasks"][ref.key] is None
         handle = tk.Handle(**state["flows"][0]["handle"])
         run = server.attach(handle)
         current = run.wait(1)
@@ -75,6 +77,7 @@ def test_worker_process_dies_after_a_side_effect_without_a_result(tmp_path):
         with pytest.raises(RuntimeError, match="missing"):
             server.finish_recovery()
         server.register(do_not_repeat)
+        assert server.capabilities(ref)["tasks"][ref.key] == "python"
         with pytest.raises(RuntimeError, match="outstanding"):
             server.finish_recovery()
         with server.connect() as client:
@@ -101,6 +104,7 @@ def test_worker_process_dies_after_a_side_effect_without_a_result(tmp_path):
         assert again.attach(handle).wait(1).state == "complete"
         assert again.status()["inflight"] == 0
         assert again.inspect("/job/send")["resolution"]["attempt_id"] == attempt
+    assert b"capabilities" not in (journal / "primary").read_bytes()
     assert (tmp_path / "effects").read_text().splitlines() == [attempt]
 
 

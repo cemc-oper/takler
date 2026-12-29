@@ -361,7 +361,12 @@ impl Service {
         if self.missing.is_some()
             && !matches!(
                 request,
-                Status {} | Inspect { .. } | Result { .. } | Reconcile { .. } | FinishRecovery {}
+                Capabilities { .. }
+                    | Status {}
+                    | Inspect { .. }
+                    | Result { .. }
+                    | Reconcile { .. }
+                    | FinishRecovery {}
             )
         {
             return Err(Error::State("recovery pending"));
@@ -374,6 +379,7 @@ impl Service {
                 self.finish_recovery(local)?;
                 Value::Null
             }
+            Capabilities { tasks } => return self.capabilities(&tasks),
             Status {} => return self.status(),
             Inspect { path } => return self.inspect(&path),
             Result { run } => return self.result(&run),

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import math
 from time import monotonic
 
-from .definition import Flow, Node
+from .definition import Flow, Node, TaskRef
 from .snapshot import Snapshot
 
 _FINISHED = frozenset({"complete", "cancelled", "failed", "replaced"})
@@ -165,6 +165,18 @@ class Client:
     def attach(self, handle: Handle) -> Run:
         """Observe an existing run after reconnecting. Never start another attempt."""
         return Run(self, handle)
+
+    def capabilities(self, *tasks: TaskRef) -> dict:
+        """Check configured slots, data limits and specific stable task versions.
+
+        Each requested key maps to "python", "shell" or None. The server
+        checks the registrations again when it loads the definition.
+        """
+        if len(tasks) > 256:
+            raise ValueError("query at most 256 task references at once")
+        if not all(isinstance(task, TaskRef) for task in tasks):
+            raise TypeError("expected TaskRef objects")
+        return self._command("capabilities", tasks=[task.document() for task in tasks])
 
     def status(self):
         return self._command("status")

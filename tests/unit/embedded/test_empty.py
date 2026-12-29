@@ -32,6 +32,9 @@ def test_empty_service_can_be_started_loaded_and_stopped(tmp_path):
         assert token.stat().st_mode & 0o077 == 0
         with tk.connect(address, token_file=token) as api:
             assert api.status()["flows"] == []
+            info = api.capabilities(tk.TaskRef("site.job"))
+            assert info["slots"]["python"] == 0
+            assert info["tasks"] == {"site.job@1": None}
             flow = tk.Flow("empty")
             first = flow.noop("one")
             flow.noop("two", after=first)

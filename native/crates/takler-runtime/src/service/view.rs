@@ -1,6 +1,6 @@
 //! Read-only projections. Execution credentials remain in the service.
-use super::{Service, owner};
-use crate::{Channel, Handle, Stage};
+use super::{RESULT_BUDGET, Service, owner, snapshot::PAGE_SIZE};
+use crate::{Channel, EMBEDDED_API, Handle, Implementation, MAX_PAYLOAD, Stage};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use takler_core::{Error, Status};
@@ -40,6 +40,26 @@ impl Service {
         } else {
             "running"
         })
+    }
+
+    /// Bound work by the requested names, independent of tree and catalog size.
+    pub(super) fn capabilities(&self, requested: &[Implementation]) -> Result<Value, Error> {
+        const TASK_REFS: usize = 256;
+        if requested.len() > TASK_REFS {
+            return Err(Error::State("too many task references"));
+        }
+        let mut tasks = BTreeMap::new();
+        for task in requested {
+            let channel = self.catalog.stable_channel(task)?;
+            tasks.insert(task.key(), channel);
+        }
+        Ok(json!({
+            "embedded_api": EMBEDDED_API,
+            "slots": {"python": self.slots[Channel::Python as usize], "shell": self.slots[Channel::Shell as usize]},
+            "limits": {"task_bytes":MAX_PAYLOAD, "run_result_bytes":RESULT_BUDGET,
+                       "snapshot_rows":PAGE_SIZE, "task_refs":TASK_REFS},
+            "tasks": tasks,
+        }))
     }
 
     pub(super) fn status(&self) -> Result<Value, Error> {
