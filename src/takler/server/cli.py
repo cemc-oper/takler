@@ -251,9 +251,41 @@ def serve(
     ),
     tls_cert: Optional[Path] = typer.Option(None, "--tls-cert", help=TLS_CERT_HELP),
     tls_key: Optional[Path] = typer.Option(None, "--tls-key", help=TLS_KEY_HELP),
+    empty: bool = typer.Option(
+        False,
+        "--empty",
+        help="Start the experimental empty loopback service. Use --port to select a port.",
+    ),
 ) -> None:
     """Start a takler server: restore the last checkpoint, then serve."""
     from yaml import YAMLError
+
+    if empty:
+        if any(
+            value is not None
+            for value in (
+                host,
+                bind_host,
+                config,
+                checkpoint_file,
+                expect_recovery,
+                expected_sha256,
+                checkpoint_interval,
+                exception_policy,
+                tls_cert,
+                tls_key,
+            )
+        ):
+            raise typer.BadParameter("--empty accepts only --port")
+        from takler.embedded import Server
+
+        try:
+            with Server(listen=f"127.0.0.1:{port or 0}", workers=0) as service:
+                service.serve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=1) from None
+        return
 
     try:
         connect_config = resolve_connect_config(config)
