@@ -8,7 +8,7 @@ use crate::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
-use takler_core::{Control, Engine, Error, JobPassword, Report, RuntimeVersion, Update};
+use takler_core::{Control, Engine, Error, Fields, JobPassword, Report, RuntimeVersion, Update};
 
 const SLICE: usize = 256;
 const RESULT_BUDGET: usize = 4 * 1024 * 1024;
@@ -163,6 +163,16 @@ impl Service {
     /// (e.g. a command slot release) also wake clients observing a run.
     fn publish(&mut self, capacity: bool, changed: bool) -> Result<(), Error> {
         let batch = self.engine.commit();
+        if let Some(ref batch) = batch {
+            // The last dependency check belongs to this node's current
+            // status and attempt. Never carry it through a suspend/resume
+            // pair. A write elsewhere does not recheck this node.
+            for change in &batch.changes {
+                if change.fields.contains(Fields::SUMMARY) {
+                    self.checks.remove(&change.path);
+                }
+            }
+        }
         if batch.is_some() || changed || capacity {
             self.epoch += 1;
         }
@@ -484,7 +494,7 @@ impl Service {
         self.metrics.staged += stats.staged as u64;
         self.metrics.deferred += stats.deferred as u64;
         self.metrics.passes += u64::from(stats.started_pass);
-        self.publish(false, stats.finished_pass)?;
+        self.publish(false, stats.finished_pass || !checks.is_empty())?;
         // Keep the last facts returned by the core. An unchecked descendant
         // does not inherit an ancestor's observation or a fabricated timestamp.
         if !checks.is_empty() {
