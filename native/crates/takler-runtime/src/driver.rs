@@ -2,6 +2,7 @@
 //! The owner thread has no interpreter dependency and never calls a worker.
 
 mod mailbox;
+mod timing;
 mod views;
 use crate::{
     Channel, CommandExit, CommandReceipt, Implementation, MAX_PAYLOAD, Moment, Notice, Progress,
@@ -45,6 +46,7 @@ enum Answer {
 
 struct Message {
     action: Action,
+    queued: Instant,
     reply: SyncSender<Result<Answer, Error>>,
     _permit: Option<Permit>,
 }
@@ -62,6 +64,7 @@ impl Endpoint {
         let reserved = permit.is_none();
         let message = Message {
             action,
+            queued: Instant::now(),
             reply: tx,
             _permit: permit,
         };
@@ -224,6 +227,7 @@ impl Runtime {
             .spawn(move || {
                 Driver {
                     service,
+                    timing: timing::Counters::default(),
                     views: views::Views::default(),
                     rx,
                     mailbox,
@@ -279,6 +283,7 @@ impl Drop for Runtime {
 
 struct Driver {
     service: Service,
+    timing: timing::Counters,
     views: views::Views,
     rx: Receiver<Message>,
     mailbox: Arc<Mailbox>,
@@ -313,7 +318,9 @@ impl Driver {
     fn save(&mut self, now: Moment, change: Change) -> Result<(), Error> {
         if let Some(log) = &mut self.history {
             self.failed = true;
+            let started = Instant::now();
             self.service.save(log, now, change)?;
+            self.timing.journal.add(started);
             self.failed = false;
         }
         Ok(())
@@ -352,6 +359,7 @@ impl Driver {
                 }
                 if status {
                     value["queue"] = json!(self.mailbox.backlog());
+                    value["writer"] = json!(self.timing);
                     value["snapshots"] = self.views.status();
                     if let Some(log) = &self.history {
                         value["journal"] = log.status();
@@ -417,8 +425,12 @@ impl Driver {
     }
 
     fn dispatch(&mut self, message: Message) -> bool {
+        self.timing.queued.add(message.queued);
+        let class = timing::Counters::class(&message.action);
+        let started = Instant::now();
         let close = matches!(message.action, Action::Close | Action::Park);
         let result = self.handle(message.action);
+        class(&mut self.timing).add(started);
         let done = self.failed || (close && result.is_ok());
         if !self.failed {
             self.mailbox.publish(self.service.epoch(), vec![]);
@@ -472,6 +484,7 @@ impl Driver {
                 }
             }
             if self.service.pending() {
+                let started = Instant::now();
                 let now = self.now();
                 let notices = match self.service.advance(now) {
                     Ok(notices) => notices,
@@ -491,6 +504,7 @@ impl Driver {
                         return;
                     }
                 }
+                self.timing.slices.add(started);
                 self.mailbox.publish(self.service.epoch(), notices);
             }
         }

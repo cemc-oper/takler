@@ -64,6 +64,35 @@ fn with_workers(n: usize) -> (Runtime, Endpoint) {
 }
 
 #[test]
+fn writer_timing_does_not_turn_reads_into_mutations() {
+    let host = Runtime::start(0, 0).unwrap();
+    let client = host.endpoint();
+    let read = || call(&client, json!({"op":"status"}));
+    let start = read();
+    call(&client, json!({"op":"open_snapshot","ttl_ms":5000}));
+    let after = read();
+    assert_eq!(start.epoch, after.epoch);
+    let span = &after.value["writer"];
+    assert_eq!(span["queued"]["count"], 3);
+    assert_eq!(span["reads"]["count"], 1);
+    assert_eq!(span["captures"]["count"], 1);
+    assert_eq!(span["commands"]["count"], 0);
+    let run = begin(&client, "first", 512, false, 0);
+    wait(&client, &run, "complete");
+    let end = read();
+    let timing = &end.value["writer"];
+    assert_eq!(timing["commands"]["count"], 2);
+    assert_eq!(timing["journal"]["count"], 0);
+    assert!(timing["slices"]["count"].as_u64().unwrap() >= 2);
+    for key in ["queued", "reads", "commands", "captures", "slices"] {
+        assert!(
+            timing[key]["total_ns"].as_u64().unwrap() >= timing[key]["max_ns"].as_u64().unwrap()
+        );
+    }
+    host.close().unwrap();
+}
+
+#[test]
 fn full_reader_capacity_allows_writes_and_readers_can_restart_after_release() {
     let host = Runtime::start(0, 0).unwrap();
     let c = host.endpoint();
