@@ -69,6 +69,12 @@ takler-server 选项
 
     * - 选项
       - 含义
+    * - ``--empty``
+      - 启动用于本机试验的空服务，只监听 ``127.0.0.1``。仅可另加
+        ``--port``，省略或指定 ``0`` 时由系统分配端口。终端显示连接地址和
+        私有令牌文件的位置。用 :doc:`/guide/embedded` 中的 Python 客户端装载
+        内置任务并显式开始运行。此入口不读取 ``connect.yaml`` 和检查点，
+        也不提供 gRPC、HTTP 或 TUI 接入。
     * - ``--host``
       - 向客户端与作业脚本宣告的主机名。缺省取 ``connect.yaml`` 的
         ``server.address.hostname`` ，再缺省为 ``localhost``
@@ -104,7 +110,8 @@ takler-server 选项
         ``1`` 终止启动。优先于 ``connect.yaml`` 的 ``security`` 段，
         详见 :doc:`/operation/security`
 
-每个设置的完整取值优先级链见 :doc:`/operation/connect-config` 。
+以下部署与恢复步骤适用于常规服务。每个设置的完整取值优先级链见
+:doc:`/operation/connect-config` 。
 
 .. note::
 
