@@ -16,6 +16,8 @@ mod service;
 pub use service::{Moment, Service, Work};
 
 mod driver;
+#[cfg(test)]
+mod journal;
 pub use driver::{Endpoint, Response, Runtime};
 
 mod listener;

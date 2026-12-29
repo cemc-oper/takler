@@ -1,0 +1,261 @@
+//! Local recovery journal for the experimental durable owner. Each record
+//! precedes any reply, grant or notice that depends on it. The committed
+//! length and digest are independent of the two data copies. A short backup
+//! is never a reason to roll back an execution decision.
+use nix::libc::{O_NOFOLLOW, O_NONBLOCK};
+use nix::unistd::Uid;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use takler_core::Error;
+
+const BAD: Error = Error::State("invalid or incomplete recovery journal");
+const IO: Error = Error::State("recovery journal I/O failed");
+const UNSAFE: Error = Error::State("expected private recovery files owned by this user");
+const LIMIT: u64 = 1024 * 1024 * 1024;
+const FRAME: usize = 68 * 1024 * 1024;
+const PRIMARY: &str = "primary";
+const BACKUP: &str = "backup";
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Head {
+    records: u64,
+    bytes: u64,
+    sha256: [u8; 32],
+}
+
+pub(crate) struct Journal {
+    directory: PathBuf,
+    lock: File,
+    primary: File,
+    backup: File,
+    digest: Sha256,
+    head: Head,
+    repaired: Option<&'static str>,
+    failed: bool,
+}
+
+fn private(meta: &fs::Metadata) -> bool {
+    meta.uid() == Uid::effective().as_raw() && meta.mode() & 0o077 == 0
+}
+
+fn acquire(path: &Path) -> Result<(PathBuf, File), Error> {
+    let meta = fs::symlink_metadata(path).map_err(|_| UNSAFE)?;
+    if !meta.is_dir() || !private(&meta) {
+        return Err(UNSAFE);
+    }
+    let path = path.canonicalize().map_err(|_| IO)?;
+    let lock = File::open(&path).map_err(|_| IO)?;
+    lock.try_lock()
+        .map_err(|_| Error::State("recovery directory is in use"))?;
+    Ok((path, lock))
+}
+
+fn file(path: &Path, new: bool) -> Result<File, Error> {
+    let f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(new)
+        .mode(0o600)
+        .custom_flags(O_NOFOLLOW | O_NONBLOCK)
+        .open(path)
+        .map_err(|_| IO)?;
+    let meta = f.metadata().map_err(|_| IO)?;
+    if !meta.is_file() || !private(&meta) || meta.nlink() != 1 {
+        return Err(UNSAFE);
+    }
+    Ok(f)
+}
+
+fn checked_copy(path: &Path, head: &Head) -> Result<Option<(File, Sha256)>, Error> {
+    if !path.try_exists().map_err(|_| IO)? {
+        return Ok(None);
+    }
+    let mut f = file(path, false)?;
+    let size = f.metadata().map_err(|_| IO)?.len();
+    if size > head.bytes {
+        // A stale head or an interrupted commit needs inspection. Never
+        // truncate a possible grant or silently use an older frontier.
+        return Err(BAD);
+    }
+    if size < head.bytes {
+        return Ok(None);
+    }
+    let mut hash = Sha256::new();
+    let n = std::io::copy(&mut f, &mut hash).map_err(|_| IO)?;
+    if n != head.bytes || <[u8; 32]>::from(hash.clone().finalize()) != head.sha256 {
+        return Ok(None);
+    }
+    Ok(Some((f, hash)))
+}
+
+/// Preserve a damaged file verbatim. Only an exact copy of the committed
+/// history can be the source for a repair.
+fn restore(dir: &Path, name: &str, source: &mut File, head: &Head) -> Result<File, Error> {
+    let path = dir.join(name);
+    if path.try_exists().map_err(|_| IO)? {
+        let saved = dir.join(format!("{name}.damaged-{}", head.records));
+        if saved.try_exists().map_err(|_| IO)? {
+            return Err(BAD);
+        }
+        fs::rename(&path, saved).map_err(|_| IO)?;
+    }
+    source.rewind().map_err(|_| IO)?;
+    let mut copy = file(&path, true)?;
+    std::io::copy(source, &mut copy).map_err(|_| IO)?;
+    copy.sync_all().map_err(|_| IO)?;
+    drop(copy);
+    Ok(checked_copy(&path, head)?.ok_or(BAD)?.0)
+}
+
+impl Journal {
+    pub(crate) fn create(path: &Path) -> Result<Self, Error> {
+        let (directory, lock) = acquire(path)?;
+        if directory.read_dir().map_err(|_| IO)?.next().is_some() {
+            return Err(Error::State("use recovery for an existing journal"));
+        }
+        let primary = file(&directory.join(PRIMARY), true)?;
+        let backup = file(&directory.join(BACKUP), true)?;
+        Ok(Self {
+            directory,
+            lock,
+            primary,
+            backup,
+            digest: Sha256::new(),
+            failed: false,
+            head: Head {
+                records: 0,
+                bytes: 0,
+                sha256: [0; 32],
+            },
+            repaired: None,
+        })
+    }
+
+    pub(crate) fn open(path: &Path) -> Result<Self, Error> {
+        let (directory, lock) = acquire(path)?;
+        if directory.join("next").try_exists().map_err(|_| IO)? {
+            return Err(BAD);
+        }
+        let mut raw = Vec::new();
+        file(&directory.join("head"), false)?
+            .take(1025)
+            .read_to_end(&mut raw)
+            .map_err(|_| IO)?;
+        let head: Head = serde_json::from_slice(&raw).map_err(|_| BAD)?;
+        if raw.len() > 1024
+            || head.records == 0
+            || head.bytes > LIMIT
+            || head.records > head.bytes / 5
+        {
+            return Err(BAD);
+        }
+        let primary = checked_copy(&directory.join(PRIMARY), &head)?;
+        let backup = checked_copy(&directory.join(BACKUP), &head)?;
+        let (primary, backup, digest, repaired) = match (primary, backup) {
+            (Some((a, d)), Some((b, _))) => (a, b, d, None),
+            (None, Some((mut b, d))) => (
+                restore(&directory, PRIMARY, &mut b, &head)?,
+                b,
+                d,
+                Some(PRIMARY),
+            ),
+            (Some((mut a, d)), None) => {
+                let b = restore(&directory, BACKUP, &mut a, &head)?;
+                (a, b, d, Some(BACKUP))
+            }
+            (None, None) => return Err(BAD),
+        };
+        lock.sync_all().map_err(|_| IO)?;
+        Ok(Self {
+            directory,
+            lock,
+            primary,
+            backup,
+            digest,
+            head,
+            repaired,
+            failed: false,
+        })
+    }
+
+    pub(crate) fn status(&self) -> serde_json::Value {
+        serde_json::json!({"records":self.head.records,"bytes":self.head.bytes,
+            "limit_bytes":LIMIT,"repaired":self.repaired})
+    }
+
+    /// Verify the complete stream before interpreting it. At most one
+    /// decoded operation and one bounded frame are needed during replay.
+    pub(crate) fn read(
+        &mut self,
+        mut apply: impl FnMut(&[u8]) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.primary.rewind().map_err(|_| IO)?;
+        let mut remaining = self.head.bytes;
+        let mut bytes = Vec::new();
+        for _ in 0..self.head.records {
+            let mut prefix = [0; 4];
+            self.primary.read_exact(&mut prefix).map_err(|_| BAD)?;
+            let n = u32::from_le_bytes(prefix) as usize;
+            if n == 0 || n > FRAME || n as u64 + 4 > remaining {
+                return Err(BAD);
+            }
+            remaining -= 4 + n as u64;
+            bytes.resize(n, 0);
+            self.primary.read_exact(&mut bytes).map_err(|_| BAD)?;
+            apply(&bytes)?;
+        }
+        if remaining != 0 {
+            return Err(BAD);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn append(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        if self.failed {
+            return Err(IO);
+        }
+        self.failed = true;
+        if bytes.is_empty()
+            || bytes.len() > FRAME
+            || self.head.bytes + 4 + bytes.len() as u64 > LIMIT
+        {
+            return Err(Error::State("recovery journal size limit"));
+        }
+        let prefix = (bytes.len() as u32).to_le_bytes();
+        for f in [&mut self.primary, &mut self.backup] {
+            if f.metadata().map_err(|_| IO)?.len() != self.head.bytes {
+                return Err(BAD);
+            }
+            f.write_all(&prefix)
+                .and_then(|_| f.write_all(bytes))
+                .and_then(|_| f.sync_data())
+                .map_err(|_| IO)?;
+        }
+        self.digest.update(prefix);
+        self.digest.update(bytes);
+        let next = Head {
+            records: self.head.records + 1,
+            bytes: self.head.bytes + 4 + bytes.len() as u64,
+            sha256: self.digest.clone().finalize().into(),
+        };
+        let temp = self.directory.join("next");
+        let mut marker = file(&temp, true)?;
+        marker
+            .write_all(&serde_json::to_vec(&next).map_err(|_| BAD)?)
+            .map_err(|_| IO)?;
+        marker.sync_all().map_err(|_| IO)?;
+        fs::rename(temp, self.directory.join("head")).map_err(|_| IO)?;
+        self.lock.sync_all().map_err(|_| IO)?;
+        self.head = next;
+        self.failed = false;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;
