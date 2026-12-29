@@ -25,7 +25,7 @@ def workers():
     return {t for t in threads() if t.name.startswith("takler-python-")}
 
 
-def test_script_uses_one_process_and_isolated_inputs_and_context(caplog):
+def test_script_uses_one_process_and_isolated_inputs_and_context(caplog, monkeypatch):
     main = current_thread()
     journal = []
 
@@ -55,7 +55,12 @@ def test_script_uses_one_process_and_isolated_inputs_and_context(caplog):
     files = Store(values=["00"])
     flow.task("store", files, after=start)
     before = workers()
-    with caplog.at_level(logging.INFO, logger="takler.embedded"):
+    # The CLI's stdlib backend stops propagation at "takler". Capture here
+    # regardless of the optional backend or which test imported the CLI first.
+    logger = logging.getLogger("takler.embedded")
+    monkeypatch.setattr(logger, "handlers", [caplog.handler])
+    monkeypatch.setattr(logger, "propagate", False)
+    with caplog.at_level(logging.INFO, logger=logger.name):
         result = tk.run(flow, workers=1, timeout=TIMEOUT)
     result.raise_for_status()
     assert result.done and result.pending_run is None
@@ -66,7 +71,7 @@ def test_script_uses_one_process_and_isolated_inputs_and_context(caplog):
         "/example/store": ["00", "end"],
     }
     assert files.values == ["00"]
-    assert "got cycle 00" in caplog.text
+    assert caplog.messages.count("/example/fetch (1) got cycle 00") == 1
 
 
 def test_empty_then_load_registered_task_and_reject_stale_handles():
