@@ -4,7 +4,7 @@
 use crate::Channel;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use takler_core::{Error, Kind, Spec};
 
 pub const MAX_PAYLOAD: usize = 64 * 1024;
@@ -58,6 +58,7 @@ pub struct Document {
 pub struct Compiled {
     pub flow: Spec,
     pub ephemeral: bool,
+    pub(crate) local: HashSet<Implementation>,
 }
 
 #[derive(Default)]
@@ -87,6 +88,21 @@ impl Catalog {
         Ok(())
     }
 
+    /// Only temporary host registrations can be retired. Stable versions
+    /// are service configuration, including versions awaiting their first flow.
+    pub(crate) fn prune(&mut self, keep: &HashSet<&Implementation>) -> Vec<String> {
+        let mut retired = Vec::new();
+        self.implementations.retain(|name, (_, local)| {
+            if *local && !keep.contains(name) {
+                retired.push(name.key());
+                false
+            } else {
+                true
+            }
+        });
+        retired
+    }
+
     fn resolve(
         &self,
         implementation: &Implementation,
@@ -114,7 +130,7 @@ impl Catalog {
             }
         }
         let mut flow = doc.flow;
-        let mut ephemeral = false;
+        let mut temporary = HashSet::new();
         let mut todo = vec![(String::new(), &mut flow)];
         while let Some((parent, node)) = todo.pop() {
             let path = format!("{parent}/{}", node.name);
@@ -150,18 +166,24 @@ impl Catalog {
                         inputs,
                     }),
                 ) => {
-                    ephemeral |= self.resolve(&implementation, Channel::Python, local)?;
+                    let ephemeral = self.resolve(&implementation, Channel::Python, local)?;
                     let data = serde_json::to_vec(&inputs)
                         .map_err(|_| Error::State("invalid task inputs"))?;
                     if data.len() > MAX_PAYLOAD {
                         return Err(Error::State("task inputs exceed 64 KiB"));
                     }
                     node.register(implementation.key(), data)?;
+                    if ephemeral {
+                        temporary.insert(implementation);
+                    }
                 }
                 (Kind::Shell, Some(Action::Shell { implementation })) => {
-                    ephemeral |= self.resolve(&implementation, Channel::Shell, local)?;
+                    let ephemeral = self.resolve(&implementation, Channel::Shell, local)?;
                     // An opaque lookup key into the service-owned template catalog.
                     node.script_path = Some(implementation.key());
+                    if ephemeral {
+                        temporary.insert(implementation);
+                    }
                 }
                 _ => return Err(Error::State("missing or mismatched task binding")),
             }
@@ -169,6 +191,10 @@ impl Catalog {
         if !actions.is_empty() {
             return Err(Error::State("unknown task binding"));
         }
-        Ok(Compiled { flow, ephemeral })
+        Ok(Compiled {
+            flow,
+            ephemeral: !temporary.is_empty(),
+            local: temporary,
+        })
     }
 }

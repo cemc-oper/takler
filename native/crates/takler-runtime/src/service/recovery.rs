@@ -17,7 +17,7 @@ impl Service {
     /// Retire unclaimed notices. A previously delivered grant may have
     /// produced a side effect, even when no terminal message was received.
     pub fn protect_recovery(&mut self) -> Result<(), Error> {
-        if self.runs.values().any(|run| run.ephemeral) {
+        if self.runs.values().any(|run| !run.local.is_empty()) {
             return Err(Error::State("local tasks cannot be recovered"));
         }
         self.engine.halt(true);

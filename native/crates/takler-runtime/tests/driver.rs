@@ -64,6 +64,55 @@ fn with_workers(n: usize) -> (Runtime, Endpoint) {
 }
 
 #[test]
+fn pruning_only_retires_unreferenced_temporary_implementations() {
+    let (host, client) = with_workers(1);
+    let local = Implementation {
+        type_id: "session.local".into(),
+        version: 1,
+    };
+    client
+        .register(local.clone(), Channel::Python, true)
+        .unwrap();
+    assert!(client.prune_tasks(vec![local.clone()]).unwrap().is_empty());
+    let doc = json!({"op":"load","document":{
+        "flow":{"name":"daily","type_id":"takler.flow","children":[{"name":"calc","type_id":"takler.task"}]},
+        "actions":[["/daily/calc",{"kind":"python","implementation":local,"inputs":{}}]]
+    }});
+    let handle = call(&client, doc.clone()).value;
+    assert!(client.prune_tasks(vec![]).unwrap().is_empty());
+    call(
+        &client,
+        json!({"op":"load","replace":handle,"document":{
+            "flow":{"name":"daily","type_id":"takler.flow","children":[{"name":"done","type_id":"takler.task"}]},
+            "actions":[["/daily/done",{"kind":"inline"}]]
+        }}),
+    );
+    assert_eq!(client.prune_tasks(vec![]).unwrap(), [local.key()]);
+    assert!(client.prune_tasks(vec![]).unwrap().is_empty());
+    let mut again = doc;
+    again["document"]["flow"]["name"] = json!("again");
+    again["document"]["actions"][0][0] = json!("/again/calc");
+    assert!(
+        client
+            .request(&serde_json::to_vec(&again).unwrap())
+            .is_err()
+    );
+    let run = begin(&client, "stable", 1, true, 0);
+    let job = client.take(Channel::Python, TIMEOUT).unwrap().unwrap();
+    client
+        .progress(
+            job.notice.attempt,
+            job.grant.password,
+            Progress::Complete {
+                result: Value::Null,
+            },
+        )
+        .unwrap();
+    wait(&client, &run, "complete");
+    host.close().unwrap();
+}
+
+#[test]
 fn writer_timing_does_not_turn_reads_into_mutations() {
     let host = Runtime::start(0, 0).unwrap();
     let client = host.endpoint();

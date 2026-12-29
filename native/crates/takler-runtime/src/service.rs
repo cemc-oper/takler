@@ -7,7 +7,10 @@ use crate::{
 };
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 use takler_core::{Control, Engine, Error, Fields, JobPassword, Report, RuntimeVersion, Update};
 
 const SLICE: usize = 256;
@@ -37,7 +40,7 @@ pub struct Work {
 
 struct Run {
     handle: Handle,
-    ephemeral: bool,
+    local: HashSet<Implementation>,
     cancelled: bool,
     suspended: bool,
     due: Option<u64>,
@@ -133,6 +136,16 @@ impl Service {
             return Ok(());
         }
         self.catalog.register(implementation, channel, ephemeral)
+    }
+
+    /// A successful replacement already required an idle flow. A failed
+    /// load never changes the set of live implementation references.
+    pub(crate) fn prune_tasks(&mut self, pinned: &[Implementation]) -> Vec<String> {
+        let mut keep: HashSet<_> = pinned.iter().collect();
+        for run in self.runs.values() {
+            keep.extend(run.local.iter());
+        }
+        self.catalog.prune(&keep)
     }
 
     pub fn epoch(&self) -> u64 {
@@ -242,7 +255,7 @@ impl Service {
             path,
             Run {
                 handle: handle.clone(),
-                ephemeral: compiled.ephemeral,
+                local: compiled.local,
                 cancelled: false,
                 suspended: false,
                 due: None,

@@ -46,7 +46,7 @@ impl Service {
         let mut flows = Vec::with_capacity(self.runs.len());
         for (path, run) in &self.runs {
             flows.push(
-                json!({"handle":run.handle,"state":self.phase(path)?,"ephemeral":run.ephemeral}),
+                json!({"handle":run.handle,"state":self.phase(path)?,"ephemeral":!run.local.is_empty()}),
             );
         }
         Ok(

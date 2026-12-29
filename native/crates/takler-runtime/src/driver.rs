@@ -30,6 +30,7 @@ pub struct Response {
 enum Action {
     Command(Request, bool, Option<String>),
     Register(Implementation, Channel, bool),
+    PruneTasks(Vec<Implementation>),
     Launch(Notice),
     Exit(Notice, CommandReceipt),
     Update(u64, JobPassword, Progress),
@@ -42,6 +43,7 @@ enum Answer {
     Data(Response),
     Work(Option<Box<Work>>),
     Page(Arc<crate::Snapshot>, usize, usize),
+    Retired(Vec<String>),
 }
 
 struct Message {
@@ -87,7 +89,7 @@ impl Endpoint {
                 epoch: snapshot.epoch(),
                 value: snapshot.page(start, limit)?,
             }),
-            Answer::Work(_) => Err(Error::State("unexpected work response")),
+            Answer::Work(_) | Answer::Retired(_) => Err(Error::State("unexpected work response")),
         }
     }
 
@@ -138,6 +140,15 @@ impl Endpoint {
             Some(permit),
         )
         .map(drop)
+    }
+
+    /// Local host maintenance. Serialize with registration and Load in the
+    /// host. This operation is never exposed as a management request.
+    pub fn prune_tasks(&self, pinned: Vec<Implementation>) -> Result<Vec<String>, Error> {
+        match self.exchange(Action::PruneTasks(pinned), None)? {
+            Answer::Retired(keys) => Ok(keys),
+            _ => Err(Error::State("unexpected task registry response")),
+        }
     }
 
     pub fn wait(&self, epoch: u64, timeout: Duration) -> Result<u64, Error> {
@@ -371,6 +382,9 @@ impl Driver {
                     value["scheduler_error"] = json!(fault);
                 }
                 value
+            }
+            Action::PruneTasks(pinned) => {
+                return Ok(Answer::Retired(self.service.prune_tasks(&pinned)));
             }
             Action::Register(implementation, channel, ephemeral) => {
                 if self.history.is_some() && ephemeral {

@@ -137,6 +137,21 @@ impl ShellPool {
         registry.entry(key).or_insert_with(|| Arc::new(template));
         Ok(())
     }
+
+    /// Keep the same lock order as registration. A worker's Arc, if any,
+    /// stays valid even after an idle definition has been replaced.
+    pub fn prune_tasks(&self, pinned: Vec<Implementation>) -> Result<Vec<String>, Error> {
+        let mut registry = self
+            .context
+            .templates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let retired = self.endpoint.prune_tasks(pinned)?;
+        for key in &retired {
+            registry.remove(key);
+        }
+        Ok(retired)
+    }
 }
 
 impl Drop for ShellPool {
