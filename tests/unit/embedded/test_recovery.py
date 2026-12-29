@@ -153,6 +153,25 @@ PY
     assert list((journal / "jobs").glob("*/receipt")) == [receipt]
 
 
+@pytest.mark.parametrize("long_copy", ["primary", "backup"])
+def test_uncommitted_tail_never_repairs_or_rewinds_the_other_copy(tmp_path, long_copy):
+    journal = store(tmp_path)
+    flow = tk.Flow("job")
+    flow.noop("one")
+    with tk.Server(journal=journal) as owner:
+        owner.begin(owner.load(flow)).wait(3).raise_for_status()
+    # A crash can leave the data files ahead of the committed head. Even
+    # a valid committed prefix does not establish the latest decision.
+    short_copy = "primary" if long_copy == "backup" else "backup"
+    (journal / short_copy).write_bytes(b"interrupted")
+    with (journal / long_copy).open("ab") as stream:
+        stream.write(b"uncommitted")
+    before = {p.name: p.read_bytes() for p in journal.iterdir()}
+    with pytest.raises(RuntimeError, match="incomplete"):
+        tk.Server(journal=journal, recover=True)
+    assert {p.name: p.read_bytes() for p in journal.iterdir()} == before
+
+
 def test_persisted_tasks_must_be_stable_and_corrupt_copies_never_authorize_retries(
     tmp_path,
 ):
