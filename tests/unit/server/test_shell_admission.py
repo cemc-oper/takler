@@ -385,7 +385,7 @@ def test_delayed_shell_cannot_launch_after_a_definite_nonstart(monkeypatch, chan
 
         monkeypatch.setattr(shell_runner, "run_process", process)
         monkeypatch.setattr(task, "create_job_script", lambda: "old")
-        monkeypatch.setattr(task, "_uses_orvix", lambda: True)
+        flow.add_parameter("TAKLER_SHELL_JOB_CMD", "site-submit {{ TAKLER_JOB }}")
         if change == "timeout":
             monkeypatch.setattr(shell_runner, "QUEUE_WAIT_TIMEOUT_SECONDS", 0.01)
         await budget.processes.acquire()
@@ -450,7 +450,7 @@ def test_only_definite_failures_release_business_capacity(monkeypatch, result):
 
         monkeypatch.setattr(shell_runner, "run_process", process)
         monkeypatch.setattr(task, "create_job_script", lambda: "submit")
-        monkeypatch.setattr(task, "_uses_orvix", lambda: True)
+        flow.add_parameter("TAKLER_SHELL_JOB_CMD", "site-submit {{ TAKLER_JOB }}")
         list(tree.steps(flow, 16, budget))
         attempt = task.attempt_id
         await until(lambda: started)

@@ -181,7 +181,7 @@ def _artifacts(task, home, findings):
         # Lexical only. Do not stat or resolve hypothetical output directories.
         paths[name] = os.path.abspath(value)
     job, output = paths[TAKLER_JOB], paths[TAKLER_JOBOUT]
-    if job == output or (task._uses_orvix() and output == job + ".info.yaml"):
+    if job == output or (task._expects_orvix_info() and output == job + ".info.yaml"):
         findings.add(task.node_path, TAKLER_JOBOUT, Issue("artifact_collision"))
         return None
     return paths

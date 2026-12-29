@@ -89,8 +89,9 @@ QueryDocument v1分别用于定义、恢复和公开查询，不能互换。全�
 late/repeat_day明确报错；orvix按约定解析脚本和默认info sidecar。上述历史记录没有
 验证当前下游 HEAD，也没有据历史证据指定新的最低版本号。
 
-当前未知提交保护识别直接 ``orvix submit``；包装shell、前置环境赋值等
-不能假定同样识别。默认info路径为 ``<TAKLER_JOB>.info.yaml``，自定义
+所有显式设置的 ``TAKLER_SHELL_JOB_CMD`` 共用未知提交保护，包括包装脚本
+和带前置环境赋值的命令。仅对直接调用的 ``orvix submit`` 预测默认
+info 路径 ``<TAKLER_JOB>.info.yaml``，该路径不证明受理。自定义
 ``--output-info`` / ``--output-script`` 未纳入现有配对。local的
 ``FINISHED`` 本身没有提供原进程启动身份及成功退出码，不能单独用它证明
 原作业成功。目标HPC、共享存储及长期运行仍需独立验证。

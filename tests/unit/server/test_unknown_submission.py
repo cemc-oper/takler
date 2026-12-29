@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -28,12 +29,12 @@ from takler.tasks.shell import ShellScriptTask
 from takler.tasks.shell.shell_runner import ShellRunner
 
 
-def _submitted(tmp_path, *, with_limit=True):
+def _submitted(tmp_path, *, with_limit=True, command='orvix submit "{{ TAKLER_JOB }}"'):
     tmp_path.mkdir(parents=True, exist_ok=True)
     bunch = Bunch()
     flow = bunch.add_flow(Flow("f"))
     flow.add_parameter("TAKLER_HOME", str(tmp_path))
-    flow.add_parameter("TAKLER_SHELL_JOB_CMD", 'orvix submit "{{ TAKLER_JOB }}"')
+    flow.add_parameter("TAKLER_SHELL_JOB_CMD", command)
     script = tmp_path / "source.takler"
     script.write_text("echo {{ TAKLER_ATTEMPT_ID }}\n")
     task = flow.add_task(ShellScriptTask("t", script))
@@ -54,6 +55,82 @@ def _unknown(tmp_path, *, with_limit=True):
     bunch, flow, task, limit, callbacks = _submitted(tmp_path, with_limit=with_limit)
     callbacks["on_failure"](TimeoutError("reply lost"))
     return bunch, flow, task, limit, callbacks
+
+
+@pytest.mark.parametrize(
+    ("command", "info"),
+    [
+        ("sbatch {{ TAKLER_JOB | shquote }}", False),
+        ("site-wrapper {{ TAKLER_JOB | shquote }}", False),
+        ("env MODE=local orvix submit {{ TAKLER_JOB | shquote }}", False),
+        ("/opt/bin/orvix submit {{ TAKLER_JOB | shquote }}", True),
+        ("sh {{ TAKLER_JOB | shquote }}", False),
+    ],
+)
+def test_custom_command_failure_is_independent_of_artifact_hints(
+    tmp_path, command, info
+):
+    bunch, flow, task, limit, callbacks = _submitted(tmp_path, command=command)
+    attempt = task.attempt_id
+    assert bool(task.orvix_info_path) is info
+    # Later configuration changes cannot reclassify a command already issued.
+    del flow.user_parameters["TAKLER_SHELL_JOB_CMD"]
+    callbacks["on_failure"](TimeoutError("reply lost"))
+    assert task.state.node_status is NodeStatus.submitted
+    assert task.attempt_id == attempt and task.submission_unknown_reason
+    assert limit.value == 1
+    with pytest.raises(FlowStateError, match="unknown external submission"):
+        task.requeue()
+    saved = restore_checkpoint(capture_checkpoint(bunch))
+    current = saved.find_node("/f/t")
+    assert current.attempt_id == attempt and current.submission_unknown_reason
+    assert saved.find_flow("f").find_limit("slots").value == 1
+
+
+@pytest.mark.parametrize("exit_code", [0, 42])
+def test_real_submit_shell_returns_before_child_completion(tmp_path, exit_code):
+    from takler.tasks.shell.shell_runner import command_budget
+
+    async def exercise():
+        bunch = Bunch()
+        flow = bunch.add_flow("f")
+        flow.add_parameter("TAKLER_HOME", str(tmp_path))
+        flow.add_parameter(
+            "TAKLER_SHELL_JOB_CMD",
+            "printf '%s\\n' {{ TAKLER_ATTEMPT_ID | shquote }} >> "
+            "{{ TAKLER_JOBOUT | shquote }}; exit " + str(exit_code),
+        )
+        script = tmp_path / "test.takler"
+        script.write_text("exit 0\n")
+        task = flow.add_task(ShellScriptTask("t", script))
+        limit = flow.add_limit("slots", 1)
+        task.add_in_limit("slots", "/f")
+        flow.begin()
+        assert task.run()
+        attempt = task.attempt_id
+        budget = command_budget()
+        async with asyncio.timeout(5):
+            while budget.pending:
+                await asyncio.sleep(0.001)
+        assert not budget.running
+        assert Path(task.jobout_path).read_text().splitlines() == [attempt]
+        assert task.state.node_status is NodeStatus.submitted and limit.value == 1
+        assert bool(task.submission_unknown_reason) == bool(exit_code)
+        scheduler = Scheduler(bunch)
+        try:
+            await scheduler.run_command_init(
+                InitCommand(node_path="/f/t", attempt_id=attempt, task_id="external")
+            )
+            assert task.state.node_status is NodeStatus.active and limit.value == 1
+            assert task.submission_unknown_reason is None
+            scheduler.run_command_complete(
+                CompleteCommand(node_path="/f/t", attempt_id=attempt)
+            )
+            assert task.state.node_status is NodeStatus.complete and limit.value == 0
+        finally:
+            scheduler.query_service.close()
+
+    asyncio.run(exercise())
 
 
 def test_unknown_is_queryable_and_survives_checkpoint(tmp_path):

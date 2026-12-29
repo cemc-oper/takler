@@ -208,8 +208,9 @@ def test_render_and_callback_logs_do_not_disclose_job_password(tmp_path, monkeyp
     flow.begin()
     task.run()
     callbacks[0](RuntimeError(f"wrapper received {password}"))
-    assert task.state.node_status is NodeStatus.aborted
-    assert password not in task.aborted_reason
+    assert task.state.node_status is NodeStatus.submitted
+    assert password not in task.submission_unknown_reason
+    assert "<redacted>" in task.submission_unknown_reason
     assert password not in str(logger.mock_calls)
     assert "<redacted>" in str(logger.mock_calls)
 

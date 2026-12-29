@@ -22,7 +22,13 @@ from takler.logging import get_logger
 from takler.visitor import pre_order_travel, NodeVisitor
 
 
-from .constant import TAKLER_SCRIPT, TAKLER_JOB, TAKLER_JOBOUT, JOB_SCRIPT_EXTENSION
+from .constant import (
+    TAKLER_SCRIPT,
+    TAKLER_JOB,
+    TAKLER_JOBOUT,
+    TAKLER_SHELL_JOB_CMD,
+    JOB_SCRIPT_EXTENSION,
+)
 from .shell_render import ShellRender
 from .shell_runner import ShellRunner, redact_job_password, skip_pending_commands
 
@@ -177,7 +183,9 @@ class ShellScriptTask(Task):
         attempt_id, generation = self.attempt_id, self.definition_generation
         ref = vars(self).get("_native_ref")
         slot = ref.take_reservation(generation, attempt_id) if ref is not None else None
-        external_submit = self._uses_orvix()
+        # A configured command can hand off a job before its own failure.
+        # Bind this decision to the attempt, even if the template changes later.
+        custom_submit = self.find_parent_parameter(TAKLER_SHELL_JOB_CMD) is not None
 
         def cancelling():
             return bunch is not None and bunch._cancellations.get(node_path) == (
@@ -265,7 +273,7 @@ class ShellScriptTask(Task):
                 return
             # A saturated pre-start queue has a definite non-start result.
             # A process timeout may have reached the external scheduler.
-            unknown = external_submit and not isinstance(exc, JobSubmissionError)
+            unknown = custom_submit and not isinstance(exc, JobSubmissionError)
             self.on_job_failure(exc, result_unknown=unknown)
             if unknown and self.submission_unknown_reason is not None:
                 observe("submission_unknown")
@@ -339,7 +347,11 @@ class ShellScriptTask(Task):
 
         job = resolve(TAKLER_JOB, defaults[0])
         jobout = resolve(TAKLER_JOBOUT, defaults[1])
-        info = job.with_name(job.name + ".info.yaml") if self._uses_orvix() else None
+        info = (
+            job.with_name(job.name + ".info.yaml")
+            if self._expects_orvix_info()
+            else None
+        )
         paths = {job, jobout}
         if info is not None:
             paths.add(info)
@@ -366,8 +378,9 @@ class ShellScriptTask(Task):
         bunch = self.get_bunch()
         return None if bunch is None else bunch.find_user_parameter(name)
 
-    def _uses_orvix(self) -> bool:
-        param = self.find_parent_parameter("TAKLER_SHELL_JOB_CMD")
+    def _expects_orvix_info(self) -> bool:
+        """Predict a sidecar path only. This is not submission evidence."""
+        param = self.find_parent_parameter(TAKLER_SHELL_JOB_CMD)
         if param is None or not isinstance(param.value, str):
             return False
         try:
@@ -380,10 +393,9 @@ class ShellScriptTask(Task):
         """
         Handle a failed wrapper after ``ShellRunner`` logs the failure.
 
-        A recognized external submit that failed after process start keeps a
-        submitted attempt and its reservation. An already active child proves
-        submission and is never aborted by the wrapper. A local failure is
-        aborted. Terminal child reports are not overwritten.
+        An uncertain custom command keeps its submitted attempt and reservation.
+        A matching active child confirms acceptance. The built-in local script
+        can report failure by exit code. Terminal child reports are final.
 
         Parameters
         ----------

@@ -163,7 +163,7 @@ invalid_credential`` / ``not_in_whitelist`` 时，问题在凭据：
 进程槽，也可能已经被外部系统接收。本地提交命令有排队与执行时限，
 服务没有从 ``submitted`` 等到 ``active`` 的整体时限。
 
-直接使用 ``orvix submit`` 时，若提交进程报错且无法证明外部没有接收，
+显式设置 ``TAKLER_SHELL_JOB_CMD`` 时，若提交进程报错且无法证明外部没有接收，
 查询摘要会显示 ``submitted; submission unknown``，详情的 ``runtime``
 组提供 ``submission_unknown_reason``。保存成功的检查点保留当前
 ``attempt_id``、作业文件引用和 Limit 占用。恢复服务后仍保留。
@@ -184,16 +184,15 @@ invalid_credential`` / ``not_in_whitelist`` 时，问题在凭据：
    位来自服务进程的 umask ；以其他账户提交时可能无权执行。
 #. **作业跑了但 ``init`` 没回来** → 见下一条。
 
-解除 ``submission unknown`` 前，按 ``attempt_id``、作业文件和 orvix
-``.info.yaml`` 路径核对外部调度系统及其作业记录；单独的命令退出码、
+解除 ``submission unknown`` 前，按 ``attempt_id``、作业文件和站点提交记录
+核对外部作业。使用 orvix 时还可核对 ``.info.yaml``。单独的命令退出码、
 文件缺失或超时不足以证明未提交。若同一 attempt 的合法 child ``init``
 到达，状态转为 ``active`` 并保留 limit；child ``complete`` / ``abort``
 正常释放。若外部明确证明未接收或已终结，操作员记录核实证据后，可对
 单个任务执行非递归 ``force aborted`` 或 ``force complete``；该控制
 命令进入审计记录。Python CLI 使用 ``--no-recursive``，Go CLI 使用
 ``--recursive=false``。终态后才可按需 ``requeue``。确认作业仍在运行时，
-保持当前 attempt；不要使用终态 force。自定义包装命令的外部结果分类
-须单独核查，目前自动隔离识别直接配置的 ``orvix submit``。
+保持当前 attempt，避免使用终态 force。包装命令也应保留可供核对的独立收据。
 
 作业在跑但状态不动
 ------------------

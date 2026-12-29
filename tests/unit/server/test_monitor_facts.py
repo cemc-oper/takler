@@ -154,7 +154,7 @@ def test_authorization_process_boundary_and_external_ack(monkeypatch, outcome):
 
         monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
         monkeypatch.setattr(task, "create_job_script", lambda: "ignored")
-        monkeypatch.setattr(task, "_uses_orvix", lambda: True)
+        flow.add_parameter("TAKLER_SHELL_JOB_CMD", "site-submit {{ TAKLER_JOB }}")
         visit(server, flow, budget)
         assert check(server, path).reason == "registered"
         assert pool.value == 1

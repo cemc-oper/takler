@@ -93,7 +93,7 @@ def test_timeout_of_external_submit_preserves_attempt_and_limit(tmp_path, monkey
         task = flow.add_task(ShellScriptTask("t"))
         task.add_in_limit("slots", "/f")
         monkeypatch.setattr(task, "create_job_script", lambda: "external submit")
-        monkeypatch.setattr(task, "_uses_orvix", lambda: True)
+        flow.add_parameter("TAKLER_SHELL_JOB_CMD", "site-submit {{ TAKLER_JOB }}")
         flow.begin()
         assert task.run()
         attempt = task.attempt_id
@@ -125,9 +125,9 @@ def test_queue_wait_timeout_is_definite_nonstart(tmp_path, monkeypatch):
         flow.add_parameter("TAKLER_HOME", str(tmp_path))
         first = flow.add_task(ShellScriptTask("first"))
         second = flow.add_task(ShellScriptTask("second"))
+        flow.add_parameter("TAKLER_SHELL_JOB_CMD", "site-submit {{ TAKLER_JOB }}")
         for task in (first, second):
             monkeypatch.setattr(task, "create_job_script", lambda: "external submit")
-            monkeypatch.setattr(task, "_uses_orvix", lambda: True)
         flow.begin()
         assert first.run()
         assert second.run()
@@ -161,9 +161,9 @@ def test_halt_discards_queued_start_but_keeps_running_wrapper(tmp_path, monkeypa
         flow.add_parameter("TAKLER_HOME", str(tmp_path))
         first = flow.add_task(ShellScriptTask("first"))
         second = flow.add_task(ShellScriptTask("second"))
+        flow.add_parameter("TAKLER_SHELL_JOB_CMD", "site-submit {{ TAKLER_JOB }}")
         for task in (first, second):
             monkeypatch.setattr(task, "create_job_script", lambda: "external submit")
-            monkeypatch.setattr(task, "_uses_orvix", lambda: True)
         flow.begin()
         assert first.run()
         await started.wait()

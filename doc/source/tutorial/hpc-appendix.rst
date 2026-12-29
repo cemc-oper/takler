@@ -77,23 +77,25 @@ PyPI 上传步骤仅处理主 wheel 和源码包，目标机还需取得匹配�
 作业调度系统集成
 --------------------
 
-takler 已面向 HPC 共享文件系统使用，HPC 调度系统交互由 orvix 承担。
-takler 负责依赖调度、job 脚本生成及 child 状态回报；orvix 负责向目标调度器
-提交作业。``ShellRunner.spawn()`` 在服务节点执行提交命令，并不意味着
-计算作业只能在该节点运行。
+takler 负责依赖调度、job 脚本生成及 child 状态回报。
+``ShellRunner.spawn()`` 在服务节点执行一次提交命令。默认直接执行 job 文件。
+部署在 Slurm 环境时，可在 Flow 上配置 ``sbatch``，例如
 
-默认 ``TAKLER_SHELL_JOB_CMD`` 直接执行 job 文件；HPC 部署可以将其配置为
-orvix 提交命令，例如已配置 Slurm 资源指令的脚本可使用：
+.. code-block:: python
+
+   flow.add_parameter("TAKLER_SHELL_JOB_CMD", "sbatch {{ TAKLER_JOB | shquote }}")
+
+使用 orvix 的站点可以把同一个参数设为下面的命令。每次尝试只选一种命令。
 
 .. code-block:: python
 
    flow.add_parameter(
        "TAKLER_SHELL_JOB_CMD",
-       'orvix submit --scheduler slurm "{{ TAKLER_JOB }}"',
+       "orvix submit --scheduler slurm {{ TAKLER_JOB | shquote }}",
    )
 
-orvix 必须安装在服务账户的 PATH 中，脚本需包含部署所需的 ``#ORVIX``
-资源指令；队列、账户和资源配置由站点决定。计算节点需能访问脚本及客户端，
+将选用的命令安装在服务账户的 PATH 中。按站点要求配置脚本的解释器、
+队列、账户和资源指令。计算节点需能访问脚本及客户端，
 并能向 takler 回报 init/complete/abort。提交命令退出成功不等于计算作业完成。
 本教程不连接真实 HPC 队列进行验收。
 使用上述 ``orvix submit`` 命令时，takler 在当前运行信息中记录预计的
