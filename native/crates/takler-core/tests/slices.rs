@@ -154,6 +154,65 @@ fn a_full_host_queue_skips_preparation_but_advances_the_cursor() {
 }
 
 #[test]
+fn executor_capacity_never_bypasses_dependencies_or_spends_a_ticket() {
+    let mut doc: takler_core::Definition = serde_json::from_value(json!({
+        "kind":"takler.definition","schema_version":1,
+        "root":{"type_id":"takler.bunch","name":"","flows":[
+            {"type_id":"takler.flow","name":"f","limits":[{"name":"slot","limit":1}],
+             "children":[
+                {"type_id":"takler.task","name":"wait"},
+                {"type_id":"takler.task","name":"extension","in_limits":[{"limit_name":"slot"}]},
+                {"type_id":"takler.shell","name":"shell","in_limits":[{"limit_name":"slot"}]}
+            ]}
+        ]}
+    }))
+    .unwrap();
+    doc.root.flows[0].children[1]
+        .register("demo.worker".into(), vec![])
+        .unwrap();
+    let mut engine = Engine::new(doc).unwrap();
+    engine.begin().unwrap();
+    engine.control("/f/wait", Control::Suspend).unwrap();
+    let mut cursor = engine.flow_cursor("/f").unwrap();
+    let (step, key) = engine
+        .visit_with_capacity(
+            &mut cursor,
+            3,
+            |_| false,
+            |spec| {
+                assert_eq!(spec.extension.as_ref().unwrap().type_id, "demo.worker");
+                false
+            },
+        )
+        .unwrap();
+    assert_eq!(step.visited, 2);
+    assert!(matches!(step.action, Slice::Yield));
+    assert_eq!(engine.lookup(key.unwrap()).unwrap().path(), "/f/extension");
+    assert!(!engine.preparing());
+    assert_eq!(engine.usage("/f", "slot").unwrap().0, 0);
+
+    let Slice::Submit(ticket) = engine.visit(&mut cursor, 1).unwrap().action else {
+        panic!()
+    };
+    assert_eq!(ticket.path, "/f/shell");
+    assert_eq!(ticket.attempt, 1);
+    engine.authorize(&ticket).unwrap();
+    engine.settle(&ticket, Outcome::Submitted).unwrap();
+    let mut cursor = engine.flow_cursor("/f").unwrap();
+    let (step, key) = engine
+        .visit_with_capacity(
+            &mut cursor,
+            3,
+            |_| false,
+            |_| panic!("a Limit holder already occupies the slot"),
+        )
+        .unwrap();
+    assert!(matches!(step.action, Slice::Done));
+    assert!(key.is_none());
+    assert_eq!(engine.node("/f/extension").unwrap().execution().try_no, 0);
+}
+
+#[test]
 fn resuming_after_ancestor_suspension_skips_only_that_subtree() {
     let mut e = Engine::new(
         serde_json::from_value(json!({

@@ -139,6 +139,22 @@ impl Engine {
         delegated: impl Fn(crate::NodeKey) -> bool,
         shell_available: bool,
     ) -> Result<(Progress, Option<crate::NodeKey>), Error> {
+        self.visit_with_capacity(cursor, budget, delegated, |spec| {
+            shell_available || spec.type_id != Kind::Shell
+        })
+    }
+
+    /// Consult the host's local capacity only after normal admission. A
+    /// saturated executor yields the ready key and advances the cursor without
+    /// spending an attempt number or holding a resource. The host must arrange
+    /// a fresh check when capacity returns. Never block or run a task here.
+    pub fn visit_with_capacity(
+        &mut self,
+        cursor: &mut Cursor,
+        budget: usize,
+        delegated: impl Fn(crate::NodeKey) -> bool,
+        available: impl Fn(&crate::Spec) -> bool,
+    ) -> Result<(Progress, Option<crate::NodeKey>), Error> {
         self.require_slice(budget)?;
         if cursor.instance != self.instance {
             return Err(Error::State("foreign cursor"));
@@ -197,7 +213,7 @@ impl Engine {
                 id + 1
             };
             if decision == crate::Decision::Submit {
-                if !shell_available && self.nodes[current].kind() == Kind::Shell {
+                if !available(&self.nodes[current].spec) {
                     host = Some(self.key_at(current));
                     action = Slice::Yield;
                 } else {
