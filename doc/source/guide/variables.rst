@@ -165,6 +165,9 @@ shell 任务识别的 user 变量
     * - ``TAKLER_SHELL_JOB_CMD``
       - 作业提交命令模板，默认
         ``{{TAKLER_JOB}} 1> {{TAKLER_JOBOUT}} 2>&1``
+    * - ``TAKLER_JOB_INFO_SUFFIX``
+      - 可选的附属文件后缀。显式指定 ``.info.yaml`` 时，
+        当前尝试记录 ``<TAKLER_JOB>.info.yaml`` 供核查
     * - ``TAKLER_SHELL_KILL_CMD``
       - 终止作业的命令模板，默认 ``kill -15 {{TAKLER_RID}}``
 

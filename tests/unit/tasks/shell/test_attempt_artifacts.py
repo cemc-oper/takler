@@ -118,17 +118,39 @@ def test_callback_checks_attempt_and_generation(shell_flow):
     assert task.state.node_status is NodeStatus.submitted
 
 
-def test_orvix_sidecar_and_uncertain_submit_no_resubmission(shell_flow):
+@pytest.mark.parametrize("suffix", [".info.yaml", ".receipt-2.json"])
+def test_explicit_sidecar_and_uncertain_submit_no_resubmission(shell_flow, suffix):
     _, flow, task, calls = shell_flow
-    flow.add_parameter("TAKLER_SHELL_JOB_CMD", 'orvix submit "{{ TAKLER_JOB }}"')
+    flow.add_parameter("TAKLER_SHELL_JOB_CMD", 'wrapper "{{ TAKLER_JOB }}"')
+    flow.add_parameter("TAKLER_JOB_INFO_SUFFIX", suffix)
     assert task.run()
-    assert task.orvix_info_path == task.job_path + ".info.yaml"
+    assert task.orvix_info_path == task.job_path + suffix
     assert len(calls) == 1
     calls[0]["on_failure"](RuntimeError("submit returned nonzero"))
     assert task.state.node_status is NodeStatus.submitted
     assert task.aborted_reason is None
     assert "submit returned nonzero" in task.submission_unknown_reason
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("suffix", ["../bad", ".bad/file", "no-dot", "", 17])
+def test_invalid_sidecar_suffix_prevents_render_and_launch(shell_flow, suffix):
+    _, flow, task, calls = shell_flow
+    flow.add_parameter("TAKLER_JOB_INFO_SUFFIX", suffix)
+    assert not task.run()
+    assert task.state.node_status is NodeStatus.aborted
+    assert "TAKLER_JOB_INFO_SUFFIX" in task.aborted_reason
+    assert not task.job_path and not calls
+
+
+def test_configured_sidecar_collisions_are_rejected_before_launch(shell_flow, tmp_path):
+    _, flow, task, calls = shell_flow
+    flow.add_parameter("TAKLER_JOB_INFO_SUFFIX", ".receipt")
+    flow.add_parameter("TAKLER_JOB", str(tmp_path / "{attempt_id}"))
+    flow.add_parameter("TAKLER_JOBOUT", str(tmp_path / "{attempt_id}.receipt"))
+    assert not task.run()
+    assert "conflict" in task.aborted_reason
+    assert not task.job_path and not calls
 
 
 def test_halted_does_not_allocate_or_write(shell_flow, tmp_path):

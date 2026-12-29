@@ -11,6 +11,9 @@ from takler.tasks.shell import ShellScriptTask, shell_runner
 def submission(monkeypatch):
     bunch = Bunch()
     flow = bunch.add_flow("f")
+    flow.add_parameter(
+        "TAKLER_SHELL_JOB_CMD", "site-wrapper {{ TAKLER_JOB | shquote }}"
+    )
     limit = flow.add_limit("pool", 1)
     job = flow.add_task(ShellScriptTask("job"))
     job.add_in_limit("pool")
@@ -22,8 +25,7 @@ def submission(monkeypatch):
         pending.append(callbacks)
 
     monkeypatch.setattr(shell_runner.ShellRunner, "spawn", queue)
-    monkeypatch.setattr(job, "create_job_script", lambda: "orvix submit")
-    monkeypatch.setattr(job, "_uses_orvix", lambda: True)
+    monkeypatch.setattr(job, "create_job_script", lambda: "site-wrapper job")
     assert job.run()
     assert limit.value == 1
     return scheduler, job, limit, pending

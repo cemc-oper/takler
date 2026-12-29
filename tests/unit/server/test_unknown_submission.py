@@ -58,21 +58,19 @@ def _unknown(tmp_path, *, with_limit=True):
 
 
 @pytest.mark.parametrize(
-    ("command", "info"),
+    "command",
     [
-        ("sbatch {{ TAKLER_JOB | shquote }}", False),
-        ("site-wrapper {{ TAKLER_JOB | shquote }}", False),
-        ("env MODE=local orvix submit {{ TAKLER_JOB | shquote }}", False),
-        ("/opt/bin/orvix submit {{ TAKLER_JOB | shquote }}", True),
-        ("sh {{ TAKLER_JOB | shquote }}", False),
+        "sbatch {{ TAKLER_JOB | shquote }}",
+        "site-wrapper {{ TAKLER_JOB | shquote }}",
+        "env MODE=local orvix submit {{ TAKLER_JOB | shquote }}",
+        "/opt/bin/orvix submit {{ TAKLER_JOB | shquote }}",
+        "sh {{ TAKLER_JOB | shquote }}",
     ],
 )
-def test_custom_command_failure_is_independent_of_artifact_hints(
-    tmp_path, command, info
-):
+def test_custom_command_failure_is_independent_of_artifact_hints(tmp_path, command):
     bunch, flow, task, limit, callbacks = _submitted(tmp_path, command=command)
     attempt = task.attempt_id
-    assert bool(task.orvix_info_path) is info
+    assert task.orvix_info_path is None
     # Later configuration changes cannot reclassify a command already issued.
     del flow.user_parameters["TAKLER_SHELL_JOB_CMD"]
     callbacks["on_failure"](TimeoutError("reply lost"))

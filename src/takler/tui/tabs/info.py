@@ -125,7 +125,7 @@ class InfoTab(VerticalScroll):
                 ("Submission result", node.submission_unknown_reason),
                 ("Job script", node.job_path),
                 ("Job output", node.jobout_path),
-                ("orvix info", node.orvix_info_path),
+                ("job info", node.orvix_info_path),
                 ("Script path", node.script_path),
             ):
                 if value is not None:

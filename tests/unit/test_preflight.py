@@ -480,6 +480,21 @@ def test_invalid_path_types_and_unsafe_components(tmp_path):
     assert inspect(tmp_path, flow).problems[0].field == "TAKLER_INCLUDE"
 
 
+def test_companion_file_is_explicit_and_shares_runtime_collision_rules(tmp_path):
+    flow, task = workflow(tmp_path)
+    task.add_parameter(
+        "TAKLER_SHELL_JOB_CMD", "orvix submit {{ TAKLER_JOB | shquote }}"
+    )
+    task.add_parameter("TAKLER_JOB", "{attempt_id}")
+    task.add_parameter("TAKLER_JOBOUT", "{attempt_id}.info.yaml")
+    assert not inspect(tmp_path, flow).problems
+    task.add_parameter("TAKLER_JOB_INFO_SUFFIX", ".info.yaml")
+    assert inspect(tmp_path, flow).problems[0].code == "artifact_collision"
+    task.add_parameter("TAKLER_JOB_INFO_SUFFIX", ".metadata/secret")
+    report = inspect(tmp_path, flow).problems[0]
+    assert (report.field, report.code) == ("TAKLER_JOB_INFO_SUFFIX", "invalid_override")
+
+
 def test_missing_and_blank_values_rejected(tmp_path):
     flow, task = workflow(tmp_path)
     task.add_parameter(Parameter("MESSAGE", None))

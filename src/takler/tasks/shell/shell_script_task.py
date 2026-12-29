@@ -1,6 +1,6 @@
+import re
 import stat
 from functools import partial
-import shlex
 from typing import Union, Optional, Dict
 from pathlib import Path
 
@@ -26,6 +26,7 @@ from .constant import (
     TAKLER_SCRIPT,
     TAKLER_JOB,
     TAKLER_JOBOUT,
+    TAKLER_JOB_INFO_SUFFIX,
     TAKLER_SHELL_JOB_CMD,
     JOB_SCRIPT_EXTENSION,
 )
@@ -347,11 +348,8 @@ class ShellScriptTask(Task):
 
         job = resolve(TAKLER_JOB, defaults[0])
         jobout = resolve(TAKLER_JOBOUT, defaults[1])
-        info = (
-            job.with_name(job.name + ".info.yaml")
-            if self._expects_orvix_info()
-            else None
-        )
+        info_suffix = self._job_info_suffix()
+        info = job.with_name(job.name + info_suffix) if info_suffix else None
         paths = {job, jobout}
         if info is not None:
             paths.add(info)
@@ -378,16 +376,17 @@ class ShellScriptTask(Task):
         bunch = self.get_bunch()
         return None if bunch is None else bunch.find_user_parameter(name)
 
-    def _expects_orvix_info(self) -> bool:
-        """Predict a sidecar path only. This is not submission evidence."""
-        param = self.find_parent_parameter(TAKLER_SHELL_JOB_CMD)
-        if param is None or not isinstance(param.value, str):
-            return False
-        try:
-            args = shlex.split(param.value)
-        except ValueError:
-            return False
-        return len(args) >= 2 and Path(args[0]).name == "orvix" and args[1] == "submit"
+    def _job_info_suffix(self) -> str | None:
+        """The operator may declare a companion file for any command."""
+        param = self._artifact_override(TAKLER_JOB_INFO_SUFFIX)
+        if param is None:
+            return None
+        value = param.value
+        if not isinstance(value, str) or not re.fullmatch(
+            r"\.[A-Za-z0-9][A-Za-z0-9._-]*", value
+        ):
+            raise ValueError(f"invalid {TAKLER_JOB_INFO_SUFFIX}")
+        return value
 
     def on_job_failure(self, exc: BaseException, result_unknown: bool = False) -> None:
         """

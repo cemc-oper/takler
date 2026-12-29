@@ -74,6 +74,7 @@ def _definition(tmp_path, client, preinit_first=False):
     engine = WorkflowEngine(TaklerBackend())
     suite = engine.Suite("paired")
     suite.add_variable("TAKLER_HOME", str(tmp_path / "jobs with spaces"))
+    suite.add_variable("TAKLER_JOB_INFO_SUFFIX", ".info.yaml")
     suite.add_limit("slots", 1)
     suite.add_repeat_date("DAY", 20261011, 20261011)
     scripts = tmp_path / "source scripts"

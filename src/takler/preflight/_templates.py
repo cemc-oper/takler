@@ -19,6 +19,7 @@ from takler.tasks.shell.constant import (
     TAKLER_INCLUDE,
     TAKLER_JOB,
     TAKLER_JOBOUT,
+    TAKLER_JOB_INFO_SUFFIX,
     TAKLER_SCRIPT,
     TAKLER_SHELL_JOB_CMD,
 )
@@ -181,7 +182,12 @@ def _artifacts(task, home, findings):
         # Lexical only. Do not stat or resolve hypothetical output directories.
         paths[name] = os.path.abspath(value)
     job, output = paths[TAKLER_JOB], paths[TAKLER_JOBOUT]
-    if job == output or (task._expects_orvix_info() and output == job + ".info.yaml"):
+    try:
+        suffix = task._job_info_suffix()
+    except ValueError:
+        findings.add(task.node_path, TAKLER_JOB_INFO_SUFFIX, Issue("invalid_override"))
+        return None
+    if job == output or (suffix and output == job + suffix):
         findings.add(task.node_path, TAKLER_JOBOUT, Issue("artifact_collision"))
         return None
     return paths
