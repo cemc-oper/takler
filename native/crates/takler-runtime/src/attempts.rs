@@ -1,0 +1,377 @@
+//! Attempt ownership and executor slots are separate from business Limits.
+//! A shell command and its child can finish in either order.
+
+use crate::Dispatch;
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{BufReader, Read};
+use takler_core::{
+    AttemptDetails, ChildCredential, ChildIdentity, ChildMessage, Engine, Error, JobPassword, Kind,
+    Outcome, Report, Spec, Status, Ticket, Update,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Python,
+    Shell,
+}
+
+impl Channel {
+    fn for_task(spec: &Spec) -> Option<Self> {
+        match spec.type_id {
+            Kind::Shell => Some(Self::Shell),
+            Kind::Task if spec.extension.is_some() => Some(Self::Python),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Stage {
+    Reserved,
+    Running,
+    Submitted,
+    Uncertain,
+    ChildFinished,
+}
+
+/// This internal notice conveys no permission to run or report a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Notice {
+    pub scope: takler_core::NodeKey,
+    pub channel: Channel,
+    pub attempt: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Grant {
+    pub ticket: Ticket,
+    pub generation: String,
+    pub attempt_id: String,
+    pub password: JobPassword,
+}
+
+#[derive(Debug)]
+struct Entry {
+    grant: Grant,
+    channel: Channel,
+    stage: Stage,
+    cancelled: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum CommandExit {
+    NotStarted,
+    Success,
+    Unknown,
+}
+
+pub struct Attempts {
+    instance: String,
+    entropy: BufReader<File>,
+    free: [usize; 2],
+    inflight: BTreeMap<u64, Entry>,
+    staged: Vec<Notice>,
+}
+
+fn secret(source: &mut impl Read) -> Result<String, Error> {
+    let mut random = [0u8; 32];
+    source
+        .read_exact(&mut random)
+        .map_err(|_| Error::State("no OS entropy"))?;
+    Ok(random.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+impl Attempts {
+    pub fn new(python: usize, shell: usize) -> Result<Self, Error> {
+        if python > 64 || shell > 64 {
+            return Err(Error::State("executor size exceeds 64"));
+        }
+        let mut entropy =
+            BufReader::new(File::open("/dev/urandom").map_err(|_| Error::State("no OS entropy"))?);
+        Ok(Self {
+            instance: secret(&mut entropy)?,
+            entropy,
+            free: [python, shell],
+            inflight: BTreeMap::new(),
+            staged: Vec::new(),
+        })
+    }
+
+    pub fn instance(&self) -> &str {
+        &self.instance
+    }
+
+    /// Only publish these after the engine transaction commits.
+    pub fn take_staged(&mut self) -> Vec<Notice> {
+        std::mem::take(&mut self.staged)
+    }
+
+    pub fn free(&self, channel: Channel) -> usize {
+        self.free[channel as usize]
+    }
+
+    pub fn active(&self) -> impl Iterator<Item = (&Ticket, Channel, Stage)> {
+        self.inflight
+            .values()
+            .map(|e| (&e.grant.ticket, e.channel, e.stage))
+    }
+
+    pub fn request_cancel(&mut self, attempt: u64) -> Result<(), Error> {
+        let entry = self
+            .inflight
+            .get_mut(&attempt)
+            .ok_or(Error::AttemptMismatch)?;
+        if entry.stage == Stage::ChildFinished {
+            return Err(Error::AttemptMismatch);
+        }
+        entry.cancelled = true;
+        Ok(())
+    }
+
+    pub fn cancelled(&self, attempt: u64) -> bool {
+        self.inflight.get(&attempt).is_none_or(|e| e.cancelled)
+    }
+
+    /// The worker must obtain this single-use grant immediately before
+    /// invoking user code or spawning a command. An unstarted pause is
+    /// reversible. An unstarted cancellation has a definite terminal result.
+    pub fn launch(&mut self, engine: &mut Engine, notice: Notice) -> Result<Option<Grant>, Error> {
+        let entry = self
+            .inflight
+            .get_mut(&notice.attempt)
+            .ok_or(Error::AttemptMismatch)?;
+        if entry.stage != Stage::Reserved
+            || entry.channel != notice.channel
+            || notice.scope != engine.bunch_key()
+        {
+            return Err(Error::AttemptMismatch);
+        }
+        let t = &entry.grant.ticket;
+        let node = engine.node(&t.path)?;
+        if node.generation() != t.generation
+            || node.execution().attempt != Some(t.attempt)
+            || node
+                .execution()
+                .details
+                .as_ref()
+                .and_then(|d| d.attempt_id.as_ref())
+                != Some(&entry.grant.attempt_id)
+            || node.status() != Status::Submitted
+        {
+            return Err(Error::AttemptMismatch);
+        }
+        let mut next = Some(node);
+        let mut suspended = false;
+        while let Some(n) = next {
+            suspended |= n.suspended();
+            next = engine.parent(n.path())?;
+        }
+        if entry.cancelled || suspended || !engine.can_start(t) {
+            if entry.cancelled {
+                engine.report(
+                    &t.path,
+                    t.attempt,
+                    Report::Abort {
+                        reason: "cancelled before start".into(),
+                    },
+                )?;
+            } else {
+                engine.requeue(&t.path)?;
+            }
+            self.free[entry.channel as usize] += 1;
+            self.inflight.remove(&notice.attempt);
+            return Ok(None);
+        }
+        if entry.channel == Channel::Python {
+            engine.report(
+                &t.path,
+                t.attempt,
+                Report::Init {
+                    task_id: entry.grant.attempt_id.clone(),
+                },
+            )?;
+        }
+        entry.stage = Stage::Running;
+        Ok(Some(entry.grant.clone()))
+    }
+
+    /// Authenticating a child never grants command or control authority.
+    pub fn report(
+        &mut self,
+        engine: &mut Engine,
+        id: u64,
+        password: &JobPassword,
+        report: Report,
+    ) -> Result<(), Error> {
+        let entry = self.inflight.get_mut(&id).ok_or(Error::AttemptMismatch)?;
+        if matches!(entry.stage, Stage::Reserved | Stage::ChildFinished) {
+            return Err(Error::AttemptMismatch);
+        }
+        let terminal = !matches!(report, Report::Init { .. });
+        engine.apply_child(
+            entry.identity(engine, password)?,
+            ChildMessage::Report { report, when: None },
+        )?;
+        if terminal {
+            if entry.channel == Channel::Shell && entry.stage == Stage::Running {
+                // The process still occupies a local slot. Its eventual exit
+                // cannot overwrite this child's result or release a second Limit.
+                entry.stage = Stage::ChildFinished;
+            } else {
+                if entry.channel == Channel::Python && entry.stage == Stage::Running {
+                    self.free[Channel::Python as usize] += 1;
+                }
+                self.inflight.remove(&id);
+            }
+        } else if entry.stage == Stage::Uncertain && entry.channel == Channel::Shell {
+            entry.stage = Stage::Submitted;
+        }
+        Ok(())
+    }
+
+    pub fn update(
+        &self,
+        engine: &mut Engine,
+        id: u64,
+        password: &JobPassword,
+        update: Update<'_>,
+    ) -> Result<(), Error> {
+        let entry = self.inflight.get(&id).ok_or(Error::AttemptMismatch)?;
+        if matches!(entry.stage, Stage::Reserved | Stage::ChildFinished) {
+            return Err(Error::AttemptMismatch);
+        }
+        let identity = entry.identity(engine, password)?;
+        let target = identity.task;
+        engine.apply_child(
+            identity,
+            ChildMessage::Attribute {
+                target,
+                value: update,
+            },
+        )
+    }
+
+    /// The local slot belongs to the command until it exits. Only a proven
+    /// pre-spawn error may release the business Limit without a child result.
+    pub fn command_exit(
+        &mut self,
+        engine: &mut Engine,
+        notice: Notice,
+        exit: CommandExit,
+    ) -> Result<(), Error> {
+        if notice.scope != engine.bunch_key() || notice.channel != Channel::Shell {
+            return Err(Error::AttemptMismatch);
+        }
+        let id = notice.attempt;
+        let entry = self.inflight.get_mut(&id).ok_or(Error::AttemptMismatch)?;
+        if entry.channel != Channel::Shell
+            || !matches!(entry.stage, Stage::Running | Stage::ChildFinished)
+        {
+            return Err(Error::AttemptMismatch);
+        }
+        if entry.stage == Stage::ChildFinished {
+            self.inflight.remove(&id);
+        } else {
+            let t = &entry.grant.ticket;
+            match exit {
+                CommandExit::Success => entry.stage = Stage::Submitted,
+                CommandExit::NotStarted
+                    if engine.submission_failure(t, false, "command not started".into())? =>
+                {
+                    self.inflight.remove(&id);
+                }
+                CommandExit::Unknown
+                    if engine.submission_failure(
+                        t,
+                        true,
+                        "submission outcome unknown".into(),
+                    )? =>
+                {
+                    entry.stage = Stage::Uncertain;
+                }
+                // An earlier Init already proves the handoff.
+                _ => entry.stage = Stage::Submitted,
+            }
+        }
+        self.free[Channel::Shell as usize] += 1;
+        Ok(())
+    }
+}
+
+impl Entry {
+    fn identity<'a>(
+        &'a self,
+        engine: &Engine,
+        password: &'a JobPassword,
+    ) -> Result<ChildIdentity<'a>, Error> {
+        Ok(ChildIdentity {
+            task: engine.key(&self.grant.ticket.path)?,
+            generation: &self.grant.generation,
+            attempt_id: &self.grant.attempt_id,
+            credential: ChildCredential::Password(password),
+        })
+    }
+}
+
+impl Dispatch for Attempts {
+    fn available(&self, task: &Spec) -> bool {
+        Channel::for_task(task).is_none_or(|lane| self.free(lane) > 0)
+    }
+
+    fn stage(&mut self, engine: &mut Engine, ticket: Ticket) -> Result<(), Error> {
+        let spec = engine.node(&ticket.path)?.attributes();
+        let Some(channel) = Channel::for_task(spec) else {
+            engine.authorize(&ticket)?;
+            return engine.settle(&ticket, Outcome::Inline("inline".into()));
+        };
+        let result = (|| {
+            if self.free(channel) == 0 {
+                return Err(Error::State("executor full"));
+            }
+            let generation = format!("{}-{}", self.instance, ticket.generation);
+            let attempt_id = format!("{}-{}", self.instance, ticket.attempt);
+            let password = JobPassword::new(secret(&mut self.entropy)?);
+            engine.prepare_identity(
+                &ticket,
+                &generation,
+                AttemptDetails {
+                    attempt_id: Some(attempt_id.clone()),
+                    password: Some(password.clone()),
+                    ..Default::default()
+                },
+            )?;
+            Ok((generation, attempt_id, password))
+        })();
+        let (generation, attempt_id, password) = match result {
+            Ok(v) => v,
+            Err(e) => {
+                engine.cancel_preparation(&ticket)?;
+                return Err(e);
+            }
+        };
+        engine.authorize(&ticket)?;
+        engine.settle(&ticket, Outcome::Submitted)?;
+        self.free[channel as usize] -= 1;
+        self.staged.push(Notice {
+            scope: engine.bunch_key(),
+            channel,
+            attempt: ticket.attempt,
+        });
+        self.inflight.insert(
+            ticket.attempt,
+            Entry {
+                grant: Grant {
+                    ticket,
+                    generation,
+                    attempt_id,
+                    password,
+                },
+                channel,
+                stage: Stage::Reserved,
+                cancelled: false,
+            },
+        );
+        Ok(())
+    }
+}
