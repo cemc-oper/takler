@@ -154,6 +154,58 @@ def test_configured_sidecar_collisions_are_rejected_before_launch(shell_flow, tm
     assert not task.job_path and not calls
 
 
+@pytest.mark.parametrize("alias", ["job", "out", "other"])
+def test_sidecar_cannot_point_to_a_current_artifact(
+    shell_flow, tmp_path, monkeypatch, alias
+):
+    from uuid import UUID
+
+    from takler.core import task_node
+
+    _, flow, task, calls = shell_flow
+    attempt = UUID(int=19)
+    monkeypatch.setattr(task_node, "uuid4", lambda: attempt)
+    flow.add_parameter("TAKLER_JOB_INFO_SUFFIX", ".receipt")
+    flow.add_parameter("TAKLER_JOB", str(tmp_path / "{attempt_id}.job"))
+    flow.add_parameter("TAKLER_JOBOUT", str(tmp_path / "{attempt_id}.out"))
+    target = tmp_path / f"{attempt}.{alias}"
+    if alias == "other":
+        existing = flow.add_task(ShellScriptTask("original", task.script_path))
+        existing.job_path = str(target)
+    target.write_text("keep the original")
+    (tmp_path / f"{attempt}.job.receipt").symlink_to(target)
+    assert not task.run()
+    assert "conflict" in task.aborted_reason
+    assert not task.job_path and not calls
+    assert target.read_text() == "keep the original"
+
+
+def test_nonconflicting_sidecar_alias_retains_the_configured_name(
+    shell_flow, tmp_path, monkeypatch
+):
+    from uuid import UUID
+
+    from takler.core import task_node
+
+    bunch, flow, task, calls = shell_flow
+    attempt = UUID(int=20)
+    monkeypatch.setattr(task_node, "uuid4", lambda: attempt)
+    flow.add_parameter("TAKLER_JOB_INFO_SUFFIX", ".receipt")
+    flow.add_parameter("TAKLER_JOB", str(tmp_path / "{attempt_id}.job"))
+    sidecar = tmp_path / f"{attempt}.job.receipt"
+    first, second = tmp_path / "first", tmp_path / "second"
+    sidecar.symlink_to(first)
+    assert task.run() and len(calls) == 1
+    assert task.orvix_info_path == str(sidecar)
+    probe = ShellScriptTask("probe", task.script_path)
+    index = bunch._artifact_path_index
+    assert index.conflicts(probe, {first})
+    sidecar.unlink()
+    sidecar.symlink_to(second)
+    assert not index.conflicts(probe, {first})
+    assert index.conflicts(probe, {second})
+
+
 def test_halted_does_not_allocate_or_write(shell_flow, tmp_path):
     bunch, _, task, calls = shell_flow
     bunch.server_state = ServerState(

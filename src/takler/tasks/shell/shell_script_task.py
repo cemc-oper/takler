@@ -352,7 +352,9 @@ class ShellScriptTask(Task):
         info = job.with_name(job.name + info_suffix) if info_suffix else None
         paths = {job, jobout}
         if info is not None:
-            paths.add(info)
+            # Check the destination, but retain the configured name so a
+            # later change of the link is visible to ArtifactPathIndex.
+            paths.add(info.resolve())
         if len(paths) != (3 if info is not None else 2):
             raise ValueError("job artifact paths conflict")
         bunch = self.get_bunch()
