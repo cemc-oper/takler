@@ -37,6 +37,7 @@
    :maxdepth: 2
 
    concepts
+   embedded
    node-status
    defining-flows
    trigger-expression

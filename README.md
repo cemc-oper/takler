@@ -45,6 +45,21 @@ uv run --no-sync takler-client-py ping --host 127.0.0.1
 Stop the server with `Ctrl+C`, then define and run your first workflow in the
 [getting-started tutorial](https://takler.readthedocs.io/zh-cn/latest/tutorial/getting-started/index.html).
 
+### Try the embedded Python API
+
+The experimental Linux runtime supports in-process Python functions, task
+classes, coroutines and shell jobs. The [same example](doc/examples/embedded/workflow.py)
+runs directly or loads into an empty Rust listener on loopback.
+
+```bash
+uv run --locked --all-groups python doc/examples/embedded/workflow.py
+uv run --locked --all-groups python doc/examples/embedded/workflow.py --empty
+uv run --locked --all-groups takler-server --empty
+```
+
+See the [Python API guide](doc/source/guide/embedded.rst) for registration,
+job reports, cancellation and the current limits of this service.
+
 ## Choose a wheel installation
 
 | Install | Use |
