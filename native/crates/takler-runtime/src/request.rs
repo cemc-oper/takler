@@ -21,6 +21,18 @@ pub enum Request {
     Inspect {
         path: String,
     },
+    OpenSnapshot {
+        scope: Option<Handle>,
+        ttl_ms: u64,
+    },
+    SnapshotPage {
+        token: String,
+        start: usize,
+        limit: usize,
+    },
+    CloseSnapshot {
+        token: String,
+    },
     Load {
         document: Box<Document>,
         #[serde(default)]
@@ -71,7 +83,12 @@ impl Request {
     pub(crate) fn is_read(&self) -> bool {
         matches!(
             self,
-            Self::Status {} | Self::Inspect { .. } | Self::Result { .. }
+            Self::Status {}
+                | Self::Inspect { .. }
+                | Self::Result { .. }
+                | Self::OpenSnapshot { .. }
+                | Self::SnapshotPage { .. }
+                | Self::CloseSnapshot { .. }
         )
     }
 }

@@ -353,6 +353,9 @@ impl Service {
             return Err(Error::State("recovery pending"));
         }
         let answer = match request {
+            OpenSnapshot { .. } | SnapshotPage { .. } | CloseSnapshot { .. } => {
+                return Err(Error::State("snapshot leases require the threaded runtime"));
+            }
             FinishRecovery {} => {
                 self.finish_recovery(local)?;
                 Value::Null

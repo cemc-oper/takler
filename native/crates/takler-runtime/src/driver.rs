@@ -2,6 +2,7 @@
 //! The owner thread has no interpreter dependency and never calls a worker.
 
 mod mailbox;
+mod views;
 use crate::{
     Channel, CommandExit, CommandReceipt, Implementation, MAX_PAYLOAD, Moment, Notice, Progress,
     Request, Service, Work,
@@ -39,6 +40,7 @@ enum Action {
 enum Answer {
     Data(Response),
     Work(Option<Box<Work>>),
+    Page(Arc<crate::Snapshot>, usize, usize),
 }
 
 struct Message {
@@ -77,6 +79,11 @@ impl Endpoint {
     fn call(&self, action: Action, permit: Option<Permit>) -> Result<Response, Error> {
         match self.exchange(action, permit)? {
             Answer::Data(data) => Ok(data),
+            // Materialize the bounded public page on the caller's thread.
+            Answer::Page(snapshot, start, limit) => Ok(Response {
+                epoch: snapshot.epoch(),
+                value: snapshot.page(start, limit)?,
+            }),
             Answer::Work(_) => Err(Error::State("unexpected work response")),
         }
     }
@@ -99,6 +106,21 @@ impl Endpoint {
             None
         };
         self.call(Action::Command(request, local, raw), Some(permit))
+    }
+
+    pub(crate) fn read_page(
+        &self,
+        key: &str,
+        start: usize,
+        limit: usize,
+    ) -> Result<Response, Error> {
+        let permit = self.mailbox.admit(key.len() + 128)?;
+        let request = Request::SnapshotPage {
+            token: key.to_owned(),
+            start,
+            limit,
+        };
+        self.call(Action::Command(request, false, None), Some(permit))
     }
 
     pub fn register(
@@ -127,7 +149,7 @@ impl Endpoint {
         };
         match self.exchange(Action::Launch(notice), None)? {
             Answer::Work(work) => Ok(work.map(|w| *w)),
-            Answer::Data(_) => Err(Error::State("unexpected launch response")),
+            _ => Err(Error::State("unexpected launch response")),
         }
     }
 
@@ -202,6 +224,7 @@ impl Runtime {
             .spawn(move || {
                 Driver {
                     service,
+                    views: views::Views::default(),
                     rx,
                     mailbox,
                     started: Instant::now(),
@@ -256,6 +279,7 @@ impl Drop for Runtime {
 
 struct Driver {
     service: Service,
+    views: views::Views,
     rx: Receiver<Message>,
     mailbox: Arc<Mailbox>,
     started: Instant,
@@ -298,6 +322,23 @@ impl Driver {
     fn handle(&mut self, action: Action) -> Result<Answer, Error> {
         let now = self.now();
         let value = match action {
+            Action::Command(Request::OpenSnapshot { scope, ttl_ms }, _, None) => {
+                self.views.open(&mut self.service, scope, ttl_ms)?
+            }
+            Action::Command(
+                Request::SnapshotPage {
+                    token,
+                    start,
+                    limit,
+                },
+                _,
+                None,
+            ) => {
+                return Ok(Answer::Page(self.views.page(&token)?, start, limit));
+            }
+            Action::Command(Request::CloseSnapshot { token }, _, None) => {
+                json!(self.views.release(&token))
+            }
             Action::Command(command, local, raw) => {
                 let status = matches!(command, Request::Status {});
                 let result = matches!(command, Request::Result { .. });
@@ -311,6 +352,7 @@ impl Driver {
                 }
                 if status {
                     value["queue"] = json!(self.mailbox.backlog());
+                    value["snapshots"] = self.views.status();
                     if let Some(log) = &self.history {
                         value["journal"] = log.status();
                     }
@@ -389,6 +431,7 @@ impl Driver {
     fn run(&mut self) {
         let mut minute = None;
         loop {
+            self.views.expire(Instant::now());
             let now = self.now();
             let due = self.service.next_due();
             if minute != Some(now.utc_seconds / 60) || due.is_some_and(|t| t <= now.elapsed_ms) {

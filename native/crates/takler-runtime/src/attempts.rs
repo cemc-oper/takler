@@ -99,7 +99,7 @@ pub struct Attempts {
     staged: Vec<Notice>,
 }
 
-fn secret(source: &mut impl Read) -> Result<String, Error> {
+pub(crate) fn secret(source: &mut impl Read) -> Result<String, Error> {
     let mut random = [0u8; 32];
     source
         .read_exact(&mut random)

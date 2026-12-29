@@ -35,6 +35,13 @@ struct Wait {
     timeout_ms: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Page {
+    start: usize,
+    limit: usize,
+}
+
 pub struct Listener {
     address: SocketAddr,
     stopping: Arc<AtomicBool>,
@@ -145,7 +152,7 @@ fn receive(
     let role = header[4];
     let max = match role {
         b'M' => MAX_FRAME,
-        b'W' => 128,
+        b'W' | b'V' => 128,
         b'C' => MAX_PAYLOAD + 4096,
         _ => return Err(INVALID),
     };
@@ -153,7 +160,7 @@ fn receive(
     if size == 0 || size > max {
         return Err(INVALID);
     }
-    if role != b'C' && !bool::from(given.ct_eq(token.expose().as_bytes())) {
+    if matches!(role, b'M' | b'W') && !bool::from(given.ct_eq(token.expose().as_bytes())) {
         // Discard the bounded frame without decoding it. Closing a socket
         // with unread input can reset the peer before it receives the error.
         let mut discard = [0_u8; 4096];
@@ -169,6 +176,15 @@ fn receive(
     read_frame(stream, &mut body, limit)?;
     match role {
         b'M' => client.control(&body, false),
+        b'V' => {
+            // A view key cannot select a scope, request another operation,
+            // release the manager's lease or authorize further captures.
+            let page: Page = serde_json::from_slice(&body).map_err(|_| INVALID)?;
+            let key = std::str::from_utf8(given).map_err(|_| DENIED)?;
+            client
+                .read_page(key, page.start, page.limit)
+                .map_err(|_| DENIED)
+        }
         b'W' => {
             let args: Wait = serde_json::from_slice(&body).map_err(|_| INVALID)?;
             let epoch = client.wait(args.epoch, Duration::from_millis(args.timeout_ms.min(250)))?;

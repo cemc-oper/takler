@@ -77,6 +77,46 @@ fn start(c: &Endpoint, channel: Channel) -> Value {
 }
 
 #[test]
+fn snapshot_tokens_are_never_journaled_or_reissued_on_recovery() {
+    let area = Area::new();
+    let service = Runtime::durable(1, 1, &area.0, false).unwrap();
+    let c = service.endpoint();
+    let capture = || {
+        op(
+            &c,
+            json!({"op":"open_snapshot","scope":null,"ttl_ms":60000}),
+        )
+    };
+    let key = capture()["token"].as_str().unwrap().to_owned();
+    let second = capture()["token"].as_str().unwrap().to_owned();
+    let page = json!({"op":"snapshot_page","token":key,"start":0,"limit":1});
+    assert_eq!(op(&c, page.clone())["rows"], json!([]));
+    assert_eq!(op(&c, json!({"op":"close_snapshot","token":second})), true);
+    service.close().unwrap();
+    for file in ["primary", "backup"] {
+        let contents = fs::read(area.0.join(file)).unwrap();
+        let text = String::from_utf8_lossy(&contents);
+        for item in [
+            &key[..],
+            &second[..],
+            "open_snapshot",
+            "snapshot_page",
+            "close_snapshot",
+        ] {
+            assert!(!text.contains(item));
+        }
+    }
+    let next = area.recover();
+    let client = next.endpoint();
+    assert!(client.request(&serde_json::to_vec(&page).unwrap()).is_err());
+    assert_eq!(
+        op(&client, json!({"op":"status"}))["snapshots"]["active"],
+        0
+    );
+    next.close().unwrap();
+}
+
+#[test]
 fn replay_only_reconstructs_the_original_permission_and_rejects_duplicate_starts() {
     let dir = Area::new();
     let first = Runtime::durable(1, 1, &dir.0, false).unwrap();

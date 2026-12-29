@@ -64,6 +64,50 @@ fn with_workers(n: usize) -> (Runtime, Endpoint) {
 }
 
 #[test]
+fn full_reader_capacity_allows_writes_and_readers_can_restart_after_release() {
+    let host = Runtime::start(0, 0).unwrap();
+    let c = host.endpoint();
+    let open = json!({"op":"open_snapshot","scope":null,"ttl_ms":60000});
+    let mut leases = vec![];
+    for _ in 0..4 {
+        leases.push(call(&c, open.clone()).value);
+    }
+    assert!(c.request(&serde_json::to_vec(&open).unwrap()).is_err());
+    let run = begin(&c, "burst", 520, false, 0);
+    wait(&c, &run, "complete");
+    for item in leases {
+        let page = call(
+            &c,
+            json!({"op":"snapshot_page","token":item["token"],"start":0,"limit":1}),
+        );
+        assert_eq!(page.value["rows"], json!([]));
+        assert_eq!(page.value["stamp"], item["stamp"]);
+        assert_eq!(
+            call(&c, json!({"op":"close_snapshot","token":item["token"]})).value,
+            true
+        );
+    }
+    let lease = call(&c, open).value;
+    let mut count = 0;
+    loop {
+        let response = call(
+            &c,
+            json!({"op":"snapshot_page","token":lease["token"],"start":count,"limit":256}),
+        );
+        assert_eq!(response.value["stamp"], lease["stamp"]);
+        let rows = response.value["rows"].as_array().unwrap();
+        assert!(rows.iter().all(|r| r["state"] == "complete"));
+        count += rows.len();
+        if response.value["next"].is_null() {
+            break;
+        }
+        assert_eq!(response.value["next"], count);
+    }
+    assert_eq!(count, 521);
+    host.close().unwrap();
+}
+
+#[test]
 fn an_occupied_worker_does_not_stop_the_clock_commands_or_another_flow() {
     let (host, c) = with_workers(1);
     let slow = begin(&c, "slow", 2, true, 0);
