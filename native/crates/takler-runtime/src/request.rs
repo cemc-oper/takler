@@ -39,6 +39,13 @@ pub enum Request {
     Cancel {
         run: Handle,
     },
+    Reconcile {
+        run: Handle,
+        attempt: u64,
+        attempt_id: String,
+        evidence: String,
+        outcome: Progress,
+    },
     Suspend {
         path: String,
     },

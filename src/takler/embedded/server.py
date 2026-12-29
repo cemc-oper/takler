@@ -19,6 +19,8 @@ from .definition import Flow, binding, encode
 from .executor import Workers
 from .shell import Shell
 
+_UNSET = object()
+
 
 def _binding():
     try:
@@ -151,6 +153,32 @@ class Server(Client):
         for impl in flow._bindings.values():
             self._register(impl)
         return self._load(flow._document(local=True), replace)
+
+    def reconcile(
+        self,
+        handle: Handle,
+        pending: dict,
+        *,
+        evidence: str,
+        result=_UNSET,
+        abort: str | None = None,
+    ):
+        """Resolve one uncertain attempt from independent evidence, without resubmitting it."""
+        if (abort is None) == (result is _UNSET):
+            raise ValueError("provide exactly one of result and abort")
+        outcome = (
+            {"kind": "complete", "result": result}
+            if abort is None
+            else {"kind": "abort", "reason": abort}
+        )
+        self._command(
+            "reconcile",
+            run=handle.document(),
+            attempt=pending["attempt"],
+            attempt_id=pending["attempt_id"],
+            evidence=evidence,
+            outcome=outcome,
+        )
 
     def close(self):
         """Close an idle service. An outstanding attempt leaves it available."""

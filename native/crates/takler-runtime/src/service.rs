@@ -39,6 +39,7 @@ struct Run {
     outputs: BTreeMap<String, Value>,
     output_bytes: usize,
     commands: BTreeMap<String, (u64, CommandReceipt)>,
+    reconciled: BTreeMap<String, (String, String)>,
 }
 
 #[derive(Default, Serialize)]
@@ -218,6 +219,7 @@ impl Service {
                 outputs: BTreeMap::new(),
                 output_bytes: 0,
                 commands: BTreeMap::new(),
+                reconciled: BTreeMap::new(),
             },
         );
         Ok(json!(handle))
@@ -250,6 +252,7 @@ impl Service {
         run.outputs.clear();
         run.output_bytes = 0;
         run.commands.clear();
+        run.reconciled.clear();
         self.checks.retain(|key, _| owner(key) != path);
         self.engine.control(
             path,
@@ -324,6 +327,37 @@ impl Service {
             Cancel { run } => {
                 self.cancel(run)?;
                 Value::Null
+            }
+            Reconcile {
+                run,
+                attempt,
+                attempt_id,
+                evidence,
+                outcome,
+            } => {
+                if !local {
+                    return Err(Error::State("reconciliation requires the local owner"));
+                }
+                if evidence.trim().is_empty()
+                    || evidence.len() > 4096
+                    || !matches!(outcome, Progress::Abort { .. } | Progress::Complete { .. })
+                {
+                    return Err(Error::State("expected evidence and a terminal outcome"));
+                }
+                self.validate(&run)?;
+                let grant = self.attempts.unresolved(attempt, &attempt_id)?;
+                let path = grant.ticket.path.clone();
+                if owner(&path) != run.path {
+                    return Err(Error::AttemptMismatch);
+                }
+                let password = grant.password.clone();
+                self.progress(attempt, &password, outcome)?;
+                self.runs
+                    .get_mut(&run.path)
+                    .unwrap()
+                    .reconciled
+                    .insert(path, (attempt_id, evidence));
+                return Ok(Value::Null);
             }
             Suspend { path } => {
                 self.suspend(&path, true)?;

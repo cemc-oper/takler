@@ -151,6 +151,21 @@ impl Attempts {
         Ok(())
     }
 
+    pub(crate) fn grant(&self, attempt: u64) -> Result<&Grant, Error> {
+        self.inflight
+            .get(&attempt)
+            .map(|e| &e.grant)
+            .ok_or(Error::AttemptMismatch)
+    }
+
+    pub(crate) fn unresolved(&self, attempt: u64, identity: &str) -> Result<&Grant, Error> {
+        let entry = self.inflight.get(&attempt).ok_or(Error::AttemptMismatch)?;
+        if entry.stage != Stage::Uncertain || entry.grant.attempt_id != identity {
+            return Err(Error::AttemptMismatch);
+        }
+        Ok(&entry.grant)
+    }
+
     pub(crate) fn path(&self, id: u64) -> Result<&str, Error> {
         self.inflight
             .get(&id)

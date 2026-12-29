@@ -181,6 +181,54 @@ set -eu
         assert view["command"]["receipt"]["code"] == 0
 
 
+@pytest.mark.parametrize("complete", [False, True])
+def test_reconciliation_requires_local_evidence_for_the_exact_unresolved_attempt(
+    tmp_path, complete
+):
+    template = tk.Shell(script=CAPTURE, job_cmd='"$TAKLER_JOB" && exit 17')
+    with tk.Server(job_root=tmp_path) as server:
+        run = server.begin(server.load(example(template)))
+        waiting = run.wait(TIMEOUT)
+        (pending,) = waiting.pending
+        assert waiting.state == "uncertain"
+        receipt = next(tmp_path.glob("*/receipt"))
+        assert receipt.read_text() == "one\n"
+        assert receipt.parent.name == pending["attempt_id"]
+        with pytest.raises(ValueError, match="exactly one"):
+            server.reconcile(run.handle, pending, evidence="missing outcome")
+        with pytest.raises(RuntimeError, match="evidence"):
+            server.reconcile(run.handle, pending, evidence="", result=123)
+        with pytest.raises(RuntimeError):
+            server.reconcile(
+                run.handle, dict(pending, attempt_id="stale"), evidence="x", result=123
+            )
+        with server.connect() as client:
+            with pytest.raises(RuntimeError, match="local owner"):
+                client._command(
+                    "reconcile",
+                    run=run.handle.document(),
+                    attempt=pending["attempt"],
+                    attempt_id=pending["attempt_id"],
+                    evidence="x",
+                    outcome={"kind": "complete"},
+                )
+        assert server.inspect("/example")["limits"]["jobs"] == 1
+        outcome = dict(result=123) if complete else dict(abort="fixture stopped")
+        server.reconcile(
+            run.handle, pending, evidence="independent receipt #5", **outcome
+        )
+        with pytest.raises(RuntimeError):
+            server.reconcile(run.handle, pending, evidence="late copy", **outcome)
+        result = run.wait(TIMEOUT)
+        assert result.state == ("complete" if complete else "failed")
+        assert not result.pending
+        assert server.inspect("/example")["limits"]["jobs"] == 0
+        assert server.inspect("/example/one")["resolution"] == {
+            "attempt_id": pending["attempt_id"]
+        }
+        assert receipt.read_text() == "one\n"
+
+
 def test_missing_template_wrong_version_and_untrusted_fields(tmp_path: Path):
     template = tk.Shell(type_id="site.wrapper", script=CHILD)
     with tk.Server(job_root=tmp_path) as server:

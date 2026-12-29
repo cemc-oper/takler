@@ -65,6 +65,11 @@ impl Service {
             .and_then(|r| r.commands.get(path))
             .map(|(attempt, receipt)| json!({"attempt":attempt,"receipt":receipt}));
         let spec = node.attributes();
+        let resolution = self
+            .runs
+            .get(owner(path))
+            .and_then(|r| r.reconciled.get(path))
+            .map(|(attempt_id, _)| json!({"attempt_id":attempt_id}));
         let events: BTreeMap<_, _> = spec
             .events
             .iter()
@@ -82,7 +87,7 @@ impl Service {
             .collect();
         Ok(
             json!({"path":path,"state":node.status(),"suspended":node.suspended(),"revision":self.engine.revision(),
-            "execution":node.execution(),"command":command,"events":events,"meters":meters,"limits":limits,"observation":self.checks.get(path)}),
+            "execution":node.execution(),"command":command,"resolution":resolution,"events":events,"meters":meters,"limits":limits,"observation":self.checks.get(path)}),
         )
     }
 
@@ -95,8 +100,11 @@ impl Service {
             .attempts
             .active()
             .filter(|(t, _, s)| owner(&t.path) == handle.path && *s == Stage::Uncertain)
-            .map(|(t, _, _)| json!({"path":t.path,"attempt":t.attempt}))
-            .collect();
+            .map(|(t, _, _)| {
+                let id = &self.attempts.grant(t.attempt)?.attempt_id;
+                Ok(json!({"path":t.path,"attempt":t.attempt,"attempt_id":id}))
+            })
+            .collect::<Result<_, Error>>()?;
         let failure = if state == "failed" {
             self.engine
                 .nodes()
