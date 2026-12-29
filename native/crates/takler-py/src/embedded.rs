@@ -162,6 +162,21 @@ impl EmbeddedServer {
         })
     }
 
+    fn prune_tasks(&self, py: Python<'_>, pinned: Vec<(String, u32)>) -> PyResult<Vec<String>> {
+        py.detach(|| {
+            let keep = pinned
+                .into_iter()
+                .map(|(type_id, version)| Implementation { type_id, version })
+                .collect();
+            let shell = self.shell.lock().unwrap_or_else(|e| e.into_inner());
+            match shell.as_ref() {
+                Some(pool) => pool.prune_tasks(keep),
+                None => self.endpoint.prune_tasks(keep),
+            }
+        })
+        .map_err(exception)
+    }
+
     fn register_python(
         &self,
         py: Python<'_>,

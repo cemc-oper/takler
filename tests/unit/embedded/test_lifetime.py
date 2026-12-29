@@ -1,0 +1,132 @@
+"""Implicit local callbacks belong to the loaded definitions that use them."""
+
+import gc
+from threading import Event
+import weakref
+
+import pytest
+import takler as tk
+
+
+def make(name="daily", *, invalid=False):
+    captured = bytearray(64 * 1024)
+
+    @tk.task
+    def calculate(ctx):
+        return len(captured)
+
+    flow = using(name, calculate)
+    if invalid:
+        flow.noop("bad").when("./missing == complete")
+    return flow, weakref.ref(calculate)
+
+
+def using(name, handler):
+    flow = tk.Flow(name)
+    flow.task("value", handler)
+    return flow
+
+
+def empty(name="daily"):
+    flow = tk.Flow(name)
+    flow.noop("done")
+    return flow
+
+
+def replace(server, handle, count):
+    refs = []
+    for _ in range(count):
+        flow, ref = make()
+        refs.append(ref)
+        handle = server.load(flow, replace=handle)
+    return handle, refs
+
+
+def reject(server, handle):
+    flow, ref = make(invalid=True)
+    with pytest.raises(ValueError, match="unresolved_reference"):
+        server.load(flow, replace=handle)
+    return ref
+
+
+def test_only_the_current_closure_survives_repeated_replacement_and_a_failed_load():
+    with tk.Server() as server:
+        handle, refs = replace(server, None, 20)
+        failed = reject(server, handle)
+        gc.collect()
+        assert sum(r() is not None for r in refs) == 1
+        assert refs[-1]() is not None and failed() is None
+        result = server.begin(handle).wait(timeout=3)
+        assert result.outputs == {"/daily/value": 65536}
+
+
+def test_two_flows_share_a_local_callback_until_the_last_reference_disappears():
+    with tk.Server() as server:
+        flow, ref = make()
+        first = server.load(flow)
+        second = server.load(using("other", ref()))
+        del flow
+        server.load(empty(), replace=first)
+        gc.collect()
+        assert ref() is not None
+        run = server.begin(second)
+        run.wait(timeout=3).raise_for_status()
+        server.load(empty("other"), replace=run.handle)
+        gc.collect()
+        assert ref() is None
+
+
+def test_explicit_registration_is_service_scoped_and_remote_replacement_can_be_swept():
+    with tk.Server(listen="127.0.0.1:0") as server, server.connect() as client:
+        first, keep = make("manual")
+        server.register(keep())
+        handle = server.load(first)
+        second, gone = make()
+        other = server.load(second)
+        del first, second
+        client.load(empty("manual"), replace=handle)
+        client.load(empty(), replace=other)
+        assert server.prune_tasks() == 1
+        assert server.prune_tasks() == 0
+        gc.collect()
+        assert keep() is not None and gone() is None
+        third = server.load(using("again", keep()))
+        server.begin(third).wait(timeout=3).raise_for_status()
+    gc.collect()
+    assert keep() is None
+
+
+def test_replacement_during_execution_does_not_retire_the_running_implementation():
+    entered = Event()
+    release = Event()
+
+    @tk.task
+    def blocked(ctx):
+        entered.set()
+        assert release.wait(5)
+
+    with tk.Server(workers=1) as server:
+        run = server.begin(server.load(using("daily", blocked)))
+        try:
+            assert entered.wait(3)
+            with pytest.raises(RuntimeError):
+                server.load(empty(), replace=run.handle)
+            assert server.prune_tasks() == 0
+        finally:
+            release.set()
+        run.wait(timeout=3).raise_for_status()
+        server.begin(run.handle, force=True).wait(timeout=3).raise_for_status()
+
+
+def test_detached_shell_templates_are_removed_from_the_catalog_and_can_be_reloaded():
+    template = tk.Shell(script="exit 0")
+    flow = tk.Flow("daily")
+    flow.shell("run", template)
+    with tk.Server(workers=0) as server:
+        handle = server.load(flow)
+        newer = server.load(empty(), replace=handle)
+        stale = tk.Flow("other")
+        stale.shell("run", template._ref)
+        with pytest.raises(RuntimeError, match="missing task"):
+            server.load(stale)
+        assert server.load(flow, replace=newer).path == handle.path

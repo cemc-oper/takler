@@ -61,6 +61,8 @@ class Server(Client):
             workers, listen, token, shell_workers, self._journal, recover
         )
         self._workers = Workers(self._host, workers)
+        self._pinned = set()
+        self._temporary_tasks = False
         self._lock = RLock()
         self._closed = False
         try:
@@ -117,10 +119,14 @@ class Server(Client):
 
     def register(self, *tasks):
         """Install trusted local callbacks or shell templates under versioned names."""
-        for target in tasks:
-            self._register(
-                target._binding() if isinstance(target, Shell) else binding(target)
-            )
+        with self._lock:
+            for target in tasks:
+                impl = (
+                    target._binding() if isinstance(target, Shell) else binding(target)
+                )
+                self._register(impl)
+                if impl.ephemeral:
+                    self._pinned.add((impl.ref.type_id, impl.ref.version))
 
     def _register(self, impl):
         template = impl.target
@@ -159,9 +165,36 @@ class Server(Client):
         self._host.wait(epoch, timeout_ms)
 
     def load(self, flow: Flow, *, replace: Handle | None = None) -> Handle:
-        for impl in flow._bindings.values():
-            self._register(impl)
-        return self._load(flow._document(local=True), replace)
+        # Serialize the local registration, load and cleanup sequence. The
+        # native writer checks its current definitions, including remote edits.
+        with self._lock:
+            try:
+                for impl in flow._bindings.values():
+                    self._register(impl)
+                    self._temporary_tasks |= impl.ephemeral
+                result = self._load(flow._document(local=True), replace)
+            except BaseException as exc:
+                try:
+                    self.prune_tasks()
+                except RuntimeError as error:
+                    exc.add_note(
+                        f"task registry cleanup failed ({type(error).__name__})"
+                    )
+                raise
+            if replace is not None:
+                self.prune_tasks()
+            return result
+
+    def prune_tasks(self) -> int:
+        """Release implicit local callbacks and templates after remote replacement.
+
+        Local replacement and failed loads do this automatically. Implementations
+        with explicit type IDs or explicit registration stay installed.
+        """
+        with self._lock:
+            if not self._temporary_tasks or self._closed:
+                return 0
+            return self._workers.prune(list(self._pinned))
 
     def reconcile(
         self,

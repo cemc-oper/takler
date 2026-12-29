@@ -36,6 +36,7 @@ def supports_embedded(native):
                 "request",
                 "wait",
                 "register_python",
+                "prune_tasks",
                 "configure_shell",
                 "register_shell",
                 "listen",

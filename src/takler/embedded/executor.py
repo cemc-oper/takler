@@ -108,6 +108,14 @@ class Workers:
             self._host.register_python(ref.type_id, ref.version, impl.ephemeral)
             self._bindings[ref.key] = impl
 
+    def prune(self, pinned):
+        with self._lock:
+            names = self._host.prune_tasks(pinned)
+            # Drop the final references after unlocking. A captured object
+            # can have a destructor that calls back into the host.
+            retired = [self._bindings.pop(name, None) for name in names]
+        return len(retired)
+
     def join(self):
         for thread in self._threads:
             if thread is not current_thread():
