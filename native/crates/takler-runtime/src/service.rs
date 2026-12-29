@@ -13,7 +13,7 @@ use takler_core::{Control, Engine, Error, JobPassword, Report, RuntimeVersion, U
 const SLICE: usize = 256;
 const RESULT_BUDGET: usize = 4 * 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Moment {
     /// Elapsed service time, monotonically increasing.
     pub elapsed_ms: u64,
@@ -21,6 +21,7 @@ pub struct Moment {
     pub utc_seconds: u64,
 }
 
+pub(crate) mod history;
 mod recovery;
 mod view;
 

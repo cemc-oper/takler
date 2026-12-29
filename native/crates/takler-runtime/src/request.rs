@@ -67,7 +67,16 @@ pub enum Request {
     FinishRecovery {},
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+impl Request {
+    pub(crate) fn is_read(&self) -> bool {
+        matches!(
+            self,
+            Self::Status {} | Self::Inspect { .. } | Self::Result { .. }
+        )
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Progress {
     Init {

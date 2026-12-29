@@ -6,9 +6,11 @@ use crate::{
     Channel, CommandExit, CommandReceipt, Implementation, MAX_PAYLOAD, Moment, Notice, Progress,
     Request, Service, Work,
 };
+use crate::{journal::Journal, service::history::Change};
 use mailbox::{BUSY, CLOSED, Mailbox, Permit};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::path::Path;
 use std::sync::{
     Arc, Mutex,
     mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel},
@@ -24,12 +26,13 @@ pub struct Response {
 }
 
 enum Action {
-    Command(Request, bool),
+    Command(Request, bool, Option<String>),
     Register(Implementation, Channel, bool),
     Launch(Notice),
     Exit(Notice, CommandReceipt),
     Update(u64, JobPassword, Progress),
     Cancelled(u64),
+    Park,
     Close,
 }
 
@@ -48,6 +51,7 @@ struct Message {
 pub struct Endpoint {
     tx: SyncSender<Message>,
     mailbox: Arc<Mailbox>,
+    durable: bool,
 }
 
 impl Endpoint {
@@ -85,7 +89,16 @@ impl Endpoint {
         let permit = self.mailbox.admit(data.len())?;
         let request: Request =
             serde_json::from_slice(data).map_err(|_| Error::State("invalid service command"))?;
-        self.call(Action::Command(request, local), Some(permit))
+        let raw = if self.durable && !request.is_read() {
+            Some(
+                std::str::from_utf8(data)
+                    .map_err(|_| Error::State("invalid service command"))?
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
+        self.call(Action::Command(request, local, raw), Some(permit))
     }
 
     pub fn register(
@@ -155,12 +168,34 @@ pub struct Runtime {
 impl Runtime {
     pub fn start(python_slots: usize, shell_slots: usize) -> Result<Self, Error> {
         let service = Service::new(python_slots, shell_slots)?;
+        Self::spawn(service, None, 0)
+    }
+
+    /// A new store must be empty. Recovery must be requested explicitly,
+    /// with the same slot counts, while no other owner has the directory.
+    pub fn durable(
+        python_slots: usize,
+        shell_slots: usize,
+        directory: &Path,
+        recover: bool,
+    ) -> Result<Self, Error> {
+        let mut service = Service::new(python_slots, shell_slots)?;
+        let (journal, elapsed) = if recover {
+            service.recover_history(directory)?
+        } else {
+            (service.create_history(directory)?, 0)
+        };
+        Self::spawn(service, Some(journal), elapsed)
+    }
+
+    fn spawn(service: Service, history: Option<Journal>, elapsed: u64) -> Result<Self, Error> {
         let (tx, rx) = sync_channel(128);
         let mailbox = Arc::new(Mailbox::default());
         mailbox.publish(service.epoch(), vec![]);
         let endpoint = Endpoint {
             tx,
             mailbox: mailbox.clone(),
+            durable: history.is_some(),
         };
         let owner = Builder::new()
             .name("takler-owner".into())
@@ -171,6 +206,9 @@ impl Runtime {
                     mailbox,
                     started: Instant::now(),
                     fault: None,
+                    history,
+                    elapsed,
+                    failed: false,
                 }
                 .run();
             })
@@ -188,11 +226,20 @@ impl Runtime {
     /// A failed close leaves the owner available to receive final reports.
     /// The caller can halt, reconcile outstanding work and try again.
     pub fn close(&self) -> Result<(), Error> {
+        self.shutdown(Action::Close)
+    }
+
+    /// Allow an explicit handoff of durable, halted external attempts.
+    pub fn park(&self) -> Result<(), Error> {
+        self.shutdown(Action::Park)
+    }
+
+    fn shutdown(&self, action: Action) -> Result<(), Error> {
         let mut owner = self.owner.lock().map_err(|_| CLOSED)?;
         if owner.is_none() {
             return Ok(());
         }
-        self.endpoint.call(Action::Close, None)?;
+        self.endpoint.call(action, None)?;
         owner
             .take()
             .unwrap()
@@ -213,6 +260,9 @@ struct Driver {
     mailbox: Arc<Mailbox>,
     started: Instant,
     fault: Option<String>,
+    history: Option<Journal>,
+    elapsed: u64,
+    failed: bool,
 }
 
 impl Drop for Driver {
@@ -224,7 +274,9 @@ impl Drop for Driver {
 impl Driver {
     fn now(&self) -> Moment {
         Moment {
-            elapsed_ms: self.started.elapsed().as_millis() as u64,
+            elapsed_ms: self
+                .elapsed
+                .saturating_add(self.started.elapsed().as_millis() as u64),
             utc_seconds: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
@@ -232,19 +284,36 @@ impl Driver {
         }
     }
 
+    /// Do not publish a notice or reply if its state could not be saved.
+    /// An unsuccessful save retires this owner, including queued requests.
+    fn save(&mut self, now: Moment, change: Change) -> Result<(), Error> {
+        if let Some(log) = &mut self.history {
+            self.failed = true;
+            self.service.save(log, now, change)?;
+            self.failed = false;
+        }
+        Ok(())
+    }
+
     fn handle(&mut self, action: Action) -> Result<Answer, Error> {
         let now = self.now();
         let value = match action {
-            Action::Command(command, local) => {
+            Action::Command(command, local, raw) => {
                 let status = matches!(command, Request::Status {});
                 let result = matches!(command, Request::Result { .. });
                 let restart = matches!(command, Request::Restart {});
                 let mut value = self.service.command(command, local, now)?;
+                if let Some(raw) = raw {
+                    self.save(now, Change::Command(raw, local))?;
+                }
                 if restart {
                     self.fault = None;
                 }
                 if status {
                     value["queue"] = json!(self.mailbox.backlog());
+                    if let Some(log) = &self.history {
+                        value["journal"] = log.status();
+                    }
                 }
                 if (status || result)
                     && let Some(fault) = &self.fault
@@ -254,25 +323,50 @@ impl Driver {
                 value
             }
             Action::Register(implementation, channel, ephemeral) => {
-                self.service.register(implementation, channel, ephemeral)?;
+                if self.history.is_some() && ephemeral {
+                    return Err(Error::State(
+                        "durable tasks require a stable implementation and version",
+                    ));
+                }
+                self.service
+                    .register(implementation.clone(), channel, ephemeral)?;
+                self.save(now, Change::Register(implementation, channel))?;
                 Value::Null
             }
             Action::Launch(notice) => {
-                return Ok(Answer::Work(self.service.launch(notice)?.map(Box::new)));
+                let work = self.service.launch(notice)?;
+                self.save(
+                    now,
+                    Change::Launch(notice.attempt, notice.channel, work.is_some()),
+                )?;
+                return Ok(Answer::Work(work.map(Box::new)));
             }
             Action::Exit(notice, receipt) => {
-                self.service.command_receipt(notice, receipt)?;
+                self.service.command_receipt(notice, receipt.clone())?;
+                self.save(now, Change::Receipt(notice.attempt, receipt))?;
                 Value::Null
             }
             Action::Update(id, password, message) => {
+                let saved = self.history.as_ref().map(|_| message.clone());
                 self.service.progress(id, &password, message)?;
+                if let Some(message) = saved {
+                    self.save(now, Change::Progress(id, message))?;
+                }
                 Value::Null
             }
             Action::Cancelled(id) => json!(self.service.cancellation_requested(id)),
             Action::Close if self.service.busy() => {
                 return Err(Error::State("outstanding attempt"));
             }
-            Action::Close => Value::Null,
+            Action::Park if self.history.is_none() || !self.service.may_park() => {
+                return Err(Error::State(
+                    "parking requires a halted durable owner and idle executors",
+                ));
+            }
+            Action::Park | Action::Close => {
+                self.save(now, Change::Stop)?;
+                Value::Null
+            }
         };
         Ok(Answer::Data(Response {
             epoch: self.service.epoch(),
@@ -281,10 +375,12 @@ impl Driver {
     }
 
     fn dispatch(&mut self, message: Message) -> bool {
-        let close = matches!(message.action, Action::Close);
+        let close = matches!(message.action, Action::Close | Action::Park);
         let result = self.handle(message.action);
-        let done = close && result.is_ok();
-        self.mailbox.publish(self.service.epoch(), vec![]);
+        let done = self.failed || (close && result.is_ok());
+        if !self.failed {
+            self.mailbox.publish(self.service.epoch(), vec![]);
+        }
         // A one-place reply queue cannot block the owner on a slow client.
         let _ = message.reply.send(result);
         done
@@ -298,7 +394,12 @@ impl Driver {
             if minute != Some(now.utc_seconds / 60) || due.is_some_and(|t| t <= now.elapsed_ms) {
                 minute = Some(now.utc_seconds / 60);
                 if let Err(e) = self.service.tick(now) {
+                    if self.history.is_some() {
+                        return;
+                    }
                     self.fault = Some(e.to_string());
+                } else if self.save(now, Change::Tick).is_err() {
+                    return;
                 }
                 self.mailbox.publish(self.service.epoch(), vec![]);
             }
@@ -328,13 +429,25 @@ impl Driver {
                 }
             }
             if self.service.pending() {
-                let notices = match self.service.advance(self.now()) {
+                let now = self.now();
+                let notices = match self.service.advance(now) {
                     Ok(notices) => notices,
                     Err(e) => {
+                        if self.history.is_some() {
+                            return;
+                        }
                         self.fault = Some(e.to_string());
                         vec![]
                     }
                 };
+                if self.history.is_some() {
+                    let Ok(grants) = self.service.saved_grants(&notices) else {
+                        return;
+                    };
+                    if self.save(now, Change::Advance(grants)).is_err() {
+                        return;
+                    }
+                }
                 self.mailbox.publish(self.service.epoch(), notices);
             }
         }

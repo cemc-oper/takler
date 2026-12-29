@@ -1,0 +1,200 @@
+use serde_json::{Value, json};
+use std::{
+    fs,
+    os::unix::fs::DirBuilderExt,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+use takler_core::{Error, JobPassword};
+use takler_runtime::{Channel, CommandExit, Endpoint, Implementation, Progress, Runtime};
+
+const TIMEOUT: Duration = Duration::from_secs(4);
+
+struct Area(PathBuf);
+impl Area {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "takler-replay-{}-{}",
+            std::process::id(),
+            std::thread::current().name().unwrap()
+        ));
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        Self(path)
+    }
+
+    fn recover(&self) -> Runtime {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            match Runtime::durable(1, 1, &self.0, true) {
+                Ok(service) => return service,
+                Err(Error::State("recovery directory is in use")) if Instant::now() < deadline => {
+                    std::thread::yield_now()
+                }
+                Err(e) => panic!("recovery failed: {e}"),
+            }
+        }
+    }
+}
+impl Drop for Area {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn op(c: &Endpoint, data: Value) -> Value {
+    c.request(&serde_json::to_vec(&data).unwrap())
+        .unwrap()
+        .value
+}
+
+fn key() -> Implementation {
+    Implementation {
+        type_id: "site.op".into(),
+        version: 2,
+    }
+}
+
+fn start(c: &Endpoint, channel: Channel) -> Value {
+    c.register(key(), channel, false).unwrap();
+    let (kind, action) = if channel == Channel::Shell {
+        (
+            "takler.shell",
+            json!({"kind":"shell","implementation":key()}),
+        )
+    } else {
+        (
+            "takler.task",
+            json!({"kind":"python","implementation":key(),"inputs":{"v":"input"}}),
+        )
+    };
+    let document = json!({
+        "flow":{"type_id":"takler.flow","name":"demo","children":[
+            {"name":"a","type_id":kind,"events":[{"name":"ok"}]}]},
+        "actions":[["/demo/a",action]]
+    });
+    let def = op(c, json!({"op":"load","document":document}));
+    op(c, json!({"op":"begin","definition":def}))
+}
+
+#[test]
+fn replay_only_reconstructs_the_original_permission_and_rejects_duplicate_starts() {
+    let dir = Area::new();
+    let first = Runtime::durable(1, 1, &dir.0, false).unwrap();
+    let c = first.endpoint();
+    assert!(c.register(key(), Channel::Python, true).is_err());
+    let run = start(&c, Channel::Shell);
+    let grant = c.take(Channel::Shell, TIMEOUT).unwrap().unwrap();
+    let id = grant.notice.attempt;
+    c.command_exit(grant.notice, CommandExit::Unknown).unwrap();
+    assert!(first.close().is_err());
+    drop(c);
+    drop(first);
+
+    let recovered = dir.recover();
+    let c = recovered.endpoint();
+    let status = op(&c, json!({"op":"status"}));
+    assert_eq!(status["missing"]["site.op@2"], "shell");
+    assert_eq!(status["inflight"], 1);
+    assert_eq!(status["recovering"], true);
+    assert!(c.take(Channel::Shell, Duration::ZERO).unwrap().is_none());
+    let data = op(&c, json!({"op":"result","run":run}));
+    assert_eq!(data["pending"][0]["attempt_id"], grant.grant.attempt_id);
+    assert!(!data.to_string().contains(grant.grant.password.expose()));
+    assert!(c.command_exit(grant.notice, CommandExit::Success).is_err());
+    assert!(
+        c.progress(
+            id,
+            JobPassword::new("0".repeat(64)),
+            Progress::Complete {
+                result: Value::Null
+            }
+        )
+        .is_err()
+    );
+    c.register(key(), Channel::Shell, false).unwrap();
+    c.progress(
+        id,
+        grant.grant.password.clone(),
+        Progress::Init {
+            task_id: "remote".into(),
+        },
+    )
+    .unwrap();
+    c.progress(
+        id,
+        grant.grant.password.clone(),
+        Progress::Event {
+            name: "ok".into(),
+            value: true,
+        },
+    )
+    .unwrap();
+    c.progress(
+        id,
+        grant.grant.password.clone(),
+        Progress::Complete {
+            result: json!({"ok":true}),
+        },
+    )
+    .unwrap();
+    op(&c, json!({"op":"finish_recovery"}));
+    assert_eq!(op(&c, json!({"op":"status"}))["running"], false);
+    op(&c, json!({"op":"restart"}));
+    recovered.close().unwrap();
+
+    let again = dir.recover();
+    let c = again.endpoint();
+    let result = op(&c, json!({"op":"result","run":run}));
+    assert_eq!(result["state"], "complete");
+    assert_eq!(result["outputs"]["/demo/a"]["ok"], true);
+    assert_eq!(
+        op(&c, json!({"op":"inspect","path":"/demo/a"}))["events"]["ok"],
+        true
+    );
+    assert!(
+        c.progress(
+            id,
+            grant.grant.password.clone(),
+            Progress::Complete {
+                result: Value::Null
+            }
+        )
+        .is_err()
+    );
+    again.close().unwrap();
+}
+
+#[test]
+fn no_positive_grant_reply_if_the_durable_launch_fails() {
+    let dir = Area::new();
+    let owner = Runtime::durable(1, 1, &dir.0, false).unwrap();
+    let c = owner.endpoint();
+    start(&c, Channel::Python);
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let status = op(&c, json!({"op":"status"}));
+        if status["inflight"] == 1 && status["pending_flows"] == 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+    fs::create_dir(dir.0.join("next")).unwrap();
+    assert!(c.take(Channel::Python, TIMEOUT).is_err());
+    assert!(c.request(br#"{"op":"status"}"#).is_err());
+    drop(c);
+    drop(owner);
+    assert!(Runtime::durable(1, 1, &dir.0, true).is_err());
+}
+
+#[test]
+fn recovery_rechecks_sizes_and_never_treats_an_existing_store_as_empty() {
+    let dir = Area::new();
+    let first = Runtime::durable(1, 1, &dir.0, false).unwrap();
+    assert!(Runtime::durable(1, 1, &dir.0, true).is_err());
+    first.close().unwrap();
+    assert!(Runtime::durable(1, 1, &dir.0, false).is_err());
+    assert!(Runtime::durable(2, 1, &dir.0, true).is_err());
+    let owner = dir.recover();
+    assert!(owner.endpoint().request(br#"{"op":"restart"}"#).is_err());
+    owner.close().unwrap();
+}

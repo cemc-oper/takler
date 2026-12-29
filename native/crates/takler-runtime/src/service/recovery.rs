@@ -6,6 +6,13 @@ use std::collections::BTreeMap;
 use takler_core::{Error, Kind};
 
 impl Service {
+    pub(crate) fn may_park(&self) -> bool {
+        !self.engine.service().running()
+            && self.attempts.active().all(|(_, _, state)| {
+                matches!(state, Stage::Submitted | Stage::Uncertain | Stage::Detached)
+            })
+    }
+
     /// Use only on an isolated reconstruction, before starting the driver.
     /// Retire unclaimed notices. A previously delivered grant may have
     /// produced a side effect, even when no terminal message was received.

@@ -2,7 +2,7 @@
 //! A shell command and its child can finish in either order.
 
 use crate::Dispatch;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use takler_core::{
@@ -93,6 +93,7 @@ impl From<CommandExit> for CommandReceipt {
 pub struct Attempts {
     instance: String,
     entropy: BufReader<File>,
+    replay: Option<VecDeque<String>>,
     free: [usize; 2],
     inflight: BTreeMap<u64, Entry>,
     staged: Vec<Notice>,
@@ -116,10 +117,25 @@ impl Attempts {
         Ok(Self {
             instance: secret(&mut entropy)?,
             entropy,
+            replay: None,
             free: [python, shell],
             inflight: BTreeMap::new(),
             staged: Vec::new(),
         })
+    }
+
+    pub(crate) fn restore_instance(&mut self, instance: String) {
+        self.instance = instance;
+    }
+
+    pub(crate) fn restore_passwords(&mut self, entries: VecDeque<String>) {
+        self.replay = Some(entries);
+    }
+
+    pub(crate) fn replayed_all(&mut self) -> bool {
+        self.replay
+            .take()
+            .is_some_and(|remaining| remaining.is_empty())
     }
 
     pub fn instance(&self) -> &str {
@@ -395,7 +411,12 @@ impl Dispatch for Attempts {
             }
             let generation = format!("{}-{}", self.instance, ticket.generation);
             let attempt_id = format!("{}-{}", self.instance, ticket.attempt);
-            let password = JobPassword::new(secret(&mut self.entropy)?);
+            let password = JobPassword::new(match &mut self.replay {
+                None => secret(&mut self.entropy)?,
+                Some(entries) => entries
+                    .pop_front()
+                    .ok_or(Error::State("extra grant during replay"))?,
+            });
             engine.prepare_identity(
                 &ticket,
                 &generation,
