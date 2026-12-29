@@ -1,7 +1,31 @@
-"""Takler's package version is only needed by callers that display it."""
+"""Takler's public scripting API, loaded on demand."""
+
+__all__ = [
+    "Flow",
+    "Handle",
+    "Node",
+    "Run",
+    "RunError",
+    "RunResult",
+    "Server",
+    "Task",
+    "TaskCancelled",
+    "TaskContext",
+    "TaskRef",
+    "WaitTimeout",
+    "run",
+    "run_async",
+    "task",
+]
 
 
 def __getattr__(name):
+    if name in __all__:
+        from . import embedded
+
+        value = getattr(embedded, name)
+        globals()[name] = value
+        return value
     if name == "__version__":
         from importlib.metadata import PackageNotFoundError, version
 

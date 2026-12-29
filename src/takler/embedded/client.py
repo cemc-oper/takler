@@ -1,0 +1,186 @@
+"""Control operations shared by the local handle and the loopback client."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+import math
+from time import monotonic
+
+from .definition import Flow, Node
+
+_FINISHED = frozenset({"complete", "cancelled", "failed", "replaced"})
+
+
+@dataclass(frozen=True, slots=True)
+class Handle:
+    """An immutable service, definition and run identity."""
+
+    path: str
+    generation: str
+    run: int
+
+    def document(self):
+        return {"path": self.path, "generation": self.generation, "run": self.run}
+
+
+class RunError(RuntimeError):
+    def __init__(self, result: RunResult):
+        self.result = result
+        text = f"{result.handle.path} run {result.handle.run} is {result.state}"
+        if result.failure:
+            text += f" ({result.failure['path']}, {result.failure['reason']})"
+        super().__init__(text)
+
+
+class WaitTimeout(TimeoutError):
+    """Only the wait timed out. The caller can continue using the run."""
+
+    def __init__(self, run: Run):
+        self.run = run
+        super().__init__(f"timed out waiting for {run.handle.path}")
+
+
+@dataclass(frozen=True, slots=True)
+class RunResult:
+    """A detached view. A pending outcome retains a handle for reconciliation."""
+
+    handle: Handle
+    state: str
+    revision: int
+    outputs: dict
+    failure: dict | None
+    pending: tuple[dict, ...]
+    pending_run: Run | None = field(default=None, repr=False)
+
+    @property
+    def done(self):
+        return self.state in _FINISHED
+
+    def raise_for_status(self):
+        if self.state != "complete":
+            raise RunError(self)
+
+
+def _seconds(delay: float):
+    if not math.isfinite(delay) or delay < 0:
+        raise ValueError("expected a finite nonnegative duration")
+    return delay
+
+
+@dataclass(frozen=True, slots=True)
+class Run:
+    client: Client = field(repr=False)
+    handle: Handle
+
+    def cancel(self):
+        """Request cooperative cancellation. The worker still owns its attempt."""
+        self.client._command("cancel", run=self.handle.document())
+
+    def _read(self):
+        reply = self.client._request({"op": "result", "run": self.handle.document()})
+        data = reply["value"]
+        failure = data.get("failure")
+        if error := data.get("scheduler_error"):
+            failure = {"path": self.handle.path, "reason": error}
+        state = data["state"]
+        if failure and state not in _FINISHED:
+            state = "scheduler_error"
+        result = RunResult(
+            self.handle,
+            state,
+            data.get("revision", 0),
+            data.get("outputs") or {},
+            failure,
+            tuple(data.get("pending", ())),
+            self if state not in _FINISHED else None,
+        )
+        return result, reply["epoch"]
+
+    def result(self) -> RunResult:
+        """Return the current result, including any outstanding attempt."""
+        return self._read()[0]
+
+    def _step(self, deadline):
+        result, epoch = self._read()
+        if result.done or result.state in ("uncertain", "scheduler_error"):
+            return result
+        remaining = 0.25 if deadline is None else min(0.25, deadline - monotonic())
+        if remaining <= 0:
+            raise WaitTimeout(self)
+        self.client._wait(epoch, math.ceil(remaining * 1000))
+        return None
+
+    def wait(self, timeout: float | None = None) -> RunResult:
+        """Wait for this run. Return immediately if intervention is needed."""
+        deadline = None if timeout is None else monotonic() + _seconds(timeout)
+        while (result := self._step(deadline)) is None:
+            pass
+        return result
+
+    async def wait_async(self, timeout: float | None = None) -> RunResult:
+        """Cancelling this await leaves the business task and service running."""
+        deadline = None if timeout is None else monotonic() + _seconds(timeout)
+        while (result := await asyncio.to_thread(self._step, deadline)) is None:
+            pass
+        return result
+
+
+def _path(node):
+    return node.path if isinstance(node, (Node, Handle)) else node
+
+
+class Client:
+    """Management interface. Every request returns a detached snapshot."""
+
+    def _request(self, command):
+        raise NotImplementedError
+
+    def _wait(self, epoch, timeout_ms):
+        raise NotImplementedError
+
+    def _command(self, op, **payload):
+        return self._request({"op": op, **payload})["value"]
+
+    def load(self, flow: Flow, *, replace: Handle | None = None) -> Handle:
+        """Load data against server-installed code. A replacement needs its current handle."""
+        return self._load(flow._document(local=False), replace)
+
+    def _load(self, document, replace):
+        previous = None if replace is None else replace.document()
+        return Handle(**self._command("load", document=document, replace=previous))
+
+    def begin(
+        self, definition: Handle, *, delay: float = 0, force: bool = False
+    ) -> Run:
+        handle = self._command(
+            "begin",
+            definition=definition.document(),
+            delay_ms=math.ceil(1000 * _seconds(delay)),
+            force=force,
+        )
+        return Run(self, Handle(**handle))
+
+    def status(self):
+        return self._command("status")
+
+    def inspect(self, node: str | Node):
+        return self._command("inspect", path=_path(node))
+
+    def suspend(self, node: str | Node):
+        self._command("suspend", path=_path(node))
+
+    def resume(self, node: str | Node):
+        self._command("resume", path=_path(node))
+
+    def event(self, node: str | Node, name: str, value: bool = True):
+        self._command("set_event", path=_path(node), name=name, value=value)
+
+    def meter(self, node: str | Node, name: str, value: int):
+        self._command("set_meter", path=_path(node), name=name, value=value)
+
+    def halt(self):
+        self._command("halt")
+
+    def restart(self):
+        self._command("restart")
