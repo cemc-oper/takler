@@ -145,6 +145,66 @@ def test_shutdown_releases_pins_and_runs_finalizers_outside_the_registry_lock():
     assert not server._pinned
 
 
+@pytest.mark.skipif(sys.implementation.name != "cpython", reason="reference counting")
+def test_worker_can_release_a_result_while_the_owner_joins_it(monkeypatch):
+    joining = Event()
+    calls = []
+
+    class Response(dict):
+        pass
+
+    with tk.Server(workers=1) as server:
+        join = server._workers.join
+
+        def announce_join():
+            joining.set()
+            join()
+
+        monkeypatch.setattr(server._workers, "join", announce_join)
+
+        def cleanup():
+            # Terminal progress is visible before the callback's result is
+            # destroyed. Bound the lock probe so a regression cannot hang CI.
+            if joining.wait(3) and server._lock.acquire(timeout=1):
+                server._lock.release()
+                calls.append(server.prune_tasks())
+                server.close()
+
+        @tk.task
+        def response(ctx):
+            value = Response(ready=True)
+            weakref.finalize(value, cleanup)
+            return value
+
+        run = server.begin(server.load(using("daily", response)))
+        assert run.wait(3).outputs == {"/daily/value": {"ready": True}}
+    assert calls == [0]
+
+
+def test_shutdown_rejects_local_installation_before_the_registry_is_cleared(
+    monkeypatch,
+):
+    server = tk.Server(workers=1)
+    flow, ref = make()
+    server.load(flow)
+    join = server._workers.join
+
+    def verify_closed():
+        try:
+            for action in (
+                lambda: server.register(ref()),
+                lambda: server.load(flow),
+                server.listen,
+            ):
+                with pytest.raises(RuntimeError, match="closed"):
+                    action()
+        finally:
+            join()
+
+    monkeypatch.setattr(server._workers, "join", verify_closed)
+    server.close()
+
+
 def test_replacement_during_execution_does_not_retire_the_running_implementation():
     entered = Event()
     release = Event()

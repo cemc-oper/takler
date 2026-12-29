@@ -80,9 +80,12 @@ class Server(Client):
         """The management secret. Keep it separate from all job environments."""
         return self._token
 
-    def __enter__(self):
+    def _require_open(self):
         if self._closed:
             raise RuntimeError("service is closed")
+
+    def __enter__(self):
+        self._require_open()
         return self
 
     def __exit__(self, *exc):
@@ -97,6 +100,7 @@ class Server(Client):
     def listen(self, address: str = "127.0.0.1:0", *, token: str | None = None):
         """Open the native loopback listener on this service."""
         with self._lock:
+            self._require_open()
             if token is None:
                 token = secrets.token_hex(32)
             self._host.listen(address, token)
@@ -120,6 +124,7 @@ class Server(Client):
     def register(self, *tasks):
         """Install trusted local callbacks or shell templates under versioned names."""
         with self._lock:
+            self._require_open()
             for target in tasks:
                 impl = (
                     target._binding() if isinstance(target, Shell) else binding(target)
@@ -168,6 +173,7 @@ class Server(Client):
         # Serialize the local registration, load and cleanup sequence. The
         # native writer checks its current definitions, including remote edits.
         with self._lock:
+            self._require_open()
             try:
                 for impl in flow._bindings.values():
                     self._register(impl)
@@ -238,13 +244,16 @@ class Server(Client):
 
     def _shutdown(self, *, park):
         with self._lock:
-            if not self._closed:
-                self._host.close(park=park)
-                self._closed = True
-                self._pinned.clear()
-                self._workers.join()
-                if self._temporary is not None:
-                    self._temporary.cleanup()
+            if self._closed:
+                return
+            self._host.close(park=park)
+            self._closed = True
+            self._pinned.clear()
+        # A worker can still be releasing a callback result after reporting
+        # completion. Its finalizers may need the host lock to finish.
+        self._workers.join()
+        if self._temporary is not None:
+            self._temporary.cleanup()
 
 
 def _start(flow, workers):
