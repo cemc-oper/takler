@@ -24,6 +24,7 @@ pub struct Moment {
 mod view;
 
 pub struct Work {
+    pub notice: Notice,
     pub grant: Grant,
     pub implementation: String,
     pub inputs: Vec<u8>,
@@ -62,6 +63,7 @@ pub struct Service {
     engine: Engine,
     catalog: Catalog,
     attempts: Attempts,
+    slots: [usize; 2],
     rotation: Rotation,
     runs: BTreeMap<String, Run>,
     last_minute: Option<u64>,
@@ -88,6 +90,7 @@ impl Service {
             engine: Engine::new(definition)?,
             catalog: Catalog::default(),
             attempts: Attempts::new(python_slots, shell_slots)?,
+            slots: [python_slots, shell_slots],
             rotation: Rotation::default(),
             runs: BTreeMap::new(),
             last_minute: None,
@@ -104,6 +107,9 @@ impl Service {
         channel: Channel,
         ephemeral: bool,
     ) -> Result<(), Error> {
+        if self.slots[channel as usize] == 0 {
+            return Err(Error::State("executor has no configured slots"));
+        }
         self.catalog.register(implementation, channel, ephemeral)
     }
 
@@ -128,6 +134,9 @@ impl Service {
     }
 
     pub fn next_due(&self) -> Option<u64> {
+        if !self.engine.service().running() {
+            return None;
+        }
         self.runs.values().filter_map(|run| run.due).min()
     }
 
@@ -338,6 +347,7 @@ impl Service {
             Restart {} => {
                 self.engine.halt(false);
                 self.last_minute = None;
+                self.tick(now)?;
                 Value::Null
             }
         };
@@ -452,6 +462,7 @@ impl Service {
             ),
         };
         Ok(Some(Work {
+            notice,
             grant,
             implementation,
             inputs,

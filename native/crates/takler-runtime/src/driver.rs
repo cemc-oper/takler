@@ -1,0 +1,338 @@
+//! A bounded command channel is the only mutable entry to the service.
+//! The owner thread has no interpreter dependency and never calls a worker.
+
+mod mailbox;
+use crate::{
+    Channel, CommandExit, Implementation, MAX_PAYLOAD, Moment, Notice, Progress, Request, Service,
+    Work,
+};
+use mailbox::{BUSY, CLOSED, Mailbox, Permit};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::sync::{
+    Arc, Mutex,
+    mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel},
+};
+use std::thread::{Builder, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use takler_core::{Error, JobPassword};
+
+#[derive(Debug, Serialize)]
+pub struct Response {
+    pub epoch: u64,
+    pub value: Value,
+}
+
+enum Action {
+    Command(Request, bool),
+    Register(Implementation, Channel, bool),
+    Launch(Notice),
+    Exit(Notice, CommandExit),
+    Update(u64, JobPassword, Progress),
+    Cancelled(u64),
+    Close,
+}
+
+enum Answer {
+    Data(Response),
+    Work(Option<Box<Work>>),
+}
+
+struct Message {
+    action: Action,
+    reply: SyncSender<Result<Answer, Error>>,
+    _permit: Option<Permit>,
+}
+
+#[derive(Clone)]
+pub struct Endpoint {
+    tx: SyncSender<Message>,
+    mailbox: Arc<Mailbox>,
+}
+
+impl Endpoint {
+    fn exchange(&self, action: Action, permit: Option<Permit>) -> Result<Answer, Error> {
+        let (tx, rx) = sync_channel(1);
+        let reserved = permit.is_none();
+        let message = Message {
+            action,
+            reply: tx,
+            _permit: permit,
+        };
+        if reserved {
+            self.tx.send(message).map_err(|_| CLOSED)?;
+        } else {
+            self.tx.try_send(message).map_err(|e| match e {
+                TrySendError::Disconnected(_) => CLOSED,
+                TrySendError::Full(_) => BUSY,
+            })?;
+        }
+        rx.recv().map_err(|_| CLOSED)?
+    }
+
+    fn call(&self, action: Action, permit: Option<Permit>) -> Result<Response, Error> {
+        match self.exchange(action, permit)? {
+            Answer::Data(data) => Ok(data),
+            Answer::Work(_) => Err(Error::State("unexpected work response")),
+        }
+    }
+
+    pub fn request(&self, data: &[u8]) -> Result<Response, Error> {
+        self.control(data, true)
+    }
+
+    pub(crate) fn control(&self, data: &[u8], local: bool) -> Result<Response, Error> {
+        let permit = self.mailbox.admit(data.len())?;
+        let request: Request =
+            serde_json::from_slice(data).map_err(|_| Error::State("invalid service command"))?;
+        self.call(Action::Command(request, local), Some(permit))
+    }
+
+    pub fn register(
+        &self,
+        implementation: Implementation,
+        channel: Channel,
+        ephemeral: bool,
+    ) -> Result<(), Error> {
+        let permit = self.mailbox.admit(implementation.type_id.len())?;
+        self.call(
+            Action::Register(implementation, channel, ephemeral),
+            Some(permit),
+        )
+        .map(drop)
+    }
+
+    pub fn wait(&self, epoch: u64, timeout: Duration) -> Result<u64, Error> {
+        self.mailbox.wait(epoch, timeout)
+    }
+
+    /// A worker only gets the input and credential after the owner has
+    /// confirmed this particular launch. Waiting does not occupy a command.
+    pub fn take(&self, channel: Channel, timeout: Duration) -> Result<Option<Work>, Error> {
+        let Some(notice) = self.mailbox.receive(channel, timeout)? else {
+            return Ok(None);
+        };
+        match self.exchange(Action::Launch(notice), None)? {
+            Answer::Work(work) => Ok(work.map(|w| *w)),
+            Answer::Data(_) => Err(Error::State("unexpected launch response")),
+        }
+    }
+
+    pub fn command_exit(&self, notice: Notice, exit: CommandExit) -> Result<(), Error> {
+        self.call(Action::Exit(notice, exit), None).map(drop)
+    }
+
+    pub fn progress(
+        &self,
+        attempt: u64,
+        password: JobPassword,
+        progress: Progress,
+    ) -> Result<Response, Error> {
+        // Bound feedback separately, including untrusted event names.
+        if password.expose().len() != 64
+            || serde_json::to_vec(&progress).map_or(true, |v| v.len() > MAX_PAYLOAD + 4096)
+        {
+            return Err(Error::State("invalid task feedback"));
+        }
+        self.call(Action::Update(attempt, password, progress), None)
+    }
+
+    pub fn cancelled(&self, attempt: u64) -> Result<bool, Error> {
+        let answer = self.call(Action::Cancelled(attempt), None)?;
+        Ok(answer.value == true)
+    }
+}
+
+pub struct Runtime {
+    endpoint: Endpoint,
+    owner: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Runtime {
+    pub fn start(python_slots: usize, shell_slots: usize) -> Result<Self, Error> {
+        let service = Service::new(python_slots, shell_slots)?;
+        let (tx, rx) = sync_channel(128);
+        let mailbox = Arc::new(Mailbox::default());
+        mailbox.publish(service.epoch(), vec![]);
+        let endpoint = Endpoint {
+            tx,
+            mailbox: mailbox.clone(),
+        };
+        let owner = Builder::new()
+            .name("takler-owner".into())
+            .spawn(move || {
+                Driver {
+                    service,
+                    rx,
+                    mailbox,
+                    started: Instant::now(),
+                    fault: None,
+                }
+                .run();
+            })
+            .map_err(|_| Error::State("cannot start service thread"))?;
+        Ok(Self {
+            endpoint,
+            owner: Mutex::new(Some(owner)),
+        })
+    }
+
+    pub fn endpoint(&self) -> Endpoint {
+        self.endpoint.clone()
+    }
+
+    /// A failed close leaves the owner available to receive final reports.
+    /// The caller can halt, reconcile outstanding work and try again.
+    pub fn close(&self) -> Result<(), Error> {
+        let mut owner = self.owner.lock().map_err(|_| CLOSED)?;
+        if owner.is_none() {
+            return Ok(());
+        }
+        self.endpoint.call(Action::Close, None)?;
+        owner
+            .take()
+            .unwrap()
+            .join()
+            .map_err(|_| Error::State("service thread failed"))
+    }
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        let _ = self.close();
+    }
+}
+
+struct Driver {
+    service: Service,
+    rx: Receiver<Message>,
+    mailbox: Arc<Mailbox>,
+    started: Instant,
+    fault: Option<String>,
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        self.mailbox.close();
+    }
+}
+
+impl Driver {
+    fn now(&self) -> Moment {
+        Moment {
+            elapsed_ms: self.started.elapsed().as_millis() as u64,
+            utc_seconds: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+        }
+    }
+
+    fn handle(&mut self, action: Action) -> Result<Answer, Error> {
+        let now = self.now();
+        let value = match action {
+            Action::Command(command, local) => {
+                let status = matches!(command, Request::Status {});
+                let result = matches!(command, Request::Result { .. });
+                let restart = matches!(command, Request::Restart {});
+                let mut value = self.service.command(command, local, now)?;
+                if restart {
+                    self.fault = None;
+                }
+                if status {
+                    value["queue"] = json!(self.mailbox.backlog());
+                }
+                if (status || result)
+                    && let Some(fault) = &self.fault
+                {
+                    value["scheduler_error"] = json!(fault);
+                }
+                value
+            }
+            Action::Register(implementation, channel, ephemeral) => {
+                self.service.register(implementation, channel, ephemeral)?;
+                Value::Null
+            }
+            Action::Launch(notice) => {
+                return Ok(Answer::Work(self.service.launch(notice)?.map(Box::new)));
+            }
+            Action::Exit(notice, exit) => {
+                self.service.command_exit(notice, exit)?;
+                Value::Null
+            }
+            Action::Update(id, password, message) => {
+                self.service.progress(id, &password, message)?;
+                Value::Null
+            }
+            Action::Cancelled(id) => json!(self.service.cancellation_requested(id)),
+            Action::Close if self.service.busy() => {
+                return Err(Error::State("outstanding attempt"));
+            }
+            Action::Close => Value::Null,
+        };
+        Ok(Answer::Data(Response {
+            epoch: self.service.epoch(),
+            value,
+        }))
+    }
+
+    fn dispatch(&mut self, message: Message) -> bool {
+        let close = matches!(message.action, Action::Close);
+        let result = self.handle(message.action);
+        let done = close && result.is_ok();
+        self.mailbox.publish(self.service.epoch(), vec![]);
+        // A one-place reply queue cannot block the owner on a slow client.
+        let _ = message.reply.send(result);
+        done
+    }
+
+    fn run(&mut self) {
+        let mut minute = None;
+        loop {
+            let now = self.now();
+            let due = self.service.next_due();
+            if minute != Some(now.utc_seconds / 60) || due.is_some_and(|t| t <= now.elapsed_ms) {
+                minute = Some(now.utc_seconds / 60);
+                if let Err(e) = self.service.tick(now) {
+                    self.fault = Some(e.to_string());
+                }
+                self.mailbox.publish(self.service.epoch(), vec![]);
+            }
+            if !self.service.pending() {
+                let timeout = self
+                    .service
+                    .next_due()
+                    .map_or(1000, |t| t.saturating_sub(now.elapsed_ms).min(1000));
+                match self.rx.recv_timeout(Duration::from_millis(timeout)) {
+                    Ok(message) => {
+                        if self.dispatch(message) {
+                            return;
+                        }
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Timeout) => continue,
+                }
+            }
+            // Do not let continuous arrival of commands starve the calendar
+            // or run a full traversal before giving control back to callers.
+            for _ in 0..16 {
+                let Ok(message) = self.rx.try_recv() else {
+                    break;
+                };
+                if self.dispatch(message) {
+                    return;
+                }
+            }
+            if self.service.pending() {
+                let notices = match self.service.advance(self.now()) {
+                    Ok(notices) => notices,
+                    Err(e) => {
+                        self.fault = Some(e.to_string());
+                        vec![]
+                    }
+                };
+                self.mailbox.publish(self.service.epoch(), notices);
+            }
+        }
+    }
+}
