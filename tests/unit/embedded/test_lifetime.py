@@ -1,6 +1,8 @@
 """Implicit local callbacks belong to the loaded definitions that use them."""
 
 import gc
+from functools import wraps
+import sys
 from threading import Event
 import weakref
 
@@ -47,6 +49,30 @@ def reject(server, handle):
     with pytest.raises(ValueError, match="unresolved_reference"):
         server.load(flow, replace=handle)
     return ref
+
+
+@pytest.mark.skipif(sys.implementation.name != "cpython", reason="reference counting")
+def test_unused_decorated_callbacks_need_no_cycle_collection():
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        flow, ref = make()
+        del flow
+        assert ref() is None
+    finally:
+        if enabled:
+            gc.enable()
+
+
+def test_metadata_copied_from_a_decorated_function_does_not_install_another_target():
+    flow, ref = make()
+
+    @wraps(ref())
+    def impostor(ctx):
+        raise AssertionError
+
+    with pytest.raises(TypeError):
+        flow.task("other", impostor)
 
 
 def test_only_the_current_closure_survives_repeated_replacement_and_a_failed_load():

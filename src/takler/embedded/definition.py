@@ -9,6 +9,7 @@ import json
 import re
 from typing import ClassVar, dataclass_transform
 from uuid import uuid4
+import weakref
 
 _TYPE = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+")
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
@@ -56,6 +57,13 @@ class Binding:
     ephemeral: bool
 
 
+@dataclass(frozen=True, slots=True)
+class _Declaration:
+    ref: TaskRef
+    owner: weakref.ReferenceType
+    ephemeral: bool
+
+
 def task(function=None, *, type_id: str | None = None, version: int = 1):
     """Declare a synchronous or coroutine task with a context as its first argument."""
     if function is None:
@@ -69,7 +77,9 @@ def task(function=None, *, type_id: str | None = None, version: int = 1):
     if hasattr(function, "__takler_task__"):
         raise ValueError("task already declared")
     ref = TaskRef(f"local.{uuid4().hex}" if type_id is None else type_id, version)
-    function.__takler_task__ = Binding(ref, function, type_id is None)
+    # Only a Flow or an active registration should retain captured data.
+    # The identity check also rejects metadata copied by functools.wraps.
+    function.__takler_task__ = _Declaration(ref, weakref.ref(function), type_id is None)
     return function
 
 
@@ -102,8 +112,8 @@ def binding(target) -> Binding:
         inspect.signature(target.execute).bind(None, None)
         return Binding(ref, target, False)
     found = getattr(target, "__takler_task__", None)
-    if isinstance(found, Binding) and found.target is target:
-        return found
+    if isinstance(found, _Declaration) and found.owner() is target:
+        return Binding(found.ref, target, found.ephemeral)
     raise TypeError("expected a decorated task function or Task subclass")
 
 
