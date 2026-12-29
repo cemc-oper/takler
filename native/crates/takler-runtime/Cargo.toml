@@ -7,6 +7,5 @@ license.workspace = true
 
 [dependencies]
 takler-core = { path = "../takler-core" }
-
-[dev-dependencies]
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
