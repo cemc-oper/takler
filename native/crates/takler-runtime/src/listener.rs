@@ -1,0 +1,215 @@
+//! Explicitly enabled loopback transport. One bounded request per connection.
+//! Only a manager can load a definition. A job can only report on its attempt.
+
+use crate::{Endpoint, MAX_PAYLOAD, Progress, Response};
+use serde::Deserialize;
+use serde_json::json;
+use std::io::{self, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::thread::{Builder, JoinHandle};
+use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
+use takler_core::{Error, JobPassword};
+
+const READERS: usize = 4;
+const DEADLINE: Duration = Duration::from_secs(3);
+const MAX_FRAME: usize = 32 * 1024 * 1024;
+const DENIED: Error = Error::State("access denied");
+const INVALID: Error = Error::State("invalid command frame");
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Child {
+    attempt: u64,
+    progress: Progress,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wait {
+    epoch: u64,
+    timeout_ms: u64,
+}
+
+pub struct Listener {
+    address: SocketAddr,
+    stopping: Arc<AtomicBool>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl Listener {
+    pub fn bind(
+        endpoint: Endpoint,
+        address: SocketAddr,
+        token: JobPassword,
+    ) -> Result<Self, Error> {
+        if !address.ip().is_loopback()
+            || token.expose().len() != 64
+            || !token.expose().bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(Error::State(
+                "expected a loopback address and 64 hexadecimal token characters",
+            ));
+        }
+        let socket = Arc::new(
+            TcpListener::bind(address).map_err(|_| Error::State("cannot bind service listener"))?,
+        );
+        let address = socket
+            .local_addr()
+            .map_err(|_| Error::State("cannot identify service address"))?;
+        let mut listener = Self {
+            address,
+            stopping: Arc::default(),
+            workers: Vec::new(),
+        };
+        for n in 0..READERS {
+            let socket = socket.clone();
+            let client = endpoint.clone();
+            let stop = listener.stopping.clone();
+            let token = token.clone();
+            let thread = Builder::new()
+                .name(format!("takler-listener-{n}"))
+                .spawn(move || {
+                    while !stop.load(Ordering::Acquire) {
+                        match socket.accept() {
+                            Ok((mut stream, peer)) => {
+                                if stop.load(Ordering::Acquire) {
+                                    break;
+                                }
+                                if peer.ip().is_loopback() {
+                                    let _ = serve(&mut stream, &client, &token);
+                                }
+                            }
+                            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
+                        }
+                    }
+                })
+                .map_err(|_| Error::State("cannot start listener worker"))?;
+            listener.workers.push(thread);
+        }
+        Ok(listener)
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+        // Wake each outstanding accept. Busy workers have their own deadline
+        // and recheck the shutdown flag before accepting a new connection.
+        for _ in &self.workers {
+            let _ = TcpStream::connect_timeout(&self.address, Duration::from_millis(100));
+        }
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn read_frame(stream: &mut TcpStream, mut buffer: &mut [u8], limit: Instant) -> Result<(), Error> {
+    while !buffer.is_empty() {
+        let left = limit
+            .checked_duration_since(Instant::now())
+            .ok_or(INVALID)?;
+        stream.set_read_timeout(Some(left)).map_err(|_| INVALID)?;
+        let read = stream.read(buffer).map_err(|_| INVALID)?;
+        if read == 0 {
+            return Err(INVALID);
+        }
+        buffer = &mut buffer[read..];
+    }
+    Ok(())
+}
+
+fn receive(
+    stream: &mut TcpStream,
+    client: &Endpoint,
+    token: &JobPassword,
+    limit: Instant,
+) -> Result<Response, Error> {
+    // TK01 | role | credential (64 ASCII bytes) | u32 BE | UTF-8 JSON
+    let mut header = [0u8; 73];
+    read_frame(stream, &mut header, limit)?;
+    if &header[..4] != b"TK01" {
+        return Err(INVALID);
+    }
+    let given = &header[5..69];
+    let role = header[4];
+    let max = match role {
+        b'M' => MAX_FRAME,
+        b'W' => 128,
+        b'C' => MAX_PAYLOAD + 4096,
+        _ => return Err(INVALID),
+    };
+    let size = u32::from_be_bytes(header[69..].try_into().unwrap()) as usize;
+    if size == 0 || size > max {
+        return Err(INVALID);
+    }
+    if role != b'C' && !bool::from(given.ct_eq(token.expose().as_bytes())) {
+        // Discard the bounded frame without decoding it. Closing a socket
+        // with unread input can reset the peer before it receives the error.
+        let mut discard = [0_u8; 4096];
+        let mut left = size;
+        while left != 0 {
+            let n = left.min(discard.len());
+            read_frame(stream, &mut discard[..n], limit)?;
+            left -= n;
+        }
+        return Err(DENIED);
+    }
+    let mut body = vec![0; size];
+    read_frame(stream, &mut body, limit)?;
+    match role {
+        b'M' => client.control(&body, false),
+        b'W' => {
+            let args: Wait = serde_json::from_slice(&body).map_err(|_| INVALID)?;
+            let epoch = client.wait(args.epoch, Duration::from_millis(args.timeout_ms.min(250)))?;
+            Ok(Response {
+                epoch,
+                value: json!(null),
+            })
+        }
+        _ => {
+            let args: Child = serde_json::from_slice(&body).map_err(|_| INVALID)?;
+            let pw = JobPassword::new(std::str::from_utf8(given).map_err(|_| DENIED)?.into());
+            client
+                .progress(args.attempt, pw, args.progress)
+                .map_err(|_| DENIED)
+        }
+    }
+}
+
+fn serve(stream: &mut TcpStream, client: &Endpoint, token: &JobPassword) -> io::Result<()> {
+    let limit = Instant::now() + DEADLINE;
+    let result = receive(stream, client, token, limit);
+    let mut body = match result {
+        Ok(answer) => serde_json::to_vec(&answer)?,
+        Err(e) => serde_json::to_vec(&json!({"error":e.to_string()}))?,
+    };
+    if body.len() > MAX_FRAME {
+        body = br#"{"error":"response too large"}"#.to_vec();
+    }
+    let length = (body.len() as u32).to_be_bytes();
+    for mut buffer in [&length[..], body.as_slice()] {
+        while !buffer.is_empty() {
+            let remaining = limit
+                .checked_duration_since(Instant::now())
+                .ok_or(io::ErrorKind::TimedOut)?;
+            stream.set_write_timeout(Some(remaining))?;
+            let count = stream.write(buffer)?;
+            if count == 0 {
+                return Err(io::ErrorKind::WriteZero.into());
+            }
+            buffer = &buffer[count..];
+        }
+    }
+    Ok(())
+}
