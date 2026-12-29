@@ -122,6 +122,29 @@ def test_explicit_registration_is_service_scoped_and_remote_replacement_can_be_s
     assert keep() is None
 
 
+def test_shutdown_releases_pins_and_runs_finalizers_outside_the_registry_lock():
+    calls = []
+    with tk.Server() as server:
+        flow, ref = make()
+        server.register(ref())
+        server.load(flow)
+
+        def finalizer():
+            # A finalizer may re-enter the host. Avoid blocking on a broken
+            # implementation so a regression cannot hang the test process.
+            calls.append((server._closed, server._workers._lock.locked()))
+            if calls[-1] == (True, False):
+                server.close()
+
+        cleanup = weakref.finalize(ref(), finalizer)
+        del flow
+        assert ref() is not None
+    gc.collect()
+    assert not cleanup.alive
+    assert calls == [(True, False)]
+    assert not server._pinned
+
+
 def test_replacement_during_execution_does_not_retire_the_running_implementation():
     entered = Event()
     release = Event()

@@ -121,7 +121,9 @@ class Workers:
             if thread is not current_thread():
                 thread.join()
         with self._lock:
-            self._bindings.clear()
+            retired, self._bindings = self._bindings, {}
+        # Dropping a callback can run arbitrary user finalizers.
+        retired.clear()
 
     def _worker(self):
         while True:

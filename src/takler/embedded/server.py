@@ -238,8 +238,9 @@ class Server(Client):
         with self._lock:
             if not self._closed:
                 self._host.close(park=park)
-                self._workers.join()
                 self._closed = True
+                self._pinned.clear()
+                self._workers.join()
                 if self._temporary is not None:
                     self._temporary.cleanup()
 
