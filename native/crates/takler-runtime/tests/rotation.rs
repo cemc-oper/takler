@@ -1,5 +1,5 @@
 use serde_json::json;
-use takler_core::{Control, Engine, Error, Outcome, Spec, Status, Ticket};
+use takler_core::{Control, Engine, Error, Outcome, Report, Spec, Status, Ticket, Update};
 use takler_runtime::{Dispatch, Rotation};
 
 fn sample(size: usize) -> Engine {
@@ -116,4 +116,118 @@ fn a_replaced_flow_starts_at_the_back_with_a_new_cursor() {
         host.0[1].generation,
         engine.node("/a").unwrap().generation()
     );
+}
+
+#[test]
+fn a_suspended_prefix_costs_positions_when_flows_compete_for_one_limit() {
+    for (padding, winner, next) in [
+        (255, "/a/work", "/b/work"),
+        (256, "/b/work", "/a/work"),
+        (257, "/b/work", "/a/work"),
+    ] {
+        let contender = json!({"type_id":"takler.task", "name":"work",
+            "in_limits":[{"node_path":"/a","limit_name":"slot"}]});
+        let mut left: Vec<_> = (0..padding)
+            .map(|i| json!({"type_id":"takler.task","name":format!("t{i}")}))
+            .collect();
+        left.push(contender.clone());
+        let mut engine = Engine::new(
+            serde_json::from_value(json!({
+                "kind":"takler.definition","schema_version":1,
+                "root":{"type_id":"takler.bunch","name":"","flows":[
+                    {"type_id":"takler.flow","name":"a","children":left,
+                     "limits":[{"name":"slot","limit":1}]},
+                    {"type_id":"takler.flow","name":"b","children":[contender]}
+                ]}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        engine.begin().unwrap();
+        for i in 0..padding {
+            engine
+                .control(&format!("/a/t{i}"), Control::Suspend)
+                .unwrap();
+        }
+        engine.commit();
+        let mut queue = Rotation::default();
+        let mut host = Host::default();
+        queue.request(&engine).unwrap();
+        while queue
+            .advance(&mut engine, 256, &mut host)
+            .unwrap()
+            .is_some()
+        {}
+        assert_eq!(host.0.len(), 1);
+        assert_eq!(host.0[0].path, winner);
+        assert_eq!(engine.usage("/a", "slot").unwrap(), (1, vec![winner]));
+        let attempt = host.0[0].attempt;
+        engine.commit();
+        engine.report(winner, attempt, Report::Complete).unwrap();
+        assert!(engine.commit().unwrap().scheduling.limit_free);
+        queue.request(&engine).unwrap();
+        while queue
+            .advance(&mut engine, 256, &mut host)
+            .unwrap()
+            .is_some()
+        {}
+        assert_eq!(host.0.len(), 2);
+        assert_eq!(host.0[1].path, next);
+        assert!(engine.report(winner, attempt, Report::Complete).is_err());
+        assert_eq!(engine.usage("/a", "slot").unwrap(), (1, vec![next]));
+        engine.audit_resources().unwrap();
+    }
+}
+
+#[test]
+fn repeated_changes_on_both_sides_of_a_cursor_preserve_one_followup_pass() {
+    let children: Vec<_> = (0..257)
+        .map(|i| {
+            json!({"type_id":"takler.task",
+        "name":format!("t{i}"),"trigger":"/a:go == set"})
+        })
+        .collect();
+    let mut engine = Engine::new(
+        serde_json::from_value(json!({
+            "kind":"takler.definition","schema_version":1,
+            "root":{"type_id":"takler.bunch","name":"","flows":[
+                {"type_id":"takler.flow","name":"a","children":children,
+                 "events":[{"name":"go"}]}
+            ]}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    engine.begin().unwrap();
+    for i in 1..256 {
+        engine
+            .control(&format!("/a/t{i}"), Control::Suspend)
+            .unwrap();
+    }
+    engine.commit();
+    let key = engine.key("/a").unwrap();
+    let mut queue = Rotation::default();
+    let mut host = Host::default();
+    queue.request(&engine).unwrap();
+    let head = queue.advance(&mut engine, 256, &mut host).unwrap().unwrap();
+    assert_eq!(
+        (head.visited, head.staged, head.finished_pass),
+        (256, 0, false)
+    );
+    for value in [true, false, true] {
+        engine
+            .write_attribute(key, Update::Event("go", value))
+            .unwrap();
+        assert!(engine.commit().unwrap().scheduling.state);
+        queue.request(&engine).unwrap();
+        assert_eq!(queue.len(), 1);
+    }
+    let mut passes = 0;
+    while let Some(slice) = queue.advance(&mut engine, 256, &mut host).unwrap() {
+        passes += usize::from(slice.started_pass);
+    }
+    assert_eq!(passes, 1);
+    assert_eq!(host.0.len(), 2);
+    assert_eq!(host.0[0].path, "/a/t256");
+    assert_eq!(host.0[1].path, "/a/t0");
 }
