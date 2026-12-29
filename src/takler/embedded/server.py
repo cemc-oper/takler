@@ -73,6 +73,29 @@ class Server(Client):
     async def __aexit__(self, *exc):
         await asyncio.to_thread(self.close)
 
+    def listen(self, address: str = "127.0.0.1:0", *, token: str | None = None):
+        """Open the native loopback listener on this service."""
+        with self._lock:
+            if token is None:
+                token = secrets.token_hex(32)
+            self._host.listen(address, token)
+            self._token = token
+        return self.address
+
+    def connect(self):
+        """Create a management client using the same network endpoint as other callers."""
+        from .remote import connect
+
+        if self.address is None:
+            raise RuntimeError("service is not listening")
+        return connect(self.address, token=self.token)
+
+    def serve(self, *, stop=None):
+        """Listen in the foreground until SIGINT, SIGTERM or a supplied event."""
+        from .bootstrap import foreground
+
+        foreground(self, stop)
+
     def register(self, *tasks):
         """Install trusted local functions or classes under their declared identities."""
         for target in tasks:

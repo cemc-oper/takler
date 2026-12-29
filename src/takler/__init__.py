@@ -13,6 +13,7 @@ __all__ = [
     "TaskContext",
     "TaskRef",
     "WaitTimeout",
+    "connect",
     "run",
     "run_async",
     "task",
