@@ -176,6 +176,27 @@ def test_invalid_abort_keeps_the_child_able_to_report(
     assert seen == ["init", "complete"]
 
 
+def test_unrepresentable_result_is_refused_before_sending(
+    monkeypatch, child_environment
+):
+    from takler.embedded import shell
+
+    seen = []
+
+    def accept(target, role, key, payload):
+        seen.append(payload["progress"])
+
+    monkeypatch.setattr(shell, "exchange", accept)
+    with tk.child() as child:
+        with pytest.raises(ValueError, match="64-bit"):
+            child.complete(2**64)
+        with pytest.raises(ValueError, match="string keys"):
+            child.complete([{1: "lost", "1": "duplicate"}])
+        child.complete("ok")
+    assert [item["kind"] for item in seen] == ["init", "complete"]
+    assert seen[-1]["result"] == "ok"
+
+
 def test_local_script_needs_no_daemon_or_python_task_workers(monkeypatch):
     monkeypatch.setenv("TAKLER_ADMIN_TOKEN", "must not be inherited")
     result = tk.run(example(tk.Shell(script=CHILD)), workers=0, timeout=TIMEOUT)

@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Mapping
 from uuid import uuid4
 
-from .definition import Binding, TaskRef, encode
+from .definition import Binding, TaskRef, encode, validate_data
 from .executor import _reason
 from .remote import ResultRejected, _key, _target, exchange
 
@@ -92,6 +92,7 @@ class Child:
         self._report("meter", name=name, value=value)
 
     def complete(self, result=None):
+        validate_data(result)
         self._report("complete", result=result)
 
     def abort(self, reason: str):

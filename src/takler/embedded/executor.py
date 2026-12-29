@@ -8,7 +8,7 @@ import json
 import logging
 from threading import Lock, Thread, current_thread
 
-from .definition import Binding, encode
+from .definition import Binding, encode, validate_data
 
 _logger = logging.getLogger(__name__)
 
@@ -142,6 +142,7 @@ class Workers:
                 target = self._bindings[grant["key"]].target
             ctx.raise_if_cancelled()
             result = _invoke(target, ctx, grant["inputs"])
+            validate_data(result)
             ctx._send("complete", result=result)
         except BaseException as exc:
             # A callback may raise CancelledError or SystemExit. Neither should

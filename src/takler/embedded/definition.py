@@ -15,6 +15,24 @@ _TYPE = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+")
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 
 
+def validate_data(value, depth=0):
+    """Reject JSON conversions that could silently change a task's data."""
+    # Leave room for command, progress and journal envelopes inside the
+    # native JSON decoder's nesting limit.
+    if depth > 100:
+        raise ValueError("task data exceeds 100 levels of nesting or is circular")
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ValueError("task data requires string keys")
+            validate_data(item, depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            validate_data(item, depth + 1)
+    elif isinstance(value, int) and not -(2**63) <= value < 2**64:
+        raise ValueError("task integer outside the supported 64-bit range")
+
+
 def encode(value) -> bytes:
     """Use the same finite JSON values for local and remote definitions."""
     return json.dumps(
@@ -278,6 +296,10 @@ class Flow(Group):
     def _document(self, *, local):
         if not local and any(b.ephemeral for b in self._bindings.values()):
             raise ValueError("a local task requires an in-process service")
+        # Inputs may contain mutable containers changed since task().
+        for _, action in self._actions:
+            if action["kind"] == "python":
+                validate_data(action["inputs"])
         return {"flow": self._spec, "actions": self._actions}
 
     def document(self):

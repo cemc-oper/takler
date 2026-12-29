@@ -80,6 +80,14 @@ def test_worker_process_dies_after_a_side_effect_without_a_result(tmp_path):
         with server.connect() as client:
             with pytest.raises(RuntimeError):
                 client._command("finish_recovery")
+        with pytest.raises(ValueError, match="64-bit"):
+            server.reconcile(
+                handle,
+                pending,
+                evidence="independent result file",
+                result={"id": 2**64},
+            )
+        assert run.result().pending == (pending,)
         server.reconcile(
             handle, pending, evidence="independent result file", result={"id": 1}
         )

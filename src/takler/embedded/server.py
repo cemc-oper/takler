@@ -15,7 +15,7 @@ from takler._native.binding import load_core
 from takler._native.capabilities import supports_embedded
 
 from .client import Client, Handle, RunResult, _seconds
-from .definition import Flow, binding, encode
+from .definition import Flow, binding, encode, validate_data
 from .executor import Workers
 from .shell import Shell
 
@@ -208,6 +208,8 @@ class Server(Client):
         """Resolve one uncertain attempt from independent evidence, without resubmitting it."""
         if (abort is None) == (result is _UNSET):
             raise ValueError("provide exactly one of result and abort")
+        if abort is None:
+            validate_data(result)
         outcome = (
             {"kind": "complete", "result": result}
             if abort is None
