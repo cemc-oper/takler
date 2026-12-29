@@ -1,0 +1,113 @@
+//! Read-only projections. Execution credentials remain in the service.
+use super::{Service, owner};
+use crate::{Channel, Handle, Stage};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use takler_core::{Error, Status};
+
+impl Service {
+    pub(super) fn phase(&self, path: &str) -> Result<&'static str, Error> {
+        let run = &self.runs[path];
+        if run.handle.run == 0 {
+            return Ok("loaded");
+        }
+        if run.due.is_some() {
+            return Ok("scheduled");
+        }
+        let mut active = false;
+        for (ticket, _, stage) in self.attempts.active() {
+            if owner(&ticket.path) == path {
+                if stage == Stage::Uncertain {
+                    return Ok("uncertain");
+                }
+                active = true;
+            }
+        }
+        if run.cancelled {
+            return Ok(if active { "cancelling" } else { "cancelled" });
+        }
+        if !active {
+            match self.engine.node(path)?.status() {
+                Status::Complete => return Ok("complete"),
+                Status::Aborted if !self.rotation.contains(self.engine.key(path)?) => {
+                    return Ok("failed");
+                }
+                _ => {}
+            }
+        }
+        Ok(if run.suspended || !self.engine.service().running() {
+            "paused"
+        } else {
+            "running"
+        })
+    }
+
+    pub(super) fn status(&self) -> Result<Value, Error> {
+        let mut flows = Vec::with_capacity(self.runs.len());
+        for (path, run) in &self.runs {
+            flows.push(
+                json!({"handle":run.handle,"state":self.phase(path)?,"ephemeral":run.ephemeral}),
+            );
+        }
+        Ok(
+            json!({"flows":flows,"running":self.engine.service().running(),"revision":self.engine.revision(),
+            "observation":self.observation,"epoch":self.epoch,"metrics":self.metrics,
+            "pending_flows":self.rotation.len(),"inflight":self.attempts.active().count(),
+            "python_free":self.attempts.free(Channel::Python),"shell_free":self.attempts.free(Channel::Shell)}),
+        )
+    }
+
+    pub(super) fn inspect(&self, path: &str) -> Result<Value, Error> {
+        let node = self.engine.node(path)?;
+        let spec = node.attributes();
+        let events: BTreeMap<_, _> = spec
+            .events
+            .iter()
+            .map(|e| (&e.name, node.event(&e.name)))
+            .collect();
+        let meters: BTreeMap<_, _> = spec
+            .meters
+            .iter()
+            .map(|m| (&m.name, node.meter(&m.name)))
+            .collect();
+        let limits: BTreeMap<_, _> = spec
+            .limits
+            .iter()
+            .map(|l| (&l.name, node.runtime().current_tokens(&l.name)))
+            .collect();
+        Ok(
+            json!({"path":path,"state":node.status(),"suspended":node.suspended(),"revision":self.engine.revision(),
+            "execution":node.execution(),"events":events,"meters":meters,"limits":limits,"observation":self.checks.get(path)}),
+        )
+    }
+
+    pub(super) fn result(&self, handle: &Handle) -> Result<Value, Error> {
+        let Ok(run) = self.validate(handle) else {
+            return Ok(json!({"state":"replaced","handle":handle}));
+        };
+        let state = self.phase(&handle.path)?;
+        let pending: Vec<_> = self
+            .attempts
+            .active()
+            .filter(|(t, _, s)| owner(&t.path) == handle.path && *s == Stage::Uncertain)
+            .map(|(t, _, _)| json!({"path":t.path,"attempt":t.attempt}))
+            .collect();
+        let failure = if state == "failed" {
+            self.engine
+                .nodes()
+                .find(|n| {
+                    n.kind().is_task()
+                        && n.status() == Status::Aborted
+                        && owner(n.path()) == handle.path
+                })
+                .map(|n| json!({"path":n.path(),"reason":n.execution().reason}))
+        } else {
+            None
+        };
+        let outputs = matches!(state, "complete" | "failed" | "cancelled").then_some(&run.outputs);
+        Ok(
+            json!({"handle":handle,"state":state,"failure":failure,"pending":pending,
+            "outputs":outputs,"due_ms":run.due,"revision":self.engine.revision()}),
+        )
+    }
+}

@@ -42,6 +42,10 @@ impl Rotation {
         self.pending.len()
     }
 
+    pub(crate) fn contains(&self, key: NodeKey) -> bool {
+        self.pending.iter().any(|t| t.key == key)
+    }
+
     /// Keep the position of a flow already in the queue, including when it
     /// has yielded partway through a pass. Drop detached identities.
     pub fn request(&mut self, engine: &Engine) -> Result<(), Error> {

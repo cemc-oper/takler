@@ -1,0 +1,238 @@
+use serde_json::{Value, json};
+use takler_core::{Error, JobPassword, Status};
+use takler_runtime::{Channel, Implementation, Moment, Notice, Progress, Request, Service};
+
+fn exec(s: &mut Service, request: Value) -> Result<Value, Error> {
+    s.command(
+        serde_json::from_value(request).unwrap(),
+        true,
+        Moment::default(),
+    )
+}
+
+fn pending(s: &mut Service) -> Vec<Notice> {
+    let mut work = vec![];
+    for _ in 0..100 {
+        if !s.pending() {
+            return work;
+        }
+        work.extend(s.advance(Moment::default()).unwrap());
+    }
+    panic!("unbounded work without new input")
+}
+
+fn example() -> Value {
+    json!({
+        "flow":{"type_id":"takler.flow","name":"f","children":[
+            {"name":"a","type_id":"takler.task","events":[{"name":"ready"}],"meters":[{"name":"step","min_value":0,"max_value":100}]},
+            {"name":"b","type_id":"takler.task","trigger":"./a:ready == set and ./a:step >= 2"},
+            {"name":"c","type_id":"takler.task","trigger":"./a == complete"}
+        ]},
+        "actions":[
+            ["/f/a",{"kind":"python","implementation":{"type_id":"demo.check","version":1},"inputs":{"file":"sample"}}],
+            ["/f/b",{"kind":"inline"}],["/f/c",{"kind":"inline"}]
+        ]
+    })
+}
+fn named(s: &mut Service) -> (Value, Value) {
+    s.register(
+        Implementation {
+            type_id: "demo.check".into(),
+            version: 1,
+        },
+        Channel::Python,
+        false,
+    )
+    .unwrap();
+    let definition = exec(s, json!({"op":"load","document":example()})).unwrap();
+    let run = exec(s, json!({"op":"begin","definition":definition})).unwrap();
+    (definition, run)
+}
+
+fn state(s: &mut Service, path: &str) -> Value {
+    exec(s, json!({"op":"inspect","path":path})).unwrap()["state"].clone()
+}
+
+#[test]
+fn event_and_meter_open_an_independent_branch_before_the_function_returns() {
+    let mut s = Service::new(1, 0).unwrap();
+    assert_eq!(
+        exec(&mut s, json!({"op":"status"})).unwrap()["flows"],
+        json!([])
+    );
+    assert!(exec(&mut s, json!({"op":"load","document":example()})).is_err());
+    let (definition, run) = named(&mut s);
+    let notices = pending(&mut s);
+    assert_eq!(notices.len(), 1);
+    let n = notices[0];
+    let work = s.launch(n).unwrap().unwrap();
+    assert_eq!(work.implementation, "demo.check@1");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&work.inputs).unwrap(),
+        json!({"file":"sample"})
+    );
+    let pw = work.grant.password;
+    assert!(exec(&mut s, json!({"op":"begin","definition":definition})).is_err());
+    let event = || Progress::Event {
+        name: "ready".into(),
+        value: true,
+    };
+    assert!(
+        s.progress(n.attempt, &JobPassword::new("other".into()), event())
+            .is_err()
+    );
+    s.progress(n.attempt, &pw, event()).unwrap();
+    pending(&mut s);
+    assert_eq!(state(&mut s, "/f/b"), "queued");
+    let pinned = s.pin().unwrap();
+    s.progress(
+        n.attempt,
+        &pw,
+        Progress::Meter {
+            name: "step".into(),
+            value: 2,
+        },
+    )
+    .unwrap();
+    assert!(pending(&mut s).is_empty());
+    assert_eq!(state(&mut s, "/f/b"), "complete");
+    assert_eq!(state(&mut s, "/f/c"), "queued");
+    assert_eq!(pinned.node("/f/b").unwrap().runtime.status, Status::Queued);
+    let view = exec(&mut s, json!({"op":"inspect","path":"/f/a"})).unwrap();
+    assert!(!view.to_string().contains(pw.expose()));
+    assert_eq!(view["events"]["ready"], true);
+    assert_eq!(view["meters"]["step"], 2);
+    s.progress(
+        n.attempt,
+        &pw,
+        Progress::Complete {
+            result: json!({"ok":true}),
+        },
+    )
+    .unwrap();
+    pending(&mut s);
+    let answer = exec(&mut s, json!({"op":"result","run":run})).unwrap();
+    assert_eq!(answer["state"], "complete");
+    assert_eq!(answer["outputs"]["/f/a"]["ok"], true);
+    assert!(!s.busy());
+    assert!(s.progress(n.attempt, &pw, event()).is_err());
+}
+
+#[test]
+fn a_saturated_executor_cannot_stall_the_clock_or_another_flow() {
+    let mut s = Service::new(1, 0).unwrap();
+    named(&mut s);
+    let notice = pending(&mut s)[0];
+    s.launch(notice).unwrap().unwrap();
+    let mut doc = example();
+    doc["flow"]["name"] = json!("g");
+    doc["flow"]["children"][1]["trigger"] = Value::Null;
+    doc["flow"]["children"][1]["times"] = json!([{"time":"00:01"}]);
+    for name in ["a", "b", "c"].iter().enumerate() {
+        doc["actions"][name.0][0] = json!(format!("/g/{}", name.1));
+    }
+    let def = exec(&mut s, json!({"op":"load","document":doc})).unwrap();
+    assert_eq!(pending(&mut s), []);
+    assert_eq!(state(&mut s, "/g/b"), "unknown");
+    exec(&mut s, json!({"op":"begin","definition":def,"delay_ms":80})).unwrap();
+    assert_eq!(s.next_due(), Some(80));
+    pending(&mut s);
+    s.tick(Moment {
+        elapsed_ms: 79,
+        utc_seconds: 59,
+    })
+    .unwrap();
+    pending(&mut s);
+    assert_eq!(state(&mut s, "/g/b"), "queued");
+    s.tick(Moment {
+        elapsed_ms: 80,
+        utc_seconds: 60,
+    })
+    .unwrap();
+    assert_eq!(pending(&mut s), []);
+    assert_eq!(state(&mut s, "/g/a"), "queued");
+    assert_eq!(state(&mut s, "/g/b"), "complete");
+    assert_eq!(state(&mut s, "/f/a"), "active");
+    assert!(s.next_due().is_none());
+    let view = exec(&mut s, json!({"op":"status"})).unwrap();
+    assert!(view["metrics"]["deferred"].as_u64().unwrap() > 0);
+    assert_eq!(view["python_free"], 0);
+}
+
+#[test]
+fn cancellation_waits_for_a_real_exit_and_protects_replacement() {
+    let mut s = Service::new(1, 0).unwrap();
+    let (_, run) = named(&mut s);
+    let n = pending(&mut s)[0];
+    let grant = s.launch(n).unwrap().unwrap().grant;
+    let replace = || json!({"op":"load","replace":run,"document":example()});
+    let result = || json!({"op":"result","run":run});
+    exec(&mut s, json!({"op":"cancel","run":run})).unwrap();
+    assert!(s.cancellation_requested(n.attempt));
+    assert_eq!(exec(&mut s, result()).unwrap()["state"], "cancelling");
+    assert!(exec(&mut s, replace()).is_err());
+    s.progress(
+        n.attempt,
+        &grant.password,
+        Progress::Abort {
+            reason: "cancelled".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(exec(&mut s, result()).unwrap()["state"], "cancelled");
+    let second = exec(&mut s, replace()).unwrap();
+    assert_ne!(run["generation"], second["generation"]);
+    assert_eq!(exec(&mut s, result()).unwrap()["state"], "replaced");
+    assert!(pending(&mut s).is_empty());
+    assert!(exec(&mut s, json!({"op":"begin","definition":run,"force":true})).is_err());
+    exec(&mut s, json!({"op":"begin","definition":second})).unwrap();
+    let another = pending(&mut s);
+    assert_eq!(another.len(), 1);
+    assert_ne!(another[0].attempt, n.attempt);
+    assert!(
+        s.progress(
+            n.attempt,
+            &grant.password,
+            Progress::Complete {
+                result: Value::Null
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn failure_reaches_a_terminal_result_despite_a_blocked_successor() {
+    let mut s = Service::new(1, 0).unwrap();
+    let (_, run) = named(&mut s);
+    let n = pending(&mut s)[0];
+    let grant = s.launch(n).unwrap().unwrap().grant;
+    exec(&mut s, json!({"op":"halt"})).unwrap();
+    s.progress(
+        n.attempt,
+        &grant.password,
+        Progress::Abort {
+            reason: "no input".into(),
+        },
+    )
+    .unwrap();
+    exec(&mut s, json!({"op":"restart"})).unwrap();
+    pending(&mut s);
+    let answer = exec(&mut s, json!({"op":"result","run":run})).unwrap();
+    assert_eq!(answer["state"], "failed");
+    assert_eq!(answer["failure"]["reason"], "no input");
+    assert_eq!(state(&mut s, "/f/c"), "queued");
+    let next = exec(&mut s, json!({"op":"begin","definition":run,"force":true})).unwrap();
+    assert_eq!(next["run"], 2);
+    assert_eq!(
+        exec(&mut s, json!({"op":"result","run":run})).unwrap()["state"],
+        "replaced"
+    );
+}
+
+#[test]
+fn management_cannot_install_code_grant_execution_or_forge_a_worker_exit() {
+    for op in ["register", "install", "launch", "command_exit", "report"] {
+        assert!(serde_json::from_value::<Request>(json!({"op":op})).is_err());
+    }
+}

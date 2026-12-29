@@ -129,6 +129,13 @@ impl Attempts {
         Ok(())
     }
 
+    pub(crate) fn path(&self, id: u64) -> Result<&str, Error> {
+        self.inflight
+            .get(&id)
+            .map(|entry| entry.grant.ticket.path.as_str())
+            .ok_or(Error::AttemptMismatch)
+    }
+
     pub fn cancelled(&self, attempt: u64) -> bool {
         self.inflight.get(&attempt).is_none_or(|e| e.cancelled)
     }

@@ -1,0 +1,102 @@
+//! Data accepted by the service owner. Installation, worker grants and local
+//! command exit are deliberately absent from the management protocol.
+
+use crate::{Document, MAX_PAYLOAD};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use takler_core::Error;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Handle {
+    pub path: String,
+    pub generation: String,
+    pub run: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Status {},
+    Inspect {
+        path: String,
+    },
+    Load {
+        document: Box<Document>,
+        #[serde(default)]
+        replace: Option<Handle>,
+    },
+    Begin {
+        definition: Handle,
+        #[serde(default)]
+        delay_ms: u64,
+        #[serde(default)]
+        force: bool,
+    },
+    Result {
+        run: Handle,
+    },
+    Cancel {
+        run: Handle,
+    },
+    Suspend {
+        path: String,
+    },
+    Resume {
+        path: String,
+    },
+    SetEvent {
+        path: String,
+        name: String,
+        value: bool,
+    },
+    SetMeter {
+        path: String,
+        name: String,
+        value: i64,
+    },
+    Halt {},
+    Restart {},
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Progress {
+    Init {
+        task_id: String,
+    },
+    Event {
+        name: String,
+        value: bool,
+    },
+    Meter {
+        name: String,
+        value: i64,
+    },
+    Complete {
+        #[serde(default)]
+        result: Value,
+    },
+    Abort {
+        reason: String,
+    },
+}
+
+impl Progress {
+    pub(crate) fn validate(&self) -> Result<(), Error> {
+        match self {
+            Self::Init { task_id } if task_id.is_empty() || task_id.len() > 256 => {
+                Err(Error::State("invalid task id"))
+            }
+            Self::Abort { reason } if reason.is_empty() || reason.len() > 4096 => {
+                Err(Error::State("invalid abort reason"))
+            }
+            Self::Complete { result }
+                if serde_json::to_vec(result).map_or(true, |v| v.len() > MAX_PAYLOAD) =>
+            {
+                Err(Error::State("task result exceeds 64 KiB"))
+            }
+            _ => Ok(()),
+        }
+    }
+}

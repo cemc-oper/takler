@@ -121,6 +121,11 @@ impl Catalog {
             if path.len() > 4096 || node.script_path.is_some() || node.extension.is_some() {
                 return Err(Error::State("unexpected path or executable data"));
             }
+            // Automatic subtree reset or completion can retire a descendant
+            // while its worker owns a grant. Require an explicit handoff.
+            if node.repeat.is_some() || node.complete_trigger.is_some() {
+                return Err(Error::State("automatic subtree resets are unsupported"));
+            }
             if !node.type_id.is_task() {
                 for child in &mut node.children {
                     todo.push((path.clone(), child));

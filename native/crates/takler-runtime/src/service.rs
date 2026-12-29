@@ -1,0 +1,512 @@
+//! One synchronous owner of a Bunch. All execution and transport happen
+//! outside its transactions. Times are explicit for deterministic tests.
+
+use crate::{
+    Attempts, Catalog, Channel, CommandExit, Document, Grant, Handle, Implementation, Notice,
+    Progress, Request, Rotation, Stage,
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, sync::Arc};
+use takler_core::{Control, Engine, Error, JobPassword, Report, RuntimeVersion, Update};
+
+const SLICE: usize = 256;
+const RESULT_BUDGET: usize = 4 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Moment {
+    /// Elapsed service time, monotonically increasing.
+    pub elapsed_ms: u64,
+    /// Real time, used only for UTC calendar rules.
+    pub utc_seconds: u64,
+}
+
+mod view;
+
+pub struct Work {
+    pub grant: Grant,
+    pub implementation: String,
+    pub inputs: Vec<u8>,
+}
+
+struct Run {
+    handle: Handle,
+    ephemeral: bool,
+    cancelled: bool,
+    suspended: bool,
+    due: Option<u64>,
+    outputs: BTreeMap<String, Value>,
+    output_bytes: usize,
+}
+
+#[derive(Default, Serialize)]
+struct Metrics {
+    slices: u64,
+    visits: u64,
+    passes: u64,
+    staged: u64,
+    deferred: u64,
+    ticks: u64,
+}
+
+#[derive(Serialize)]
+struct Check {
+    revision: u64,
+    sequence: u64,
+    elapsed_ms: u64,
+    reason: &'static str,
+    completion: Option<bool>,
+}
+
+pub struct Service {
+    engine: Engine,
+    catalog: Catalog,
+    attempts: Attempts,
+    rotation: Rotation,
+    runs: BTreeMap<String, Run>,
+    last_minute: Option<u64>,
+    metrics: Metrics,
+    epoch: u64,
+    observation: u64,
+    checks: BTreeMap<String, Check>,
+}
+
+fn owner(path: &str) -> &str {
+    path.strip_prefix('/')
+        .and_then(|p| p.find('/'))
+        .map_or(path, |i| &path[..i + 1])
+}
+
+impl Service {
+    pub fn new(python_slots: usize, shell_slots: usize) -> Result<Self, Error> {
+        let definition = serde_json::from_value(json!({
+            "kind":"takler.definition", "schema_version":1,
+            "root":{"type_id":"takler.bunch","name":"","flows":[]}
+        }))
+        .expect("static empty definition");
+        Ok(Self {
+            engine: Engine::new(definition)?,
+            catalog: Catalog::default(),
+            attempts: Attempts::new(python_slots, shell_slots)?,
+            rotation: Rotation::default(),
+            runs: BTreeMap::new(),
+            last_minute: None,
+            metrics: Metrics::default(),
+            epoch: 1,
+            observation: 0,
+            checks: BTreeMap::new(),
+        })
+    }
+
+    pub fn register(
+        &mut self,
+        implementation: Implementation,
+        channel: Channel,
+        ephemeral: bool,
+    ) -> Result<(), Error> {
+        self.catalog.register(implementation, channel, ephemeral)
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub fn pin(&mut self) -> Result<Arc<RuntimeVersion>, Error> {
+        self.engine.pin_runtime()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.attempts.active().next().is_some()
+    }
+
+    pub fn pending(&self) -> bool {
+        !self.rotation.is_empty()
+    }
+
+    pub fn cancellation_requested(&self, id: u64) -> bool {
+        self.attempts.cancelled(id)
+    }
+
+    pub fn next_due(&self) -> Option<u64> {
+        self.runs.values().filter_map(|run| run.due).min()
+    }
+
+    /// Publish only after successful settlement. Runtime-only transitions
+    /// (e.g. a command slot release) also wake clients observing a run.
+    fn publish(&mut self, capacity: bool, changed: bool) -> Result<(), Error> {
+        let batch = self.engine.commit();
+        if batch.is_some() || changed || capacity {
+            self.epoch += 1;
+        }
+        if !self.engine.service().running() {
+            self.rotation = Rotation::default();
+        } else if capacity
+            || batch.is_some_and(|b| {
+                let s = b.scheduling;
+                s.state || s.service || s.definition || s.limit_free
+            })
+        {
+            self.rotation.request(&self.engine)?;
+        }
+        Ok(())
+    }
+
+    fn validate(&self, expected: &Handle) -> Result<&Run, Error> {
+        self.runs
+            .get(&expected.path)
+            .filter(|run| run.handle == *expected)
+            .ok_or(Error::State("stale definition or run"))
+    }
+
+    fn require_idle(&self, path: &str) -> Result<(), Error> {
+        if self
+            .attempts
+            .active()
+            .any(|(t, _, _)| owner(&t.path) == path)
+        {
+            return Err(Error::State("outstanding attempt"));
+        }
+        Ok(())
+    }
+
+    fn load(
+        &mut self,
+        doc: Document,
+        replace: Option<Handle>,
+        local: bool,
+    ) -> Result<Value, Error> {
+        let compiled = self.catalog.compile(doc, local)?;
+        let path = format!("/{}", compiled.flow.name);
+        if let Some(old) = replace {
+            self.validate(&old)?;
+            if old.path != path {
+                return Err(Error::State("replacement name mismatch"));
+            }
+            self.require_idle(&path)?;
+            self.engine.attach(compiled.flow)?;
+            self.checks.retain(|k, _| owner(k) != path);
+        } else {
+            self.engine.load(compiled.flow)?;
+        }
+        let handle = Handle {
+            path: path.clone(),
+            generation: format!(
+                "{}-{}",
+                self.attempts.instance(),
+                self.engine.node(&path)?.generation()
+            ),
+            run: 0,
+        };
+        self.runs.insert(
+            path,
+            Run {
+                handle: handle.clone(),
+                ephemeral: compiled.ephemeral,
+                cancelled: false,
+                suspended: false,
+                due: None,
+                outputs: BTreeMap::new(),
+                output_bytes: 0,
+            },
+        );
+        Ok(json!(handle))
+    }
+
+    fn begin(
+        &mut self,
+        definition: Handle,
+        delay: u64,
+        force: bool,
+        now: Moment,
+    ) -> Result<Value, Error> {
+        let run = self.validate(&definition)?;
+        self.require_idle(&definition.path)?;
+        let next = run
+            .handle
+            .run
+            .checked_add(1)
+            .ok_or(Error::State("run counter exhausted"))?;
+        let due = now
+            .elapsed_ms
+            .checked_add(delay)
+            .ok_or(Error::State("delay out of range"))?;
+        let path = &definition.path;
+        self.engine.begin_selected(Some(path), force)?;
+        let run = self.runs.get_mut(path).unwrap();
+        run.handle.run = next;
+        run.due = (delay != 0).then_some(due);
+        run.cancelled = false;
+        run.outputs.clear();
+        run.output_bytes = 0;
+        self.checks.retain(|key, _| owner(key) != path);
+        self.engine.control(
+            path,
+            if run.suspended || delay != 0 {
+                Control::Suspend
+            } else {
+                Control::Resume
+            },
+        )?;
+        Self::calendar(&mut self.engine, path, now)?;
+        Ok(json!(run.handle))
+    }
+
+    fn suspend(&mut self, path: &str, value: bool) -> Result<(), Error> {
+        if let Some(run) = self.runs.get_mut(path) {
+            if run.cancelled && !value {
+                return Err(Error::State("cancelled run"));
+            }
+            run.suspended = value;
+            if run.due.is_some() {
+                return Ok(());
+            }
+        }
+        self.engine.control(
+            path,
+            if value {
+                Control::Suspend
+            } else {
+                Control::Resume
+            },
+        )
+    }
+
+    fn cancel(&mut self, handle: Handle) -> Result<(), Error> {
+        self.validate(&handle)?;
+        if handle.run == 0 {
+            return Err(Error::State("run not begun"));
+        }
+        let path = &handle.path;
+        if matches!(self.phase(path)?, "complete" | "failed" | "cancelled") {
+            return Err(Error::State("run is terminal"));
+        }
+        self.engine.control(path, Control::Suspend)?;
+        let run = self.runs.get_mut(path).unwrap();
+        run.cancelled = true;
+        run.due = None;
+        let ids: Vec<_> = self
+            .attempts
+            .active()
+            .filter(|(t, _, s)| owner(&t.path) == path && *s != Stage::ChildFinished)
+            .map(|(t, _, _)| t.attempt)
+            .collect();
+        for id in ids {
+            self.attempts.request_cancel(id)?;
+        }
+        Ok(())
+    }
+
+    /// Local and network commands go through this same validation and commit.
+    pub fn command(&mut self, request: Request, local: bool, now: Moment) -> Result<Value, Error> {
+        use Request::*;
+        let answer = match request {
+            Status {} => return self.status(),
+            Inspect { path } => return self.inspect(&path),
+            Result { run } => return self.result(&run),
+            Load { document, replace } => self.load(*document, replace, local)?,
+            Begin {
+                definition,
+                delay_ms,
+                force,
+            } => self.begin(definition, delay_ms, force, now)?,
+            Cancel { run } => {
+                self.cancel(run)?;
+                Value::Null
+            }
+            Suspend { path } => {
+                self.suspend(&path, true)?;
+                Value::Null
+            }
+            Resume { path } => {
+                self.suspend(&path, false)?;
+                Value::Null
+            }
+            SetEvent { path, name, value } => {
+                self.engine
+                    .write_attribute(self.engine.key(&path)?, Update::Event(&name, value))?;
+                Value::Null
+            }
+            SetMeter { path, name, value } => {
+                self.engine
+                    .write_attribute(self.engine.key(&path)?, Update::Meter(&name, value))?;
+                Value::Null
+            }
+            Halt {} => {
+                self.engine.halt(true);
+                Value::Null
+            }
+            Restart {} => {
+                self.engine.halt(false);
+                self.last_minute = None;
+                Value::Null
+            }
+        };
+        self.publish(false, true)?;
+        Ok(answer)
+    }
+
+    fn calendar(engine: &mut Engine, path: &str, now: Moment) -> Result<(), Error> {
+        let minute = (now.utc_seconds / 60 % 1440) as u16;
+        engine.update_calendar(path, minute / 60, minute % 60)
+    }
+
+    pub fn tick(&mut self, now: Moment) -> Result<(), Error> {
+        if !self.engine.service().running() {
+            return Ok(());
+        }
+        let minute = now.utc_seconds / 60;
+        let new_minute = self.last_minute != Some(minute);
+        let mut changed = false;
+        for (path, run) in &mut self.runs {
+            if run.due.is_some_and(|due| due <= now.elapsed_ms) {
+                run.due = None;
+                changed = true;
+                if !run.suspended {
+                    self.engine.control(path, Control::Resume)?;
+                }
+            }
+            if run.handle.run != 0 && new_minute {
+                Self::calendar(&mut self.engine, path, now)?;
+            }
+        }
+        if new_minute {
+            self.metrics.ticks += 1;
+            self.last_minute = Some(minute);
+        }
+        self.publish(false, changed)
+    }
+}
+
+impl Service {
+    /// Process at most one bounded turn. The caller must deliver each notice
+    /// to its own channel. No cursor or preparation escapes into a worker.
+    pub fn advance(&mut self, now: Moment) -> Result<Vec<Notice>, Error> {
+        if self.rotation.is_empty() {
+            return Ok(vec![]);
+        }
+        self.engine.start_checks();
+        let slice = self
+            .rotation
+            .advance(&mut self.engine, SLICE, &mut self.attempts);
+        let checks = self.engine.take_checks();
+        let stats = match slice {
+            Ok(Some(stats)) => stats,
+            Ok(None) => return Ok(vec![]),
+            Err(e) => {
+                // An error after earlier staging must not strand invisible
+                // reservations or execute the staged work on a later restart.
+                self.engine.halt(true);
+                for notice in self.attempts.take_staged() {
+                    self.attempts.launch(&mut self.engine, notice)?;
+                }
+                self.publish(false, true)?;
+                return Err(e);
+            }
+        };
+        self.metrics.slices += 1;
+        self.metrics.visits += stats.visited as u64;
+        self.metrics.staged += stats.staged as u64;
+        self.metrics.deferred += stats.deferred as u64;
+        self.metrics.passes += u64::from(stats.started_pass);
+        self.publish(false, stats.finished_pass)?;
+        // Keep the last facts returned by the core. An unchecked descendant
+        // does not inherit an ancestor's observation or a fabricated timestamp.
+        if !checks.is_empty() {
+            self.observation += 1;
+            for (path, reason, completion) in checks {
+                self.checks.insert(
+                    path,
+                    Check {
+                        revision: self.engine.revision(),
+                        sequence: self.observation,
+                        elapsed_ms: now.elapsed_ms,
+                        reason,
+                        completion,
+                    },
+                );
+            }
+        }
+        Ok(self.attempts.take_staged())
+    }
+
+    pub fn launch(&mut self, notice: Notice) -> Result<Option<Work>, Error> {
+        let grant = self.attempts.launch(&mut self.engine, notice)?;
+        self.publish(grant.is_none(), true)?;
+        let Some(grant) = grant else {
+            return Ok(None);
+        };
+        let spec = self.engine.node(&grant.ticket.path)?.attributes();
+        let (implementation, inputs) = match notice.channel {
+            Channel::Python => {
+                let ext = spec
+                    .extension
+                    .as_ref()
+                    .ok_or(Error::State("missing Python implementation"))?;
+                (ext.type_id.clone(), ext.data.clone())
+            }
+            Channel::Shell => (
+                spec.script_path
+                    .clone()
+                    .ok_or(Error::State("missing command template"))?,
+                vec![],
+            ),
+        };
+        Ok(Some(Work {
+            grant,
+            implementation,
+            inputs,
+        }))
+    }
+
+    pub fn command_exit(&mut self, notice: Notice, exit: CommandExit) -> Result<(), Error> {
+        self.attempts.command_exit(&mut self.engine, notice, exit)?;
+        self.publish(true, true)
+    }
+
+    pub fn progress(
+        &mut self,
+        id: u64,
+        password: &JobPassword,
+        message: Progress,
+    ) -> Result<(), Error> {
+        message.validate()?;
+        let before = self.attempts.free(Channel::Python);
+        let attempts = &mut self.attempts;
+        let engine = &mut self.engine;
+        match message {
+            Progress::Init { task_id } => {
+                attempts.report(engine, id, password, Report::Init { task_id })?
+            }
+            Progress::Abort { reason } => {
+                attempts.report(engine, id, password, Report::Abort { reason })?
+            }
+            Progress::Complete { result } => {
+                let path = attempts.path(id)?.to_owned();
+                let run = self
+                    .runs
+                    .get_mut(owner(&path))
+                    .ok_or(Error::AttemptMismatch)?;
+                let bytes = if result.is_null() {
+                    0
+                } else {
+                    result.to_string().len() + path.len() + 5
+                };
+                if run.output_bytes + bytes > RESULT_BUDGET {
+                    return Err(Error::State("run results exceed 4 MiB"));
+                }
+                attempts.report(engine, id, password, Report::Complete)?;
+                if !result.is_null() {
+                    run.output_bytes += bytes;
+                    run.outputs.insert(path, result);
+                }
+            }
+            Progress::Event { name, value } => {
+                attempts.update(engine, id, password, Update::Event(&name, value))?
+            }
+            Progress::Meter { name, value } => {
+                attempts.update(engine, id, password, Update::Meter(&name, value))?
+            }
+        }
+        self.publish(before != self.attempts.free(Channel::Python), true)
+    }
+}
