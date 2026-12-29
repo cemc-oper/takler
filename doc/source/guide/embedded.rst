@@ -97,6 +97,45 @@
 ``load`` 不会自动开始，``begin`` 返回本轮句柄。关闭客户端连接不会停止服务。
 在空服务终端按 Ctrl+C 停止继续派发，等待已接手的任务结束后退出。
 
+分页查看一个固定版本
+--------------------
+
+管理端可用当前的定义句柄或运行句柄创建一份只读摘要。省略句柄时包含所有
+Flow。树版本相同的两个时间点也可能有不同的最近检查序号。每一页都带上
+同一份 ``stamp``，其中有版本、检查序号、服务通知序号和范围。
+
+.. code-block:: python
+
+   import takler as tk
+
+   with tk.Server(listen="127.0.0.1:0") as server:
+       flow = tk.Flow("weather")
+       flow.noop("ready")
+       run = server.begin(server.load(flow))
+       run.wait(timeout=10).raise_for_status()
+       with server.snapshot(run.handle, ttl=30) as view:
+           print(view.stamp)
+           for row in view:
+               print(row["path"], row["state"], row["observation"])
+           with tk.read_snapshot(server.address, token=view.token) as reader:
+               for page in reader.pages(limit=64):
+                   print(page["start"], len(page["rows"]))
+
+每个节点只包含路径、任务类别、状态、暂停标记、尝试号和实际检查事实。
+``observation`` 为 ``None`` 时没有可用的检查事实。检查时刻是该次服务
+运行记录的单调毫秒值。其他节点改变条件时，尚未复查的节点仍显示原检查
+时间和版本。读操作不会触发依赖求值。这里不包含任务输入、参数、执行凭据、
+结果和完整定义，不能用作恢复文件。
+
+每次读取最多 256 行。连接中断后，在有效期内用同一令牌重新连接，
+从上一页的 ``next`` 继续 ``reader.pages(start=next_position)``。
+到末尾时 ``next`` 为 ``None``。读者令牌只能读取这份摘要，
+不允许修改服务、扩大范围或延长有效期。令牌需要保密。
+管理端关闭这份摘要后，已经获准读取的页面可以完成，后续请求会失败。
+使用 ``with`` 及时释放。每个服务同时最多固定 4 份摘要，默认有效期 30 秒，
+最长 60 秒，断线不会续期。到期、服务重启或管理端撤销后需要重新申请，
+从头读取新版本。为避免拼接不同版本，客户端不会自动重新申请。
+
 进程中断与核对
 --------------
 

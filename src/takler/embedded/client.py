@@ -8,6 +8,7 @@ import math
 from time import monotonic
 
 from .definition import Flow, Node
+from .snapshot import Snapshot
 
 _FINISHED = frozenset({"complete", "cancelled", "failed", "replaced"})
 
@@ -170,6 +171,28 @@ class Client:
 
     def inspect(self, node: str | Node):
         return self._command("inspect", path=_path(node))
+
+    def snapshot(self, scope: Handle | None = None, *, ttl: float = 30) -> Snapshot:
+        """Pin the whole forest or one current flow for up to 60 seconds."""
+        if type(ttl) not in (int, float) or not 0 < ttl <= 60:
+            raise ValueError(
+                "snapshot lifetime must be positive and at most 60 seconds"
+            )
+        if scope is not None and not isinstance(scope, Handle):
+            raise TypeError("expected a current definition or run handle")
+        lease = self._command(
+            "open_snapshot",
+            scope=scope.document() if scope is not None else None,
+            ttl_ms=math.ceil(1000 * ttl),
+        )
+
+        def read(token, start, limit):
+            return self._command("snapshot_page", token=token, start=start, limit=limit)
+
+        def release(token):
+            self._command("close_snapshot", token=token)
+
+        return Snapshot(lease["token"], lease["stamp"], read, release)
 
     def suspend(self, node: str | Node):
         self._command("suspend", path=_path(node))

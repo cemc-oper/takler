@@ -14,6 +14,7 @@ from time import monotonic
 
 from .client import Client
 from .definition import encode
+from .snapshot import Snapshot
 
 _MAX_FRAME = 32 * 1024 * 1024
 _DEADLINE = 4.0
@@ -124,3 +125,16 @@ def connect(
         raise ValueError("provide exactly one of token and token_file")
     key = read_token(token_file) if token_file is not None else _key(token)
     return Remote(address, key)
+
+
+def read_snapshot(address: str, *, token: str) -> Snapshot:
+    """Connect to an existing public snapshot with only its read credential."""
+    target = _target(address)
+
+    def read(key, start, limit):
+        return exchange(target, b"V", _key(key), {"start": start, "limit": limit})[
+            "value"
+        ]
+
+    first = read(token, 0, 1)
+    return Snapshot(token, first["stamp"], read)
