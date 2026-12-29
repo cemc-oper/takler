@@ -57,9 +57,10 @@ def test_failed_command_render_keeps_written_reference_until_requeue(
     assert calls == []
     path = Path(task.job_path)
     assert path.exists()
-    assert bunch._artifact_path_index.by_path[path.resolve()] == (task, "job_path")
+    probe = ShellScriptTask("other", task.script_path)
+    assert bunch._artifact_path_index.conflicts(probe, {path.resolve()})
     task.requeue()
-    assert path.resolve() not in bunch._artifact_path_index.by_path
+    assert not bunch._artifact_path_index.conflicts(probe, {path.resolve()})
 
 
 @pytest.mark.parametrize("template", ["output", "{attempt_id}/{attempt_id}", 3])

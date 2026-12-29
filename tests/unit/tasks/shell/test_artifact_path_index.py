@@ -1,8 +1,11 @@
 """Artifact references follow the online tree and current attempts."""
 
 import json
+import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from hypothesis import given, settings, strategies as st
 import pytest
 
 from takler.core import Bunch, Flow, Task
@@ -27,6 +30,78 @@ def _conflicts(bunch, owner, path):
     if index is None:
         index = bunch._artifact_path_index = ArtifactPathIndex(bunch)
     return index.conflicts(owner, {path.resolve()})
+
+
+@pytest.mark.skipif(os.name != "posix", reason="native POSIX key representation")
+def test_a_canonical_artifact_reuses_the_existing_string(tmp_path):
+    bunch, _, first, second = _tree()
+    path = tmp_path.resolve() / "试验 目录" / "out.job"
+    raw = str(path)
+    first.job_path = raw
+    assert _conflicts(bunch, second, path)
+    index = bunch._artifact_path_index
+    assert next(iter(index.by_path)) is raw
+    assert not index.symlink_fields
+    assert index.entry_count == 1
+
+
+def test_aliased_owners_survive_normalization_and_retargeting(tmp_path):
+    bunch, _, first, second = _tree()
+    a, b, link = (tmp_path / folder for folder in ("a", "b", "link"))
+    a.mkdir()
+    b.mkdir()
+    link.symlink_to(a, target_is_directory=True)
+    first.job_path = str(link / "out")
+    second.jobout_path = str(a / "unused" / ".." / "out")
+    assert _conflicts(bunch, first, a / "out")
+    assert _conflicts(bunch, second, a / "out")
+    index = bunch._artifact_path_index
+    assert index.entry_count == 2 and len(index.by_path) == 1
+
+    link.unlink()
+    link.symlink_to(b, target_is_directory=True)
+    assert not _conflicts(bunch, second, a / "out")
+    assert _conflicts(bunch, first, a / "out")
+    assert _conflicts(bunch, second, b / "out")
+    assert not _conflicts(bunch, first, b / "out")
+    assert index.entry_count == len(index.by_path) == 2
+    first.job_path = None
+    second.jobout_path = None
+    assert index.entry_count == 0
+    assert not index.by_path and not index.symlink_fields
+
+
+@settings(max_examples=48, deadline=None)
+@given(
+    st.lists(
+        st.tuples(
+            st.integers(0, 1),
+            st.sampled_from(("job_path", "jobout_path", "orvix_info_path")),
+            st.sampled_from((None, "a", "b", "sub/../a", "sub/../b", "a b", "作业")),
+        ),
+        min_size=1,
+        max_size=30,
+    )
+)
+def test_incremental_updates_match_a_full_owner_lookup(changes):
+    bunch, _, first, second = _tree()
+    bunch._artifact_path_index = index = ArtifactPathIndex(bunch)
+    with TemporaryDirectory() as tmp:
+        current = {}
+        for actor, field, name in changes:
+            task = (first, second)[actor]
+            value = str(Path(tmp, name)) if name is not None else None
+            setattr(task, field, value)
+            if value is None:
+                current.pop((actor, field), None)
+            else:
+                current[actor, field] = Path(value).resolve()
+            assert index.entry_count == len(current)
+            assert len(index.by_path) == len(set(current.values()))
+            for i, owner in enumerate((first, second)):
+                for path in set(current.values()):
+                    other = any(j != i and p == path for (j, _), p in current.items())
+                    assert index.conflicts(owner, {path}) == other
 
 
 def test_current_and_terminal_references_are_retained(tmp_path):

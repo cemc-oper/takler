@@ -14,10 +14,21 @@ from takler.core.task_node import Task
 ARTIFACT_FIELDS = ("job_path", "jobout_path", "orvix_info_path")
 
 
+def _path_key(path: Path, raw: str | None = None) -> str | Path:
+    # A POSIX Path compares by its normalized spelling. Keep the original
+    # string when it is already canonical, without retaining parsed parts
+    # for every component of every job, output and sidecar. Preserve native
+    # Path comparison on platforms with case-insensitive path semantics.
+    if os.name != "posix":
+        return path
+    canonical = str(path)
+    return raw if type(raw) is str and raw == canonical else canonical
+
+
 class ArtifactPathIndex:
     def __init__(self, bunch):
         # Most paths have one owner. Allocate a set only for a collision.
-        self.by_path: dict[Path, tuple[Task, str] | set[tuple[Task, str]]] = {}
+        self.by_path: dict[str | Path, tuple[Task, str] | set[tuple[Task, str]]] = {}
         self.symlink_fields: dict[tuple[Task, str], Path] = {}
         self.entry_count = 0
         tree = vars(bunch).get("_native_tree")
@@ -57,28 +68,30 @@ class ArtifactPathIndex:
         if old_path is None and previous is not None:
             old_path = Path(previous).resolve()
         if old_path is not None:
-            owners = self.by_path[old_path]
+            old_key = _path_key(old_path)
+            owners = self.by_path[old_key]
             if isinstance(owners, set):
                 owners.remove(key)
                 if len(owners) == 1:
-                    self.by_path[old_path] = next(iter(owners))
+                    self.by_path[old_key] = next(iter(owners))
             else:
                 assert owners == key
-                del self.by_path[old_path]
+                del self.by_path[old_key]
             self.entry_count -= 1
-        if source is None:
+        if resolved is None:
             if self._sources is not None:
                 self._sources.pop(key, None)
             return
         if self._sources is not None:
             self._sources[key] = value
-        owners = self.by_path.get(resolved)
+        current = _path_key(resolved, value)
+        owners = self.by_path.get(current)
         if owners is None:
-            self.by_path[resolved] = key
+            self.by_path[current] = key
         elif isinstance(owners, set):
             owners.add(key)
         else:
-            self.by_path[resolved] = {owners, key}
+            self.by_path[current] = {owners, key}
         self.entry_count += 1
         # A changed symlink target is rechecked on the next submission. Normal
         # references stay O(1) per lookup, even for a 100k-task tree.
@@ -91,7 +104,7 @@ class ArtifactPathIndex:
             if Path(value).resolve() != previous:
                 self.update(task, field, value, previous=value)
         for path in paths:
-            owners = self.by_path.get(path)
+            owners = self.by_path.get(_path_key(path))
             if owners is None:
                 continue
             if isinstance(owners, set):
