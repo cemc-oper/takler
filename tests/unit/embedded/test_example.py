@@ -1,4 +1,4 @@
-"""Run both paths of the installed-style example in a clean working directory."""
+"""Run each example directly and through an empty service in a clean directory."""
 
 from pathlib import Path
 import subprocess
@@ -7,9 +7,23 @@ import sys
 import pytest
 
 
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        (
+            "workflow.py",
+            [
+                "/forecast/check {'cycle': '00'}",
+                "/forecast/model {'hours': 3}",
+                "/forecast/publish {'published': True}",
+            ],
+        ),
+        ("process_flow.py", ["2666664666667000000"]),
+    ],
+)
 @pytest.mark.parametrize("options", [[], ["--empty"]])
-def test_embedded_workflow_example(tmp_path, options):
-    script = Path(__file__).resolve().parents[3] / "doc/examples/embedded/workflow.py"
+def test_embedded_workflow_example(tmp_path, filename, expected, options):
+    script = Path(__file__).resolve().parents[3] / "doc/examples/embedded" / filename
     result = subprocess.run(
         [sys.executable, "-B", str(script), *options],
         cwd=tmp_path,
@@ -18,8 +32,4 @@ def test_embedded_workflow_example(tmp_path, options):
         capture_output=True,
         timeout=20,
     )
-    assert result.stdout.splitlines() == [
-        "/forecast/check {'cycle': '00'}",
-        "/forecast/model {'hours': 3}",
-        "/forecast/publish {'published': True}",
-    ]
+    assert result.stdout.splitlines() == expected
