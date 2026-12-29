@@ -156,6 +156,47 @@ def test_saturated_python_pool_leaves_clock_reports_and_inline_tasks_available()
         assert running == ["/slow/a"]
 
 
+def test_two_workers_admit_the_next_task_as_soon_as_one_slot_is_free():
+    started, slow_release, quick_release, next_started = (Event() for _ in range(4))
+    order = []
+
+    @tk.task
+    def busy(ctx, key):
+        order.append(key)
+        if key == "slow":
+            started.set()
+            assert slow_release.wait(TIMEOUT)
+        elif key == "quick":
+            assert started.wait(TIMEOUT)
+            assert quick_release.wait(TIMEOUT)
+        else:
+            next_started.set()
+        return key
+
+    flow = tk.Flow("pair").limit("slots", 3)
+    for name in ("slow", "quick", "next"):
+        flow.task(name, busy, key=name).needs("slots")
+    with tk.Server(workers=2) as server:
+        run = server.begin(server.load(flow))
+        try:
+            assert started.wait(TIMEOUT)
+            server.begin(server.load(only("timer")), delay=0.02).wait(
+                TIMEOUT
+            ).raise_for_status()
+            assert server.status()["python_free"] == 0
+            assert server.inspect("/pair/next")["execution"]["try_no"] == 0
+            assert server.inspect("/pair")["limits"]["slots"] == 2
+            quick_release.set()
+            assert next_started.wait(TIMEOUT)
+            assert server.inspect("/pair/slow")["state"] == "active"
+            assert order[-1] == "next"
+        finally:
+            quick_release.set()
+            slow_release.set()
+            run.wait(TIMEOUT).raise_for_status()
+    assert sorted(order) == ["next", "quick", "slow"]
+
+
 def test_control_remains_separate_from_waiting_for_one_run():
     with tk.Server(workers=0) as server:
         flow = tk.Flow("manual")
