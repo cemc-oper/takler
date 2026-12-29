@@ -1,5 +1,6 @@
-//! Private host interface. No callbacks, process launches or checkpoint I/O.
+//! Private host interface. The service owner never calls back into Python.
 mod checkpoint;
+mod embedded;
 mod fields;
 mod fixed;
 mod live;
@@ -109,6 +110,8 @@ fn takler_core_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     service::register(m)?;
     summary::register(m)?;
     m.add_class::<version::PublicVersion>()?;
+    m.add("EMBEDDED_API", 1)?;
+    m.add_class::<embedded::EmbeddedServer>()?;
     m.add("API_VERSION", 1)?;
     m.add_class::<Core>()?;
     m.add_class::<live::LiveCore>()?;

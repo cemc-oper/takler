@@ -24,7 +24,7 @@ def test_probe_requires_matched_interface(builder, tmp_path, monkeypatch):
     name = builder["CORE"]
     module = SimpleNamespace(__file__=str(tmp_path / name / "__init__.py"))
     monkeypatch.setitem(sys.modules, name, module)
-    monkeypatch.setattr(builder["metadata"], "version", lambda _: "0.1.6")
+    monkeypatch.setattr(builder["metadata"], "version", lambda _: "0.1.7")
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "other"))
     probe = builder["inspect_install"]
     with pytest.raises(ValueError):
@@ -38,6 +38,9 @@ def test_probe_requires_matched_interface(builder, tmp_path, monkeypatch):
     module.API_VERSION = 1
     with pytest.raises(RuntimeError, match="incompatible combined Summary"):
         probe([name])
+    monkeypatch.setattr(capabilities, "supports_summary", lambda module: True)
+    with pytest.raises(RuntimeError, match="incompatible embedded"):
+        probe([name])
 
 
 @pytest.fixture
@@ -46,14 +49,14 @@ def bundle(tmp_path, builder):
     py = sys.implementation.cache_tag.replace("cpython-", "cp")
     for name in builder["PROJECTS"]:
         native = name != "takler"
-        version = "0.1.6" if native else "1"
+        version = "0.1.7" if native else "1"
         tag = f"{py}-{py}-linux_x86_64" if native else "py3-none-any"
         wheel = tmp_path / f"{name}-{version}-{tag}.whl"
         metadata = f"Name: {name}\nVersion: {version}\n"
         if not native:
             for extra in ("server", "native"):
                 metadata += (
-                    f'Requires-Dist: takler-core-native==0.1.6; extra == "{extra}"\n'
+                    f'Requires-Dist: takler-core-native==0.1.7; extra == "{extra}"\n'
                 )
         with ZipFile(wheel, "w") as archive:
             archive.writestr(f"{name}-{version}.dist-info/METADATA", metadata)
@@ -69,6 +72,7 @@ def bundle(tmp_path, builder):
             row.update(
                 service_api=10,
                 summary_api=1,
+                embedded_api=1,
                 library=f"{name}/binding.so",
                 library_sha256=hashlib.sha256(b"library").hexdigest(),
             )
@@ -113,6 +117,8 @@ def test_legacy_and_incomplete_sets_are_not_release_candidates(bundle, builder):
     [
         ("version", "0.1.5"),
         ("summary_api", True),
+        ("embedded_api", True),
+        ("embedded_api", 2),
         ("service_api", 9),
         ("library_sha256", "0" * 64),
         ("library", "../bad.so"),
@@ -156,6 +162,7 @@ def test_combined_extra_and_workspace_follow_one_version(builder):
         "crates/takler-core",
         "crates/takler-protocol",
         "crates/takler-query",
+        "crates/takler-runtime",
         "crates/takler-py",
     }
     assert set(builder["PROJECTS"]) == {"takler", "takler_core_native"}

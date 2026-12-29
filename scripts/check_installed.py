@@ -200,6 +200,12 @@ def check(variant, checkpoint):
     import takler_core_native as native
 
     assert native.SERVICE_API == 10 and native.SUMMARY_API == 1
+    assert native.EMBEDDED_API == 1
+    host = native.EmbeddedServer()
+    try:
+        assert json.loads(host.request(b'{"op":"status"}'))["value"]["flows"] == []
+    finally:
+        host.close()
     native.SERVICE_API = -1
     rejected(checkpoint)
     native.SERVICE_API = 10
@@ -214,6 +220,7 @@ def check(variant, checkpoint):
                 owner="takler_core_native.LiveCore",
                 service_api=native.SERVICE_API,
                 summary_api=native.SUMMARY_API,
+                embedded_api=native.EMBEDDED_API,
                 library=str(native.takler_core_native.__file__),
                 sha256=sha256(
                     Path(native.takler_core_native.__file__).read_bytes()

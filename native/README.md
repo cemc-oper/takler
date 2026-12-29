@@ -62,8 +62,9 @@ python -m pip install --find-links ../wheels "${wheel}[server]"
 
 Use `python -m pip install "$wheel"` for a pure Python client. Install `"${wheel}[native]"`
 with the matching wheel directory to enable the receiver. Both native
-and server extras select `takler-core-native==0.1.6`. Its service API 10
-and summary API 1 are checked independently. Use a fresh environment
+and server extras select `takler-core-native==0.1.7`. Its service API 10,
+summary API 1 and experimental embedded API 1 are checked independently.
+Use a fresh environment
 for the base client if you need to exclude the scheduling binding.
 Keep the live service environment and the old installation intact.
 
@@ -71,8 +72,8 @@ For the pinned Linux release, use the
 [offline installation example](../doc/examples/installation/install_offline.sh)
 from a trusted checkout. The [operations guide](../doc/source/operation/packages.rst)
 covers the matching installation profiles and independent read checks.
-When switching between two service API 10 releases, verify both manifests
-with the S6 [handoff checker](../doc/source/operation/reconciliation.rst).
+The S6 [handoff checker](../doc/source/operation/reconciliation.rst)
+only handles the historical 0.1.5 and 0.1.6 pair.
 
 ## Scheduler compatibility
 
@@ -129,7 +130,7 @@ A malformed local builder is rejected on registration. If a previous checkpoint 
 [Scheduling qualification](benches/scheduling-qualification.md) covers the
 version checks, isolated comparisons and submission limits. The
 [upgrade guide](../doc/source/operation/scheduling.rst) describes the matching
-0.1.6 wheel, event-driven scheduling and paused recovery.
+0.1.7 wheel, event-driven scheduling and paused recovery.
 
 The [binding measurements](benches/binding.md) cover batched registration and native traversal. Reports from M1 through M5 describe the earlier implementation.
 

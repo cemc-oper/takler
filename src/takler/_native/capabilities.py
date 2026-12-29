@@ -25,6 +25,27 @@ def supports_summary(native, *, standalone=False):
     ) and len(set(errors)) == len(errors)
 
 
+def supports_embedded(native):
+    server = getattr(native, "EmbeddedServer", None)
+    return (
+        _version(native, "EMBEDDED_API", 1)
+        and callable(server)
+        and all(
+            callable(getattr(server, method, None))
+            for method in (
+                "request",
+                "wait",
+                "register_python",
+                "listen",
+                "take",
+                "progress",
+                "cancelled",
+                "close",
+            )
+        )
+    )
+
+
 def supports_recovery(native):
     return _version(native, "SERVICE_API", 10) and callable(
         getattr(native, "validate_recovery", None)

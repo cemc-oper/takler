@@ -75,7 +75,7 @@ jobs:
       env:
         TAKLER_TEST_RECEIVER: combined
       run: |
-        uv run python -m pytest -q native/tests/python/test_summary_api.py native/tests/python/test_capabilities.py tests/integration/test_summary_native.py
+        uv run python -m pytest -q native/tests/python/test_summary_api.py native/tests/python/test_capabilities.py native/tests/python/test_embedded.py tests/integration/test_summary_native.py
     - name: Check batch registration and in-flight recovery
       run: |
         uv run python -m pytest -q native/tests/python/test_flow_batch.py native/tests/python/test_recovery.py

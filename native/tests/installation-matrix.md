@@ -1,8 +1,9 @@
 # Local installation matrix
 
 The Python wheel supplies Flow definitions and the Python client. The
-current full installation pairs it with one `takler-core-native==0.1.6`
-wheel for the target ABI. Core exposes service API 10 and summary API 1.
+current full installation pairs it with one `takler-core-native==0.1.7`
+wheel for the target ABI. Core exposes service API 10, summary API 1
+and experimental embedded API 1.
 Both extras use this same library. Explicit service construction is
 required to start scheduling.
 

@@ -20,7 +20,7 @@ PROJECTS = {
 }
 CORE = "takler_core_native"
 LEGACY = "takler_summary_kernel"
-CORE_VERSION = "0.1.6"
+CORE_VERSION = "0.1.7"
 LEGACY_APIS = {"0.1.4": 9, "0.1.5": 10}
 
 
@@ -31,18 +31,25 @@ def inspect_install(modules):
         origin = Path(module.__file__).resolve().relative_to(Path(sys.prefix).resolve())
         record = {"version": metadata.version(name), "origin": origin.as_posix()}
         if name == CORE:
-            from takler._native.capabilities import supports_service, supports_summary
+            from takler._native.capabilities import (
+                supports_embedded,
+                supports_service,
+                supports_summary,
+            )
 
             if record["version"] != CORE_VERSION or not supports_service(module):
                 raise RuntimeError("incompatible Core service API or version")
             if not supports_summary(module):
                 raise RuntimeError("incompatible combined Summary API")
+            if not supports_embedded(module):
+                raise RuntimeError("incompatible embedded server API")
             binary = Path(module.takler_core_native.__file__).resolve()
             if binary.parent != Path(module.__file__).resolve().parent:
                 raise RuntimeError("Core library outside the installed package")
             record.update(
                 service_api=module.SERVICE_API,
                 summary_api=module.SUMMARY_API,
+                embedded_api=module.EMBEDDED_API,
                 library=binary.relative_to(Path(sys.prefix).resolve()).as_posix(),
                 library_sha256=sha256(binary),
             )
@@ -141,6 +148,8 @@ def verify(output, client_only=False, *, legacy=False, expected_target=None):
                 raise ValueError("Mismatched historical Summary API")
         elif type(core.get("summary_api")) is not int or core["summary_api"] != 1:
             raise ValueError("Missing or incompatible combined Summary API")
+        elif type(core.get("embedded_api")) is not int or core["embedded_api"] != 1:
+            raise ValueError("Missing or incompatible embedded server API")
     for name in ("takler",) if client_only else records:
         record = records[name]
         matches = list(output.glob(f"{name}-*.whl"))

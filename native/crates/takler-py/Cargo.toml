@@ -12,6 +12,7 @@ serde_json.workspace = true
 takler-core = { path = "../takler-core" }
 takler-protocol = { path = "../takler-protocol" }
 takler-query = { path = "../takler-query" }
+takler-runtime = { path = "../takler-runtime" }
 
 [lib]
 name = "takler_core_native"

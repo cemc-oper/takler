@@ -1,0 +1,169 @@
+//! Local service and worker endpoints. No Python objects cross the queue.
+use crate::{exception, invalid};
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use pyo3::types::PyBytes;
+use serde_json::{Value, json};
+use std::{sync::Mutex, time::Duration};
+use takler_core::{Error, JobPassword};
+use takler_runtime::{Channel, Endpoint, Implementation, Listener, MAX_PAYLOAD, Runtime};
+
+#[pyclass(frozen, module = "takler_core_native")]
+pub struct EmbeddedServer {
+    runtime: Runtime,
+    endpoint: Endpoint,
+    listener: Mutex<Option<Listener>>,
+}
+
+fn bind(endpoint: &Endpoint, addr: &str, token: String) -> Result<Listener, Error> {
+    Listener::bind(
+        endpoint.clone(),
+        addr.parse()
+            .map_err(|_| Error::State("invalid listen address"))?,
+        JobPassword::new(token),
+    )
+}
+
+#[pymethods]
+impl EmbeddedServer {
+    #[new]
+    #[pyo3(signature = (workers=4, listen=None, token=None))]
+    fn new(
+        py: Python<'_>,
+        workers: usize,
+        listen: Option<String>,
+        token: Option<String>,
+    ) -> PyResult<Self> {
+        py.detach(move || {
+            let runtime = Runtime::start(workers, 0)?;
+            let endpoint = runtime.endpoint();
+            let listener = match (listen, token) {
+                (Some(addr), Some(key)) => Some(bind(&endpoint, &addr, key)?),
+                (None, None) => None,
+                _ => return Err(Error::State("provide both listen address and token")),
+            };
+            Ok(Self {
+                runtime,
+                endpoint,
+                listener: Mutex::new(listener),
+            })
+        })
+        .map_err(exception)
+    }
+
+    #[getter]
+    fn address(&self, py: Python<'_>) -> Option<String> {
+        py.detach(|| {
+            self.listener
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|l| l.address().to_string())
+        })
+    }
+
+    fn listen(&self, py: Python<'_>, address: &str, token: String) -> PyResult<()> {
+        py.detach(|| {
+            let mut listener = self.listener.lock().unwrap_or_else(|e| e.into_inner());
+            if listener.is_some() {
+                return Err(Error::State("service is already listening"));
+            }
+            self.endpoint.request(br#"{"op":"status"}"#)?;
+            *listener = Some(bind(&self.endpoint, address, token)?);
+            Ok(())
+        })
+        .map_err(exception)
+    }
+
+    fn request<'py>(&self, py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+        let bytes = py.detach(|| {
+            let response = self.endpoint.request(data).map_err(exception)?;
+            serde_json::to_vec(&response).map_err(invalid)
+        })?;
+        Ok(PyBytes::new(py, &bytes))
+    }
+
+    fn wait(&self, py: Python<'_>, epoch: u64, timeout_ms: u64) -> PyResult<u64> {
+        py.detach(|| self.endpoint.wait(epoch, Duration::from_millis(timeout_ms)))
+            .map_err(exception)
+    }
+
+    fn register_python(
+        &self,
+        py: Python<'_>,
+        type_id: String,
+        version: u32,
+        ephemeral: bool,
+    ) -> PyResult<()> {
+        py.detach(|| {
+            self.endpoint.register(
+                Implementation { type_id, version },
+                Channel::Python,
+                ephemeral,
+            )
+        })
+        .map_err(exception)
+    }
+
+    fn take<'py>(&self, py: Python<'py>, timeout_ms: u64) -> PyResult<Option<Bound<'py, PyBytes>>> {
+        let bytes = py.detach(|| -> PyResult<_> {
+            let Some(work) = self
+                .endpoint
+                .take(Channel::Python, Duration::from_millis(timeout_ms))
+                .map_err(exception)?
+            else {
+                return Ok(None);
+            };
+            let inputs: Value = serde_json::from_slice(&work.inputs).map_err(invalid)?;
+            let grant = work.grant;
+            let data = json!({
+                "attempt":work.notice.attempt,
+                "attempt_id":grant.attempt_id,
+                "generation":grant.generation,
+                "path":grant.ticket.path,
+                "try_no":grant.ticket.try_no,
+                "password":grant.password.expose(),
+                "key":work.implementation,
+                "inputs":inputs
+            });
+            serde_json::to_vec(&data).map(Some).map_err(invalid)
+        })?;
+        Ok(bytes.map(|v| PyBytes::new(py, &v)))
+    }
+
+    fn progress(
+        &self,
+        py: Python<'_>,
+        attempt: u64,
+        password: String,
+        data: &[u8],
+    ) -> PyResult<()> {
+        if data.len() > MAX_PAYLOAD + 4096 {
+            return Err(PyValueError::new_err("task feedback is too large"));
+        }
+        py.detach(|| {
+            let progress = serde_json::from_slice(data).map_err(invalid)?;
+            self.endpoint
+                .progress(attempt, JobPassword::new(password), progress)
+                .map(drop)
+                .map_err(exception)
+        })
+    }
+
+    fn cancelled(&self, py: Python<'_>, attempt: u64) -> PyResult<bool> {
+        py.detach(|| self.endpoint.cancelled(attempt))
+            .map_err(exception)
+    }
+
+    fn close(&self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| {
+            self.runtime.close()?;
+            self.listener
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            Ok(())
+        })
+        .map_err(exception)
+    }
+}

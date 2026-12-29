@@ -303,6 +303,7 @@ dependencies = [
  "takler-core",
  "takler-protocol",
  "takler-query",
+ "takler-runtime",
 ]
 
 [[package]]

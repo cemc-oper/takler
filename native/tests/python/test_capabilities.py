@@ -7,7 +7,24 @@ import pytest
 import takler_core_native as native
 
 from takler._native import binding, query
-from takler._native.capabilities import supports_service, supports_summary
+from takler._native.capabilities import (
+    supports_embedded,
+    supports_service,
+    supports_summary,
+)
+
+
+def test_embedded_server_has_an_independent_contract():
+    assert supports_embedded(native)
+    for field, bad in (
+        ("EMBEDDED_API", True),
+        ("EMBEDDED_API", 2),
+        ("EmbeddedServer", object),
+    ):
+        incomplete = SimpleNamespace(**vars(native))
+        setattr(incomplete, field, bad)
+        assert not supports_embedded(incomplete)
+        assert supports_service(incomplete) and supports_summary(incomplete)
 
 
 def test_real_module_uses_distinct_contracts(monkeypatch):
