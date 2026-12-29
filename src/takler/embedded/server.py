@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
+from pathlib import Path
 import secrets
-from threading import Lock
+import sys
+from tempfile import TemporaryDirectory
+from threading import RLock
 
 from takler._native.binding import load_core
 from takler._native.capabilities import supports_embedded
@@ -13,6 +17,7 @@ from takler._native.capabilities import supports_embedded
 from .client import Client, Handle, RunResult, _seconds
 from .definition import Flow, binding, encode
 from .executor import Workers
+from .shell import Shell
 
 
 def _binding():
@@ -34,15 +39,22 @@ class Server(Client):
         workers: int = 4,
         listen: str | None = None,
         token: str | None = None,
+        shell_workers: int = 2,
+        job_root: Path | str | None = None,
     ):
         if type(workers) is not int or not 0 <= workers <= 64:
             raise ValueError("workers must be an integer between 0 and 64")
         if token is None and listen is not None:
             token = secrets.token_hex(32)
         self._token = token
-        self._host = _binding()(workers, listen, token)
+        if type(shell_workers) is not int or not 0 <= shell_workers <= 64:
+            raise ValueError("shell_workers must be an integer between 0 and 64")
+        self._job_root = None if job_root is None else Path(job_root)
+        self._temporary = None
+        self._shell_running = False
+        self._host = _binding()(workers, listen, token, shell_workers)
         self._workers = Workers(self._host, workers)
-        self._lock = Lock()
+        self._lock = RLock()
         self._closed = False
         try:
             self._workers.start()
@@ -97,9 +109,37 @@ class Server(Client):
         foreground(self, stop)
 
     def register(self, *tasks):
-        """Install trusted local functions or classes under their declared identities."""
+        """Install trusted local callbacks or shell templates under versioned names."""
         for target in tasks:
-            self._workers.register(binding(target))
+            self._register(
+                target._binding() if isinstance(target, Shell) else binding(target)
+            )
+
+    def _register(self, impl):
+        template = impl.target
+        if not isinstance(template, Shell):
+            self._workers.register(impl)
+            return
+        with self._lock:
+            if not self._shell_running:
+                if self.address is None:
+                    self.listen()
+                if self._job_root is None:
+                    self._temporary = TemporaryDirectory(prefix="takler-jobs-")
+                    self._job_root = Path(self._temporary.name)
+                self._host.configure_shell(self._job_root, sys.executable)
+                self._shell_running = True
+            data = encode(
+                dict(
+                    script=template.script,
+                    job_cmd=template.job_cmd,
+                    environment=dict(template.environment),
+                    timeout_ms=math.ceil(template.timeout * 1000),
+                )
+            )
+            self._host.register_shell(
+                impl.ref.type_id, impl.ref.version, impl.ephemeral, data
+            )
 
     def _request(self, command):
         return json.loads(self._host.request(encode(command)))
@@ -109,7 +149,7 @@ class Server(Client):
 
     def load(self, flow: Flow, *, replace: Handle | None = None) -> Handle:
         for impl in flow._bindings.values():
-            self._workers.register(impl)
+            self._register(impl)
         return self._load(flow._document(local=True), replace)
 
     def close(self):
@@ -119,6 +159,8 @@ class Server(Client):
                 self._host.close()
                 self._workers.join()
                 self._closed = True
+                if self._temporary is not None:
+                    self._temporary.cleanup()
 
 
 def _start(flow, workers):

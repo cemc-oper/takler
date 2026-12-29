@@ -213,6 +213,21 @@ class Group(Node):
         """Add an inline task that completes without entering Python."""
         return self._add(name, "takler.task", after, {"kind": "inline"})
 
+    def shell(self, name: str, template, *, after=None):
+        """Use a local Shell or reference a command already installed by the server."""
+        from .shell import Shell
+
+        if isinstance(template, Shell):
+            impl = template._binding()
+            ref = impl.ref
+        elif isinstance(template, TaskRef):
+            impl = None
+            ref = template
+        else:
+            raise TypeError("expected a Shell template or TaskRef")
+        action = {"kind": "shell", "implementation": ref.document()}
+        return self._add(name, "takler.shell", after, action, impl)
+
     def task(self, name: str, handler, *, after=None, **inputs):
         """Bind arguments now. Execution starts only after an explicit Begin."""
         impl = None
