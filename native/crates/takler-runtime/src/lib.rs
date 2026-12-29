@@ -20,3 +20,6 @@ pub use driver::{Endpoint, Response, Runtime};
 
 mod listener;
 pub use listener::Listener;
+
+mod shell;
+pub use shell::{ShellPool, ShellTemplate};

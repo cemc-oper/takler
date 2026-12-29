@@ -74,6 +74,9 @@ fn executable_data_missing_actions_and_oversize_inputs_fail_closed() {
     v["actions"][1][1]["command"] = json!("echo unexpected");
     assert!(!compile(&c, v, false));
     let mut v = definition();
+    v["flow"]["user_parameters"] = json!([{"name":"TAKLER_SHELL_JOB_CMD","value":"exit 1"}]);
+    assert!(!compile(&c, v, false));
+    let mut v = definition();
     v["flow"]["children"][0]["children"][1]["script_path"] = json!("script.sh");
     assert!(!compile(&c, v, false));
     let mut v = definition();

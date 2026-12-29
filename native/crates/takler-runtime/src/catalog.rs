@@ -121,6 +121,15 @@ impl Catalog {
             if path.len() > 4096 || node.script_path.is_some() || node.extension.is_some() {
                 return Err(Error::State("unexpected path or executable data"));
             }
+            if node
+                .user_parameters
+                .iter()
+                .any(|p| p.name == "TAKLER_SHELL_JOB_CMD")
+            {
+                return Err(Error::State(
+                    "install job commands as local shell templates",
+                ));
+            }
             // Automatic subtree reset or completion can retire a descendant
             // while its worker owns a grant. Require an explicit handoff.
             if node.repeat.is_some() || node.complete_trigger.is_some() {
