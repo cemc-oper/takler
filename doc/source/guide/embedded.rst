@@ -96,3 +96,47 @@
 
 ``load`` 不会自动开始，``begin`` 返回本轮句柄。关闭客户端连接不会停止服务。
 在空服务终端按 Ctrl+C 停止继续派发，等待已接手的任务结束后退出。
+
+进程中断与核对
+--------------
+
+默认服务只存在于内存中。小规模本机实验可给 ``Server`` 指定
+``journal``，将调度操作和派发许可同步写入私有目录。首次启动前用
+``Path("run").mkdir(mode=0o700)`` 创建空目录。恢复时明确指定
+``recover=True``，使用同版服务、相同的 ``workers`` 和 ``shell_workers``
+以及相同任务版本。临时函数和未命名脚本不能用于持久运行。
+外部作业需要在原回环地址上报时，恢复时也指定原地址。管理令牌单独管理。
+
+.. code-block:: python
+
+   import takler as tk
+
+   # 保留服务对象，直到所有在途作业都已结束或完成受控交接。
+   service = tk.Server(journal="run", recover=True)
+   service.register(check, Forecast, publish)
+   print(service.status()["missing"])
+   for entry in service.status()["flows"]:
+       handle = tk.Handle(**entry["handle"])
+       run = service.attach(handle)
+       for item in run.result().pending:
+           print(item["path"], item["attempt_id"])
+
+上例使用同一示例的任务实现。恢复先暂停。已领取许可的执行器可能已产生副作用。
+允许原作业凭据迟报。只有查到独立终态证据时，本机所有者才能调用
+``service.reconcile(handle, item, evidence=reference, result=value)``
+或 ``service.reconcile(handle, item, evidence=reference, abort=reason)``。
+即使没有返回值，确认完成也要明确传 ``result=None``。
+不要把派生进程退出当作任务完成的证据。核对结果由调用者负责，服务校验
+身份、版本和状态，不验证外部系统记录的含义。
+
+没有未决尝试且版本齐全后，调用 ``service.finish_recovery()`` 解除恢复保护。
+服务仍暂停，准备好后再 ``service.restart()``。有在途外部作业时，
+先 ``service.halt()``，确认没有本地工作线程或命令仍在执行，再用
+``service.park()`` 交接。正常结束使用 ``service.close()``。
+
+日志目录包含凭据、任务数据和结果，只能由服务用户访问。默认作业目录也在其中。
+两个日志副本各有 1 GiB 上限，``service.status()["journal"]`` 显示每份的字节数、
+上限和修复记录。同步落盘和逐次回放有开销，当前没有自动压缩。
+写入失败时该所有者停止放行。若提交记录不完整或两个副本都无法核对，
+保留原目录和独立收据，暂停提交。只使用一个工作目录的一个所有者。
+拷贝目录后并行启动两个实例或退回旧目录会失去唯一提交保证。

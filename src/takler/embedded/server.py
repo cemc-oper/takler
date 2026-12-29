@@ -43,6 +43,8 @@ class Server(Client):
         token: str | None = None,
         shell_workers: int = 2,
         job_root: Path | str | None = None,
+        journal: Path | str | None = None,
+        recover: bool = False,
     ):
         if type(workers) is not int or not 0 <= workers <= 64:
             raise ValueError("workers must be an integer between 0 and 64")
@@ -54,7 +56,10 @@ class Server(Client):
         self._job_root = None if job_root is None else Path(job_root)
         self._temporary = None
         self._shell_running = False
-        self._host = _binding()(workers, listen, token, shell_workers)
+        self._journal = Path(journal) if journal is not None else None
+        self._host = _binding()(
+            workers, listen, token, shell_workers, self._journal, recover
+        )
         self._workers = Workers(self._host, workers)
         self._lock = RLock()
         self._closed = False
@@ -126,6 +131,10 @@ class Server(Client):
             if not self._shell_running:
                 if self.address is None:
                     self.listen()
+                if self._job_root is None and self._journal is not None:
+                    directory = self._journal / "jobs"
+                    directory.mkdir(mode=0o700, exist_ok=True)
+                    self._job_root = directory
                 if self._job_root is None:
                     self._temporary = TemporaryDirectory(prefix="takler-jobs-")
                     self._job_root = Path(self._temporary.name)
@@ -180,11 +189,22 @@ class Server(Client):
             outcome=outcome,
         )
 
+    def finish_recovery(self):
+        """Confirm all versions and outcomes. Restart separately when ready."""
+        self._command("finish_recovery")
+
+    def park(self):
+        """Close a halted durable owner with unresolved jobs but no live executors."""
+        self._shutdown(park=True)
+
     def close(self):
         """Close an idle service. An outstanding attempt leaves it available."""
+        self._shutdown(park=False)
+
+    def _shutdown(self, *, park):
         with self._lock:
             if not self._closed:
-                self._host.close()
+                self._host.close(park=park)
                 self._workers.join()
                 self._closed = True
                 if self._temporary is not None:

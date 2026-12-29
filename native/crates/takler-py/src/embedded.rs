@@ -41,16 +41,22 @@ fn bind(endpoint: &Endpoint, addr: &str, token: String) -> Result<Listener, Erro
 #[pymethods]
 impl EmbeddedServer {
     #[new]
-    #[pyo3(signature = (workers=4, listen=None, token=None, shell_workers=0))]
+    #[pyo3(signature = (workers=4, listen=None, token=None, shell_workers=0, journal=None, recover=false))]
     fn new(
         py: Python<'_>,
         workers: usize,
         listen: Option<String>,
         token: Option<String>,
         shell_workers: usize,
+        journal: Option<PathBuf>,
+        recover: bool,
     ) -> PyResult<Self> {
         py.detach(move || {
-            let runtime = Runtime::start(workers, shell_workers)?;
+            let runtime = match journal {
+                Some(path) => Runtime::durable(workers, shell_workers, &path, recover)?,
+                None if !recover => Runtime::start(workers, shell_workers)?,
+                None => return Err(Error::State("recovery needs a journal directory")),
+            };
             let endpoint = runtime.endpoint();
             let listener = match (listen, token) {
                 (Some(addr), Some(key)) => Some(bind(&endpoint, &addr, key)?),
@@ -223,9 +229,14 @@ impl EmbeddedServer {
             .map_err(exception)
     }
 
-    fn close(&self, py: Python<'_>) -> PyResult<()> {
+    #[pyo3(signature = (*, park=false))]
+    fn close(&self, py: Python<'_>, park: bool) -> PyResult<()> {
         py.detach(|| {
-            self.runtime.close()?;
+            if park {
+                self.runtime.park()?;
+            } else {
+                self.runtime.close()?;
+            }
             self.shell.lock().unwrap_or_else(|e| e.into_inner()).take();
             self.listener
                 .lock()

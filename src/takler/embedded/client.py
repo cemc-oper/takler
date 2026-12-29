@@ -161,6 +161,10 @@ class Client:
         )
         return Run(self, Handle(**handle))
 
+    def attach(self, handle: Handle) -> Run:
+        """Observe an existing run after reconnecting. Never start another attempt."""
+        return Run(self, handle)
+
     def status(self):
         return self._command("status")
 
