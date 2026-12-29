@@ -187,6 +187,32 @@ fn new_flow(name: &str, count: usize) -> takler_core::Spec {
 }
 
 #[test]
+fn subtree_offsets_obey_component_boundaries_and_the_pinned_layout() {
+    let mut e = tree();
+    e.load(new_flow("f0", 264)).unwrap();
+    e.load(new_flow("f00", 2)).unwrap();
+    e.commit().unwrap();
+    let old = e.pin_runtime().unwrap();
+    for (scope, count) in [("/f", 3), ("/f/t", 1), ("/f0", 265), ("/f00", 3)] {
+        assert_eq!(old.subtree_at(scope, 0).unwrap().path.as_ref(), scope);
+        assert!(old.subtree_at(scope, count - 1).is_some());
+        for offset in [count, count + 1, usize::MAX] {
+            assert!(old.subtree_at(scope, offset).is_none());
+        }
+    }
+    assert!(old.subtree_at("/absent", 0).is_none());
+    e.attach(new_flow("f0", 1)).unwrap();
+    e.commit().unwrap();
+    let new = e.pin_runtime().unwrap();
+    assert!(new.subtree_at("/f0", 264).is_none());
+    assert_eq!(
+        old.subtree_at("/f0", 264).unwrap().path.as_ref(),
+        "/f0/t263"
+    );
+    assert_eq!(new.subtree_at("/f00", 1).unwrap().path.as_ref(), "/f00/t0");
+}
+
+#[test]
 fn generated_suffix_shares_frozen_prefix_and_preserves_preorder() {
     let mut e = tree();
     // Finish a partial shard, cross two more and start a fresh shard.

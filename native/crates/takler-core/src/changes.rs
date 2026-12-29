@@ -156,6 +156,16 @@ impl RuntimeVersion {
         self.shards.get(i / SHARD)?.get(i % SHARD).map(Arc::as_ref)
     }
 
+    /// Relative preorder lookup on this particular snapshot. Position zero
+    /// denotes the requested node. A caller cannot step into the next
+    /// sibling or a similarly named flow by increasing the offset.
+    pub fn subtree_at(&self, path: &str, offset: usize) -> Option<&FrozenNode> {
+        let first = *self.index.get(path)?;
+        let node = self.node_at(first.checked_add(offset)?)?;
+        let suffix = node.path.strip_prefix(path)?;
+        (suffix.is_empty() || suffix.starts_with('/')).then_some(node)
+    }
+
     pub fn pool(&self, owner: Option<&str>, name: &str) -> Result<(u32, u32, Vec<&str>), Error> {
         let limits = if let Some(path) = owner {
             &self
