@@ -50,6 +50,22 @@ def test_spawn_keeps_reference_until_task_finishes():
     assert task not in runner._job_context
 
 
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+def test_local_shell_launch_refusal_is_a_definite_nonstart(monkeypatch, error):
+    async def refuse(*args, **kwargs):
+        raise error("launch denied")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", refuse)
+    with pytest.raises(JobSubmissionError, match="cannot launch submit shell"):
+        asyncio.run(shell_runner_mod.run_process(["/bin/sh", "-c", "ignored"]))
+
+
+def test_exit_127_is_not_proof_the_shell_did_not_start():
+    with pytest.raises(CalledProcessError) as caught:
+        asyncio.run(shell_runner_mod.run_process(["/bin/sh", "-c", "exit 127"]))
+    assert caught.value.returncode == 127
+
+
 def test_failed_job_logs_error_then_triggers_state_change():
     """Requirements 12.3, 12.5: log first, then trigger the state change."""
     runner = ShellRunner()

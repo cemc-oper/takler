@@ -194,9 +194,14 @@ def skip_pending_commands(owner=None) -> None:
 
 async def run_process(command, *, stdout=DEVNULL, stderr=DEVNULL):
     """Run one submit command and reap its process group on cancellation."""
-    process = await asyncio.create_subprocess_exec(
-        *command, stdout=stdout, stderr=stderr, start_new_session=True
-    )
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *command, stdout=stdout, stderr=stderr, start_new_session=True
+        )
+    except (FileNotFoundError, PermissionError) as exc:
+        # The OS rejected the local shell itself. Once it has started, even
+        # exit 126/127 cannot rule out a previous handoff in a compound command.
+        raise JobSubmissionError(f"cannot launch submit shell: {exc}") from exc
     try:
         if (started := _process_started.get()) is not None:
             started()
