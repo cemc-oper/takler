@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextvars import copy_context
 import json
 import math
 from pathlib import Path
@@ -286,12 +287,22 @@ async def run_async(
     """Asynchronous run. Cancelling the waiter preserves access via exc.run."""
     if timeout is not None:
         _seconds(timeout)
-    startup = asyncio.create_task(asyncio.to_thread(_start, flow, workers))
+    # The thread may already have begun a run. Keep its receipt independent
+    # of cancelled tasks, including during event loop shutdown.
+    startup = asyncio.get_running_loop().run_in_executor(
+        None, copy_context().run, _start, flow, workers
+    )
     try:
         active = await asyncio.shield(startup)
         result = await active.wait_async(timeout)
     except asyncio.CancelledError as exc:
-        exc.run = await startup
+        # A second cancellation must not discard the eventual run handle.
+        while not startup.done():
+            try:
+                await asyncio.shield(startup)
+            except asyncio.CancelledError:
+                continue
+        exc.run = startup.result()
         raise
     if result.done:
         await asyncio.to_thread(active.client.close)

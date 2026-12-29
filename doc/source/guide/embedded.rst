@@ -31,7 +31,11 @@
 ``result.raise_for_status()`` 会抛出带结果的 ``tk.RunError``。
 ``timeout`` 限制等待时间。捕获 ``tk.WaitTimeout`` 后用 ``exc.run``
 取回运行，继续 ``wait()`` 或请求 ``cancel()``，待执行器退出后再关闭
-``exc.run.client``。取消协程等待也保留原任务。
+``exc.run.client``。取消 ``run_async`` 的等待只影响等待者。
+如果取消发生在启动或等待运行期间，直接捕获 ``asyncio.CancelledError``，
+可从 ``exc.run`` 取回原运行。启动已经交给线程时，取消会等到取得原句柄，
+即使多次取消也不会重复提交。需要停止业务任务时请显式调用 ``exc.run.cancel()``，
+继续核对结果和未决尝试，再关闭服务。
 
 注册函数、类和 Shell
 ---------------------

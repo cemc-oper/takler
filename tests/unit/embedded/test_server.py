@@ -317,6 +317,66 @@ def test_cancelling_script_wait_exposes_live_run_and_never_resubmits():
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("shutdown", [False, True])
+def test_repeated_cancellation_during_startup_preserves_the_original_run(
+    monkeypatch, shutdown
+):
+    from takler.embedded import server
+
+    calls = []
+    started = []
+    release = Event()
+    start = server._start
+
+    @tk.task
+    def work(ctx):
+        calls.append(ctx.attempt_id)
+        return "done"
+
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        ready = asyncio.Event()
+
+        def delayed_start(flow, workers):
+            run = start(flow, workers)
+            started.append(run)
+            loop.call_soon_threadsafe(ready.set)
+            assert release.wait(TIMEOUT)
+            return run
+
+        monkeypatch.setattr(server, "_start", delayed_start)
+        waiter = asyncio.create_task(tk.run_async(only("startup", work), workers=1))
+        try:
+            await asyncio.wait_for(ready.wait(), TIMEOUT)
+            assert waiter.cancel("timed out")
+            await asyncio.sleep(0)
+            if shutdown:
+                # Simulate loop teardown on this test's private event loop.
+                for task in asyncio.all_tasks() - {asyncio.current_task()}:
+                    task.cancel("application stopping")
+            else:
+                assert waiter.cancel("application stopping")
+            await asyncio.sleep(0)
+            returned_early = waiter.done()
+        finally:
+            release.set()
+        (original,) = started
+        try:
+            with pytest.raises(asyncio.CancelledError) as cancelled:
+                await waiter
+            result = await original.wait_async(TIMEOUT)
+            assert result.outputs == {"/startup/task": "done"}
+            assert not returned_early
+            assert cancelled.value.run is original
+        finally:
+            original.client.close()
+
+    before = workers()
+    asyncio.run(exercise())
+    assert len(calls) == 1
+    assert workers() == before
+
+
 def test_rejected_task_progress_fails_the_attempt_and_releases_its_limit():
     @tk.task
     def report(ctx):
