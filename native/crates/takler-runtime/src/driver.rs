@@ -362,6 +362,16 @@ impl Driver {
             Action::Command(Request::CloseSnapshot { token }, _, None) => {
                 json!(self.views.release(&token))
             }
+            Action::Command(Request::RunTask { path, expected }, ..) => {
+                let (value, notices) = self.service.run_task(&path, &expected)?;
+                if self.history.is_some() {
+                    self.failed = true;
+                    let grants = self.service.saved_grants(&notices)?;
+                    self.save(now, Change::RunTask(path, expected, grants))?;
+                }
+                self.mailbox.publish(self.service.epoch(), notices);
+                value
+            }
             Action::Command(command, local, raw) => {
                 let status = matches!(command, Request::Status {});
                 let result = matches!(command, Request::Result { .. });

@@ -439,6 +439,9 @@ impl Service {
             OpenSnapshot { .. } | SnapshotPage { .. } | CloseSnapshot { .. } => {
                 return Err(Error::State("snapshot leases require the threaded runtime"));
             }
+            RunTask { .. } => {
+                return Err(Error::State("run_task requires a dispatch receiver"));
+            }
             FinishRecovery {} => {
                 self.finish_recovery(local)?;
                 Value::Null

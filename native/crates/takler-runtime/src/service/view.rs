@@ -83,7 +83,7 @@ impl Service {
         Ok(json!({
             "embedded_api": EMBEDDED_API,
             "features": {"initially_suspended":true,"parameters":true,"guarded_edits":true,
-                         "manual_control":true},
+                         "manual_control":true,"run_task":true},
             "slots": {"python": self.slots[Channel::Python as usize], "shell": self.slots[Channel::Shell as usize]},
             "limits": {"task_bytes":MAX_PAYLOAD, "run_result_bytes":RESULT_BUDGET,
                        "snapshot_rows":PAGE_SIZE, "task_refs":TASK_REFS,

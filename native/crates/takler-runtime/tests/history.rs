@@ -55,6 +55,10 @@ fn key() -> Implementation {
 }
 
 fn start(c: &Endpoint, channel: Channel) -> Value {
+    start_flow(c, channel, false)
+}
+
+fn start_flow(c: &Endpoint, channel: Channel, gated: bool) -> Value {
     c.register(key(), channel, false).unwrap();
     let (kind, action) = if channel == Channel::Shell {
         (
@@ -67,13 +71,64 @@ fn start(c: &Endpoint, channel: Channel) -> Value {
             json!({"kind":"python","implementation":key(),"inputs":{"v":"input"}}),
         )
     };
-    let document = json!({
+    let mut document = json!({
         "flow":{"type_id":"takler.flow","name":"demo","children":[
             {"name":"a","type_id":kind,"events":[{"name":"ok"}]}]},
         "actions":[["/demo/a",action]]
     });
+    if gated {
+        document["flow"]["events"] = json!([{"name":"open"}]);
+        document["flow"]["children"][0]["trigger"] = json!("/demo:open == set");
+    }
     let def = op(c, json!({"op":"load","document":document}));
     op(c, json!({"op":"begin","definition":def}))
+}
+
+#[test]
+fn manual_reservations_are_saved_before_claim_and_never_redelivered_on_replay() {
+    for channel in [Channel::Python, Channel::Shell] {
+        for claimed in [false, true] {
+            let dir = Area::new();
+            let first = Runtime::durable(1, 1, &dir.0, false).unwrap();
+            let c = first.endpoint();
+            let run = start_flow(&c, channel, true);
+            let cmd = json!({"op":"run_task","path":"/demo/a","expected":run});
+            let receipt = op(&c, cmd.clone());
+            assert_eq!(receipt["state"], "submitted");
+            let saved = claimed.then(|| c.take(channel, TIMEOUT).unwrap().unwrap());
+            let duplicate = || serde_json::to_vec(&cmd).unwrap();
+            assert!(c.request(&duplicate()).is_err());
+            drop(c);
+            drop(first);
+
+            let recovered = dir.recover();
+            let c = recovered.endpoint();
+            assert!(c.take(channel, Duration::ZERO).unwrap().is_none());
+            assert!(c.request(&duplicate()).is_err());
+            c.register(key(), channel, false).unwrap();
+            let result = json!({"op":"result","run":run});
+            let before = op(&c, result.clone());
+            if let Some(w) = saved {
+                assert_eq!(before["state"], "uncertain");
+                assert_eq!(before["pending"][0]["attempt"], receipt["attempt"]);
+                assert_eq!(before["pending"][0]["attempt_id"], w.grant.attempt_id);
+                c.progress(
+                    w.notice.attempt,
+                    w.grant.password,
+                    Progress::Complete { result: json!(42) },
+                )
+                .unwrap();
+                assert_eq!(op(&c, result)["outputs"]["/demo/a"], 42);
+            } else {
+                assert_eq!(before["state"], "paused");
+                assert_eq!(op(&c, json!({"op":"status"}))["inflight"], 0);
+            }
+            op(&c, json!({"op":"finish_recovery"}));
+            op(&c, json!({"op":"restart"}));
+            assert!(c.take(channel, Duration::from_millis(5)).unwrap().is_none());
+            recovered.close().unwrap();
+        }
+    }
 }
 
 #[test]

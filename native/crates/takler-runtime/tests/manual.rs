@@ -34,6 +34,52 @@ fn blocked(s: &mut Service, run: &Value, reason: &str) {
 }
 
 #[test]
+fn manual_run_reserves_once_and_rechecks_suspension_at_launch() {
+    for channel in [Channel::Python, Channel::Shell] {
+        let (mut s, mut doc) = tree(channel);
+        doc["flow"]["children"][0]["trigger"] = json!("/f/other == aborted");
+        let run = start(&mut s, doc);
+        let handle = serde_json::from_value(run.clone()).unwrap();
+        assert!(schedule(&mut s).is_empty());
+        for path in TARGETS {
+            request(&mut s, json!({"op":"suspend","path":path}));
+            assert!(s.run_task(TASK, &handle).is_err());
+            request(&mut s, json!({"op":"resume","path":path}));
+        }
+        request(&mut s, json!({"op":"halt"}));
+        assert!(s.run_task(TASK, &handle).is_err());
+        request(&mut s, json!({"op":"restart"}));
+        let (row, first) = s.run_task(TASK, &handle).unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].attempt, row["attempt"]);
+        assert!(s.run_task(TASK, &handle).is_err());
+        request(&mut s, json!({"op":"suspend","path":"/f/g"}));
+        assert!(s.launch(first[0]).unwrap().is_none());
+        occupancy(&mut s, 0);
+        request(&mut s, json!({"op":"resume","path":"/f/g"}));
+        assert!(schedule(&mut s).is_empty()); // no sticky FreeDep
+        let (_, next) = s.run_task(TASK, &handle).unwrap();
+        assert_ne!(first[0].attempt, next[0].attempt);
+        let w = s.launch(next[0]).unwrap().unwrap();
+        assert!(s.run_task(TASK, &handle).is_err());
+        assert!(s.launch(next[0]).is_err());
+        s.progress(
+            next[0].attempt,
+            &w.grant.password,
+            Progress::Complete {
+                result: Value::Null,
+            },
+        )
+        .unwrap();
+        if channel == Channel::Shell {
+            s.command_exit(next[0], CommandExit::Success).unwrap();
+        }
+        assert!(s.run_task(TASK, &handle).is_err());
+        occupancy(&mut s, 0);
+    }
+}
+
+#[test]
 fn manual_edits_cannot_retire_a_grant_or_change_its_resources() {
     for channel in [Channel::Python, Channel::Shell] {
         let (mut s, doc) = tree(channel);

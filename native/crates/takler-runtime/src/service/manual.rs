@@ -1,6 +1,6 @@
 //! Scoped operator actions. Only the attempt owner can release a live grant.
 use super::{Run, Service};
-use crate::Handle;
+use crate::{Dispatch, Handle, Notice};
 use serde_json::{Value, json};
 use takler_core::{Control, Error, Status};
 
@@ -27,6 +27,41 @@ impl Run {
 }
 
 impl Service {
+    /// Reserve one task immediately, bypassing only time and trigger gates.
+    /// The driver must save the returned notices before handing any to workers.
+    pub fn run_task(
+        &mut self,
+        path: &str,
+        expected: &Handle,
+    ) -> Result<(Value, Vec<Notice>), Error> {
+        if self.missing.is_some() {
+            return Err(Error::State("recovery pending"));
+        }
+        self.manual_target(path, expected)?;
+        let node = self.engine.node(path)?;
+        if !node.kind().is_task() || node.status() != Status::Queued {
+            return Err(Error::State("run_task requires a queued task"));
+        }
+        let mut at = Some(node);
+        while let Some(current) = at {
+            if current.suspended()
+                || current.status() == Status::Complete
+                || self.engine.evaluate_trigger(current.path(), true)?
+            {
+                return Err(Error::State("run blocked by suspension or completion"));
+            }
+            at = self.engine.parent(current.path())?;
+        }
+        if !self.attempts.available(node.attributes()) {
+            return Err(Error::State("executor full"));
+        }
+        let ticket = self.engine.prepare_run(self.engine.key(path)?, false)?;
+        self.attempts.stage(&mut self.engine, ticket)?;
+        self.metrics.staged += 1;
+        self.publish(false, true)?;
+        Ok((self.control_result(path)?, self.attempts.take_staged()))
+    }
+
     fn manual_target(&self, path: &str, expected: &Handle) -> Result<(), Error> {
         let run = self.validate_target(path, expected)?;
         if run.handle.run == 0 {

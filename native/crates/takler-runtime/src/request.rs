@@ -109,6 +109,10 @@ pub enum Request {
         path: String,
         expected: Handle,
     },
+    RunTask {
+        path: String,
+        expected: Handle,
+    },
     Force {
         path: String,
         expected: Handle,

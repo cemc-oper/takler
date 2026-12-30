@@ -36,6 +36,7 @@ pub(crate) struct SavedGrant {
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Change {
     Command(String, bool),
+    RunTask(String, crate::Handle, Vec<SavedGrant>),
     Register(Implementation, Channel),
     Tick,
     Advance(Vec<SavedGrant>),
@@ -154,6 +155,25 @@ impl Service {
         }
     }
 
+    /// Restore original credentials while rechecking the scheduling decision.
+    /// A reconstructed reservation must never be sent to an executor.
+    fn replay_grants(
+        &mut self,
+        grants: Vec<SavedGrant>,
+        reserve: impl FnOnce(&mut Self) -> Result<Vec<Notice>, Error>,
+    ) -> Result<(), Error> {
+        if grants.iter().any(|g| !valid_id(&g.password)) {
+            return Err(INVALID);
+        }
+        self.attempts
+            .restore_passwords(grants.iter().map(|g| g.password.clone()).collect());
+        let notices = reserve(self)?;
+        if !self.attempts.replayed_all() || self.saved_grants(&notices)? != grants {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+
     fn apply_record(&mut self, record: Record) -> Result<(), Error> {
         let now = record.now;
         let scope = self.engine.bunch_key();
@@ -169,16 +189,14 @@ impl Service {
                 self.register(implementation, channel, false)?
             }
             Change::Tick => self.tick(now)?,
+            Change::RunTask(path, expected, grants) => {
+                self.replay_grants(grants, |s| Ok(s.run_task(&path, &expected)?.1))?;
+            }
             Change::Advance(grants) => {
-                if !self.pending() || grants.iter().any(|g| !valid_id(&g.password)) {
+                if !self.pending() {
                     return Err(INVALID);
                 }
-                self.attempts
-                    .restore_passwords(grants.iter().map(|g| g.password.clone()).collect());
-                let notices = self.advance(now)?;
-                if !self.attempts.replayed_all() || self.saved_grants(&notices)? != grants {
-                    return Err(INVALID);
-                }
+                self.replay_grants(grants, |s| s.advance(now))?;
             }
             Change::Launch(attempt, channel, released) => {
                 if self
