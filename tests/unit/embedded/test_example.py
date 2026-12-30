@@ -24,6 +24,10 @@ import pytest
         ("recovery.py", ["{'published': True}"]),
         ("watch.py", ["queued", "complete"]),
         (
+            "export.py",
+            ["takler.public 2", "/forecast complete", "/forecast/publish complete"],
+        ),
+        (
             "flow_batch.py",
             [
                 "/products/h06 2026-01-01T06:00:00+00:00",

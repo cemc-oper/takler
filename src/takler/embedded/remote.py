@@ -14,6 +14,7 @@ from time import monotonic
 
 from .client import Client
 from .definition import encode
+from .export import Export
 from .snapshot import Snapshot
 from .watch import Watch
 
@@ -133,6 +134,16 @@ def connect(
         raise ValueError("provide exactly one of token and token_file")
     key = read_token(token_file) if token_file is not None else _key(token)
     return Remote(address, key)
+
+
+def read_export(address: str, *, token: str) -> Export:
+    """Attach to a public export without advancing its byte cursor."""
+    target = _target(address)
+
+    def read(key, start):
+        return exchange(target, b"E", _key(key), {"start": start})["value"]
+
+    return Export(token, read(token, None)["stamp"], read)
 
 
 def read_watch(address: str, *, token: str, after: str | None = None) -> Watch:

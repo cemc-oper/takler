@@ -10,6 +10,7 @@ import math
 from time import monotonic
 
 from .definition import Flow, Node, TaskRef, validate_parameter
+from .export import Export
 from .snapshot import Snapshot
 from .watch import Watch
 
@@ -289,6 +290,38 @@ class Client:
             **_target(node, expected),
         )
 
+    def _pin(
+        self, kind: str, scope: Handle | None, ttl: float, parameters: Iterable[str]
+    ) -> dict:
+        if type(ttl) not in (int, float) or not 0 < ttl <= 60:
+            raise ValueError(f"{kind} lifetime must be positive and at most 60 seconds")
+        if scope is not None and not isinstance(scope, Handle):
+            raise TypeError("expected a current definition or run handle")
+        return self._command(
+            f"open_{kind}",
+            parameters=_parameters(parameters),
+            scope=scope.document() if scope is not None else None,
+            ttl_ms=math.ceil(1000 * ttl),
+        )
+
+    def export(
+        self,
+        scope: Handle | None = None,
+        *,
+        ttl: float = 30,
+        parameters: Iterable[str] = (),
+    ) -> Export:
+        """Pin a public JSON Lines export for up to 60 seconds."""
+        lease = self._pin("export", scope, ttl, parameters)
+
+        def read(token, start):
+            return self._command("export_chunk", token=token, start=start)
+
+        def release(token):
+            self._command("cancel_export", token=token)
+
+        return Export(lease["token"], lease["stamp"], read, release)
+
     def snapshot(
         self,
         scope: Handle | None = None,
@@ -297,18 +330,7 @@ class Client:
         parameters: Iterable[str] = (),
     ) -> Snapshot:
         """Pin the whole forest or one current flow for up to 60 seconds."""
-        if type(ttl) not in (int, float) or not 0 < ttl <= 60:
-            raise ValueError(
-                "snapshot lifetime must be positive and at most 60 seconds"
-            )
-        if scope is not None and not isinstance(scope, Handle):
-            raise TypeError("expected a current definition or run handle")
-        lease = self._command(
-            "open_snapshot",
-            parameters=_parameters(parameters),
-            scope=scope.document() if scope is not None else None,
-            ttl_ms=math.ceil(1000 * ttl),
-        )
+        lease = self._pin("snapshot", scope, ttl, parameters)
 
         def read(token, start, limit):
             return self._command("snapshot_page", token=token, start=start, limit=limit)

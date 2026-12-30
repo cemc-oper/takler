@@ -3,7 +3,8 @@
 from .client import Client, Handle, Run, RunError, RunResult, WaitTimeout
 from .definition import Flow, Node, Task, TaskRef, task
 from .executor import TaskCancelled, TaskContext
-from .remote import ResultRejected, connect, read_snapshot, read_watch
+from .export import Export
+from .remote import ResultRejected, connect, read_export, read_snapshot, read_watch
 from .server import Server, run, run_async
 from .shell import Shell, child
 from .snapshot import Snapshot
@@ -11,6 +12,7 @@ from .watch import Watch, WatchBatch, WatchReset
 
 __all__ = [
     "Client",
+    "Export",
     "Flow",
     "Handle",
     "Node",
@@ -31,6 +33,7 @@ __all__ = [
     "WatchReset",
     "child",
     "connect",
+    "read_export",
     "read_snapshot",
     "read_watch",
     "run",

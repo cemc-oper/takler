@@ -1,6 +1,7 @@
 """Takler's public scripting API, loaded on demand."""
 
 __all__ = [
+    "Export",
     "Flow",
     "Handle",
     "Node",
@@ -21,6 +22,7 @@ __all__ = [
     "WatchReset",
     "child",
     "connect",
+    "read_export",
     "read_snapshot",
     "read_watch",
     "run",
