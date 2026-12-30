@@ -36,6 +36,11 @@ pub(super) struct Views {
 }
 
 impl Views {
+    pub(super) fn revoke(&mut self) {
+        self.live.clear();
+        self.expire(Instant::now());
+    }
+
     pub(super) fn expire(&mut self, now: Instant) {
         self.live.retain(|e| e.expires > now);
         self.outstanding.retain(|p| p.strong_count() != 0);

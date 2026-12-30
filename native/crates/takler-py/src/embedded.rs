@@ -121,6 +121,17 @@ impl EmbeddedServer {
         .map_err(exception)
     }
 
+    fn rotate_token(&self, py: Python<'_>, token: String) -> PyResult<()> {
+        py.detach(|| {
+            let listener = self.listener.lock().unwrap_or_else(|e| e.into_inner());
+            listener
+                .as_ref()
+                .ok_or(Error::State("service is not listening"))?
+                .rotate_token(JobPassword::new(token))
+        })
+        .map_err(exception)
+    }
+
     fn request<'py>(&self, py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
         let bytes = py.detach(|| {
             let response = self.endpoint.request(data).map_err(exception)?;

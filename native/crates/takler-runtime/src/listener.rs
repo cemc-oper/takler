@@ -9,7 +9,7 @@ use serde_json::json;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{
-    Arc,
+    Arc, RwLock,
     atomic::{AtomicBool, Ordering},
 };
 use std::thread::{Builder, JoinHandle};
@@ -46,8 +46,14 @@ struct Page {
 
 pub struct Listener {
     address: SocketAddr,
+    endpoint: Endpoint,
+    token: Arc<RwLock<JobPassword>>,
     stopping: Arc<AtomicBool>,
     workers: Vec<JoinHandle<()>>,
+}
+
+fn valid_key(token: &JobPassword) -> bool {
+    token.expose().len() == 64 && token.expose().bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl Listener {
@@ -56,10 +62,7 @@ impl Listener {
         address: SocketAddr,
         token: JobPassword,
     ) -> Result<Self, Error> {
-        if !address.ip().is_loopback()
-            || token.expose().len() != 64
-            || !token.expose().bytes().all(|b| b.is_ascii_hexdigit())
-        {
+        if !address.ip().is_loopback() || !valid_key(&token) {
             return Err(Error::State(
                 "expected a loopback address and 64 hexadecimal token characters",
             ));
@@ -72,6 +75,8 @@ impl Listener {
             .map_err(|_| Error::State("cannot identify service address"))?;
         let mut listener = Self {
             address,
+            endpoint: endpoint.clone(),
+            token: Arc::new(RwLock::new(token)),
             stopping: Arc::default(),
             workers: Vec::new(),
         };
@@ -79,7 +84,7 @@ impl Listener {
             let socket = socket.clone();
             let client = endpoint.clone();
             let stop = listener.stopping.clone();
-            let token = token.clone();
+            let token = listener.token.clone();
             let thread = Builder::new()
                 .name(format!("takler-listener-{n}"))
                 .spawn(move || {
@@ -106,6 +111,21 @@ impl Listener {
 
     pub fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    /// Wait for already admitted management work. Do not hold this lock
+    /// during socket IO or while reading a child report.
+    pub fn rotate_token(&self, token: JobPassword) -> Result<(), Error> {
+        if !valid_key(&token) {
+            return Err(Error::State("invalid management key"));
+        }
+        let mut current = self.token.write().map_err(|_| DENIED)?;
+        if bool::from(current.expose().as_bytes().ct_eq(token.expose().as_bytes())) {
+            return Err(Error::State("expected a different management key"));
+        }
+        self.endpoint.revoke_readers()?;
+        *current = token;
+        Ok(())
     }
 }
 
@@ -141,7 +161,7 @@ fn read_frame(stream: &mut TcpStream, mut buffer: &mut [u8], limit: Instant) -> 
 fn receive(
     stream: &mut TcpStream,
     client: &Endpoint,
-    token: &JobPassword,
+    token: &RwLock<JobPassword>,
     limit: Instant,
 ) -> Result<Response, Error> {
     // TK01 | role | credential (64 ASCII bytes) | u32 BE | UTF-8 JSON
@@ -162,7 +182,15 @@ fn receive(
     if size == 0 || size > max {
         return Err(INVALID);
     }
-    if matches!(role, b'M' | b'W') && !bool::from(given.ct_eq(token.expose().as_bytes())) {
+    let manager = matches!(role, b'M' | b'W');
+    let authorize = || {
+        let held = token.read().map_err(|_| DENIED)?;
+        if !bool::from(given.ct_eq(held.expose().as_bytes())) {
+            return Err(DENIED);
+        }
+        Ok(held)
+    };
+    if manager && authorize().is_err() {
         // Discard the bounded frame without decoding it. Closing a socket
         // with unread input can reset the peer before it receives the error.
         let mut discard = [0_u8; 4096];
@@ -176,6 +204,9 @@ fn receive(
     }
     let mut body = vec![0; size];
     read_frame(stream, &mut body, limit)?;
+    // Rotation may have occurred after the header. Serialize admission
+    // through the final owner decision, never through a slow network write.
+    let _authority = manager.then(authorize).transpose()?;
     match role {
         b'M' => client.control(&body, false),
         b'V' => {
@@ -208,7 +239,7 @@ fn receive(
     }
 }
 
-fn serve(stream: &mut TcpStream, client: &Endpoint, token: &JobPassword) -> io::Result<()> {
+fn serve(stream: &mut TcpStream, client: &Endpoint, token: &RwLock<JobPassword>) -> io::Result<()> {
     let limit = Instant::now() + DEADLINE;
     let result = receive(stream, client, token, limit);
     let mut body = match result {

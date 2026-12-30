@@ -36,6 +36,7 @@ enum Action {
     Exit(Notice, CommandReceipt),
     Update(u64, JobPassword, Progress),
     Cancelled(u64),
+    RevokeReaders,
     Park,
     Close,
 }
@@ -96,6 +97,10 @@ impl Endpoint {
 
     pub fn request(&self, data: &[u8]) -> Result<Response, Error> {
         self.control(data, true)
+    }
+
+    pub(crate) fn revoke_readers(&self) -> Result<(), Error> {
+        self.call(Action::RevokeReaders, None).map(drop)
     }
 
     pub(crate) fn control(&self, data: &[u8], local: bool) -> Result<Response, Error> {
@@ -471,6 +476,10 @@ impl Driver {
                 Value::Null
             }
             Action::Cancelled(id) => json!(self.service.cancellation_requested(id)),
+            Action::RevokeReaders => {
+                self.views.revoke();
+                Value::Null
+            }
             Action::Close if self.service.busy() => {
                 return Err(Error::State("outstanding attempt"));
             }

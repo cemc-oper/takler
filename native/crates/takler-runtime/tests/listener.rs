@@ -122,6 +122,64 @@ fn view_keys_cannot_act_as_managers_or_change_their_flow_scope() {
 }
 
 #[test]
+fn rotation_revokes_old_readers_and_incomplete_manager_frames() {
+    let runtime = Runtime::start(0, 0).unwrap();
+    let old = "a".repeat(64);
+    let new = "b".repeat(64);
+    let listener = Listener::bind(
+        runtime.endpoint(),
+        "127.0.0.1:0".parse().unwrap(),
+        JobPassword::new(old.clone()),
+    )
+    .unwrap();
+    let addr = listener.address();
+    let page = connect(
+        addr,
+        b'M',
+        &old,
+        json!({"op":"open_snapshot","ttl_ms":30000}),
+    );
+    let key = page["value"]["token"].as_str().unwrap();
+    assert!(
+        listener
+            .rotate_token(JobPassword::new(old.clone()))
+            .is_err()
+    );
+    assert!(
+        listener
+            .rotate_token(JobPassword::new("wrong".into()))
+            .is_err()
+    );
+    let read = json!({"start":0,"limit":1});
+    assert!(connect(addr, b'V', key, read.clone())["value"]["rows"].is_array());
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(1)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
+    let data = br#"{"op":"halt"}"#;
+    stream.write_all(format!("TK01M{old}").as_bytes()).unwrap();
+    stream
+        .write_all(&(data.len() as u32).to_be_bytes())
+        .unwrap();
+    stream.write_all(&data[..1]).unwrap();
+    listener
+        .rotate_token(JobPassword::new(new.clone()))
+        .unwrap();
+    stream.write_all(&data[1..]).unwrap();
+    let mut reply = Vec::new();
+    stream.read_to_end(&mut reply).unwrap();
+    let answer: Value = serde_json::from_slice(&reply[4..]).unwrap();
+    assert_eq!(answer["error"], "access denied");
+    assert!(connect(addr, b'V', key, read)["error"].is_string());
+    assert!(connect(addr, b'W', &old, json!({"epoch":0,"timeout_ms":1}))["error"].is_string());
+    assert!(connect(addr, b'M', &old, json!({"op":"status"}))["error"].is_string());
+    let status = connect(addr, b'M', &new, json!({"op":"status"}));
+    assert_eq!(status["value"]["running"], true);
+    assert_eq!(status["value"]["snapshots"]["active"], 0);
+    runtime.close().unwrap();
+}
+
+#[test]
 fn empty_service_uses_the_same_owner_for_local_control_remote_load_and_job_reports() {
     let runtime = Runtime::start(1, 0).unwrap();
     let endpoint = runtime.endpoint();
