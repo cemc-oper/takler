@@ -123,6 +123,9 @@ fn event_and_meter_open_an_independent_branch_before_the_function_returns() {
             .is_err()
     );
     s.progress(n.attempt, &pw, event()).unwrap();
+    let first = s.epoch();
+    s.progress(n.attempt, &pw, event()).unwrap();
+    assert_eq!(s.epoch(), first);
     pending(&mut s);
     assert_eq!(state(&mut s, "/f/b"), "queued");
     let pinned = s.pin().unwrap();

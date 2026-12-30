@@ -26,6 +26,18 @@ pub enum Request {
     Inspect {
         path: String,
     },
+    GetParameter {
+        path: String,
+        name: String,
+        inherit: bool,
+        expected: Option<Handle>,
+    },
+    SetParameter {
+        path: String,
+        name: String,
+        value: takler_core::Value,
+        expected: Handle,
+    },
     OpenSnapshot {
         scope: Option<Handle>,
         ttl_ms: u64,
@@ -75,17 +87,21 @@ pub enum Request {
     },
     Suspend {
         path: String,
+        expected: Option<Handle>,
     },
     Resume {
         path: String,
+        expected: Option<Handle>,
     },
     SetEvent {
         path: String,
+        expected: Option<Handle>,
         name: String,
         value: bool,
     },
     SetMeter {
         path: String,
+        expected: Option<Handle>,
         name: String,
         value: i64,
     },
@@ -95,12 +111,27 @@ pub enum Request {
 }
 
 impl Request {
+    /// None denotes a path-only operation or a command with its own handle.
+    pub(crate) fn guarded_target(&self) -> Option<(&str, &Handle)> {
+        use Request::*;
+        match self {
+            SetParameter { path, expected, .. } => Some((path, expected)),
+            GetParameter { path, expected, .. }
+            | Suspend { path, expected }
+            | Resume { path, expected }
+            | SetEvent { path, expected, .. }
+            | SetMeter { path, expected, .. } => expected.as_ref().map(|h| (path.as_str(), h)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_read(&self) -> bool {
         matches!(
             self,
             Self::Capabilities { .. }
                 | Self::Status {}
                 | Self::Inspect { .. }
+                | Self::GetParameter { .. }
                 | Self::Result { .. }
                 | Self::OpenSnapshot { .. }
                 | Self::SnapshotPage { .. }

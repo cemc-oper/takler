@@ -215,6 +215,13 @@ impl Service {
             .ok_or(Error::State("stale definition or run"))
     }
 
+    fn validate_target(&self, path: &str, expected: &Handle) -> Result<&Run, Error> {
+        if owner(path) != expected.path {
+            return Err(Error::State("target outside expected flow"));
+        }
+        self.validate(expected)
+    }
+
     fn require_idle(&self, selected: impl Fn(&str) -> bool) -> Result<(), Error> {
         if self
             .attempts
@@ -408,6 +415,7 @@ impl Service {
                 Capabilities { .. }
                     | Status {}
                     | Inspect { .. }
+                    | GetParameter { .. }
                     | Result { .. }
                     | Reconcile { .. }
                     | FinishRecovery {}
@@ -415,6 +423,17 @@ impl Service {
         {
             return Err(Error::State("recovery pending"));
         }
+        // Check the owning flow in the same turn as the edit. An unscoped
+        // path deliberately refers to whichever definition is current.
+        if let Some((path, expected)) = request.guarded_target() {
+            self.validate_target(path, expected)?;
+        }
+        // Attribute changes are fully reflected in the core journal. Repeating
+        // a value needs neither a new observation epoch nor another scan.
+        let attribute = matches!(
+            request,
+            SetEvent { .. } | SetMeter { .. } | SetParameter { .. }
+        );
         let answer = match request {
             OpenSnapshot { .. } | SnapshotPage { .. } | CloseSnapshot { .. } => {
                 return Err(Error::State("snapshot leases require the threaded runtime"));
@@ -426,6 +445,22 @@ impl Service {
             Capabilities { tasks } => return self.capabilities(&tasks),
             Status {} => return self.status(),
             Inspect { path } => return self.inspect(&path),
+            GetParameter {
+                path,
+                name,
+                inherit,
+                ..
+            } => {
+                let key = self.engine.key(&path)?;
+                return Ok(json!(self.engine.user_parameter(key, &name, inherit)?));
+            }
+            SetParameter {
+                path, name, value, ..
+            } => {
+                let key = self.engine.key(&path)?;
+                self.engine.set_user_parameter(key, &name, value)?;
+                Value::Null
+            }
             Result { run } => return self.result(&run),
             Load { document, replace } => self.load(*document, replace, local)?,
             LoadMany { documents } => self.load_many(documents, local)?,
@@ -480,20 +515,24 @@ impl Service {
                     .insert(path, (attempt_id, evidence));
                 return Ok(Value::Null);
             }
-            Suspend { path } => {
+            Suspend { path, .. } => {
                 self.suspend(&path, true)?;
                 Value::Null
             }
-            Resume { path } => {
+            Resume { path, .. } => {
                 self.suspend(&path, false)?;
                 Value::Null
             }
-            SetEvent { path, name, value } => {
+            SetEvent {
+                path, name, value, ..
+            } => {
                 self.engine
                     .write_attribute(self.engine.key(&path)?, Update::Event(&name, value))?;
                 Value::Null
             }
-            SetMeter { path, name, value } => {
+            SetMeter {
+                path, name, value, ..
+            } => {
                 self.engine
                     .write_attribute(self.engine.key(&path)?, Update::Meter(&name, value))?;
                 Value::Null
@@ -509,7 +548,7 @@ impl Service {
                 Value::Null
             }
         };
-        self.publish(false, true)?;
+        self.publish(false, !attribute)?;
         Ok(answer)
     }
 
@@ -656,6 +695,7 @@ impl Service {
         message: Progress,
     ) -> Result<(), Error> {
         message.validate()?;
+        let attribute = matches!(message, Progress::Event { .. } | Progress::Meter { .. });
         let before = self.attempts.free(Channel::Python);
         let attempts = &mut self.attempts;
         let engine = &mut self.engine;
@@ -696,6 +736,6 @@ impl Service {
                 attempts.update(engine, id, password, Update::Meter(&name, value))?
             }
         }
-        self.publish(before != self.attempts.free(Channel::Python), true)
+        self.publish(before != self.attempts.free(Channel::Python), !attribute)
     }
 }
