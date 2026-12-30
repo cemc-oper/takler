@@ -174,6 +174,21 @@ async def smoke_recovery(checkpoint):
     assert server.shutdown_checkpoint_ok and checkpoint.is_file()
 
 
+def smoke_embedded():
+    # Verify that the installed Python and native wheels agree on the
+    # grouped commands, including a reference to a later flow.
+    with takler.Server(workers=0, shell_workers=0) as host:
+        assert host.status()["flows"] == []
+        assert host.capabilities()["limits"]["flows_per_batch"] >= 2
+        outer, inner = takler.Flow("outer"), takler.Flow("inner")
+        seed = outer.noop("seed")
+        step = inner.noop("step", after=seed)
+        outer.noop("done", after=step)
+        handles = host.load_many([outer, inner])
+        for run in host.begin_many(handles):
+            run.wait(5).raise_for_status()
+
+
 def check(variant, checkpoint):
     assert __debug__ and sys.flags.isolated
     assert "TAKLER_CORE_BACKEND" not in os.environ
@@ -201,11 +216,7 @@ def check(variant, checkpoint):
 
     assert native.SERVICE_API == 10 and native.SUMMARY_API == 1
     assert native.EMBEDDED_API == 1
-    host = native.EmbeddedServer()
-    try:
-        assert json.loads(host.request(b'{"op":"status"}'))["value"]["flows"] == []
-    finally:
-        host.close()
+    smoke_embedded()
     native.SERVICE_API = -1
     rejected(checkpoint)
     native.SERVICE_API = 10

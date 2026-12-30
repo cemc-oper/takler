@@ -5,6 +5,7 @@ from itertools import repeat
 from threading import Event
 import weakref
 
+from hypothesis import given, settings, strategies as st
 import pytest
 
 import takler as tk
@@ -257,3 +258,38 @@ def test_shared_limit_and_inflight_guard_follow_the_original_tree_order():
         assert result_a.outputs == {"/a/work": 1}
         assert attempts == ["/z/work", "/a/work"]
         assert server.inspect(first)["limits"]["slot"] == 0
+
+
+@settings(max_examples=32, deadline=None)
+@given(
+    pattern=st.lists(st.integers(min_value=0, max_value=3), max_size=12),
+    load_order=st.permutations((0, 1, 2, 3)),
+    begin_order=st.permutations((0, 1, 2, 3)),
+)
+def test_chain_order_is_independent_of_flow_boundaries_and_argument_order(
+    pattern, load_order, begin_order
+):
+    calls = []
+
+    @tk.task
+    def record(ctx):
+        calls.append((ctx.path, ctx.attempt_id))
+
+    flows = [tk.Flow(f"f{i}") for i in range(4)]
+    previous = None
+    expected = []
+    for i, f in enumerate([0, 1, 2, 3, *pattern, 0]):
+        previous = flows[f].task(f"step{i}", record, after=previous)
+        expected.append(previous.path)
+
+    with tk.Server(workers=2, shell_workers=0) as server:
+        handles = server.load_many(flows[i] for i in load_order)
+        for cycle in range(2):
+            runs = server.begin_many(
+                (handles[i] for i in begin_order), force=bool(cycle)
+            )
+            for run in runs:
+                run.wait(4).raise_for_status()
+            handles = [r.handle for r in runs]
+    assert [path for path, _ in calls] == expected * 2
+    assert len({attempt for _, attempt in calls}) == len(calls)

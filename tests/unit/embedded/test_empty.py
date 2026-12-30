@@ -39,6 +39,13 @@ def test_empty_service_can_be_started_loaded_and_stopped(tmp_path):
             first = flow.noop("one")
             flow.noop("two", after=first)
             api.begin(api.load(flow)).wait(4).raise_for_status()
+            outer, inner = tk.Flow("outer"), tk.Flow("inner")
+            seed = outer.noop("seed")
+            middle = inner.noop("middle", after=seed)
+            outer.noop("end", after=middle)
+            handles = api.load_many([outer, inner])
+            for run in api.begin_many(handles):
+                run.wait(4).raise_for_status()
         proc.terminate()
         assert proc.wait(timeout=5) == 0, log.read_text()
         assert not token.exists()
