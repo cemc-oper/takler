@@ -200,6 +200,8 @@ def test_observations_and_terminal_changes_survive_a_reader_pause(tmp_path):
             held = installed(waiting)
             s.event(f, "go")
             run.wait(5).raise_for_status()
+            # Stop further calendar publications while checking the exact ack count.
+            s.halt()
             s.checkpoint()
             assert installed(waiting) == held
             cache.update(held)

@@ -135,6 +135,85 @@ mod tests {
     }
 
     #[test]
+    fn completed_flow_publishes_one_runtime_change_at_a_minute_boundary() {
+        use crate::Moment;
+        let mut s = Service::new(0, 0).unwrap();
+        let mut command = |q: Value| {
+            s.command(serde_json::from_value(q).unwrap(), true, Moment::default())
+                .unwrap()
+        };
+        let definition = command(json!({"op":"load","document":{
+            "flow":{"type_id":"takler.flow","name":"clock","children":[{"type_id":"takler.task","name":"t"}]},
+            "actions":[["/clock/t",{"kind":"inline"}]]
+        }}));
+        let handle = command(json!({"op":"begin","definition":definition}));
+        while s.pending() {
+            assert!(s.advance(Moment::default()).unwrap().is_empty());
+        }
+        let mut watches = Watches::default();
+        let lease = watches
+            .open(
+                &mut s,
+                Some(serde_json::from_value(handle).unwrap()),
+                60_000,
+                vec![],
+                10,
+            )
+            .unwrap();
+        let key = lease["token"].as_str().unwrap();
+        let original = watches.readers[0].pending.clone().unwrap();
+        assert_eq!(original.page(0, 1).unwrap()["rows"][0]["state"], "complete");
+        let id = original.id.clone();
+        watches
+            .read(&mut s, key, WatchRead::Ack { batch: id.clone() })
+            .unwrap();
+        let mut tick = |second: u64| {
+            s.tick(Moment {
+                utc_seconds: second,
+                elapsed_ms: second * 1000,
+            })
+            .unwrap()
+        };
+        tick(60);
+        tick(61);
+        watches
+            .read(&mut s, key, WatchRead::Poll { after: Some(id) })
+            .unwrap();
+        let delta = watches.readers[0].pending.clone().unwrap();
+        let page = delta.page(0, 10).unwrap();
+        assert_eq!(page["rows"], original.page(0, 1).unwrap()["rows"]);
+        assert_eq!(
+            page["hints"],
+            json!([{"fields":["runtime"],"observation":false}])
+        );
+        assert_eq!(
+            page["stamp"]["observation"],
+            original.view.stamp()["observation"]
+        );
+        assert_eq!(
+            page["stamp"]["revision"].as_u64(),
+            Some(original.view.stamp()["revision"].as_u64().unwrap() + 1)
+        );
+        let batch = delta.id.clone();
+        watches
+            .read(
+                &mut s,
+                key,
+                WatchRead::Ack {
+                    batch: batch.clone(),
+                },
+            )
+            .unwrap();
+        let Answer::Data(reply) = watches
+            .read(&mut s, key, WatchRead::Poll { after: Some(batch) })
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(reply.value["state"], "unchanged");
+    }
+
+    #[test]
     fn retired_batches_release_roots_even_when_the_reader_never_returns() {
         let mut service = Service::new(0, 0).unwrap();
         let mut subscriptions = Watches::default();
