@@ -12,6 +12,7 @@ use takler_core::Error;
 pub(super) struct Saving {
     generation: u64,
     through: u64,
+    original_tail: (u64, u64),
     started: Instant,
     work: JoinHandle<Result<Prepared, Error>>,
 }
@@ -48,6 +49,7 @@ impl Driver {
         let saving = Saving {
             generation,
             through,
+            original_tail: log.tail(),
             started,
             work,
         };
@@ -59,12 +61,18 @@ impl Driver {
     }
 
     pub(super) fn finish_checkpoint(&mut self, wait: bool) -> Result<(), Error> {
-        if self
-            .saving
-            .as_ref()
-            .is_none_or(|state| !wait && !state.work.is_finished())
-        {
+        let Some(state) = &self.saving else {
             return Ok(());
+        };
+        // Rein in a slow encoder before the suffix can grow by another
+        // unbounded burst. One already-admitted frame can cross either cap.
+        if !wait && !state.work.is_finished() {
+            let (bytes, records) = self.history.as_ref().expect("durable owner").tail();
+            if bytes - state.original_tail.0 < 8 * 1024 * 1024
+                && records - state.original_tail.1 < 8192
+            {
+                return Ok(());
+            }
         }
         self.failed = true;
         let saving = self.saving.take().expect("pending checkpoint");

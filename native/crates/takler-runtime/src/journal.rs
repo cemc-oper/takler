@@ -19,6 +19,9 @@ const LIMIT: u64 = 1024 * 1024 * 1024;
 const FRAME: usize = 68 * 1024 * 1024;
 const HEAD_LIMIT: usize = 2048;
 const IMAGE_LIMIT: usize = 512 * 1024 * 1024;
+pub(crate) const DEFAULT_CHECKPOINT_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_TAIL_RECORDS: u64 = 65_536;
+const MAX_TAIL_BYTES: u64 = 256 * 1024 * 1024;
 const PRIMARY: &str = "primary";
 const BACKUP: &str = "backup";
 
@@ -84,6 +87,7 @@ impl Head {
 }
 
 pub(crate) struct Journal {
+    checkpoint_bytes: u64,
     directory: PathBuf,
     lock: File,
     primary: File,
@@ -207,6 +211,29 @@ fn restore(dir: &Path, name: &str, source: &mut File, head: &Head) -> Result<Fil
 }
 
 impl Journal {
+    pub(crate) fn validate_threshold(size: u64) -> Result<(), Error> {
+        if !(4096..=MAX_TAIL_BYTES).contains(&size) {
+            return Err(Error::State("checkpoint_bytes must be in 4096..=268435456"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_threshold(&mut self, size: u64) {
+        self.checkpoint_bytes = size;
+    }
+
+    pub(crate) fn tail(&self) -> (u64, u64) {
+        (
+            self.head.bytes - self.head.image_bytes,
+            self.head.records - 1,
+        )
+    }
+
+    pub(crate) fn due(&self) -> bool {
+        let (bytes, records) = self.tail();
+        bytes >= self.checkpoint_bytes || records >= MAX_TAIL_RECORDS
+    }
+
     pub(crate) fn create(path: &Path) -> Result<Self, Error> {
         let (directory, lock) = acquire(path)?;
         if directory.read_dir().map_err(|_| IO)?.next().is_some() {
@@ -215,6 +242,7 @@ impl Journal {
         let primary = file(&directory.join(PRIMARY), true)?;
         let backup = file(&directory.join(BACKUP), true)?;
         Ok(Self {
+            checkpoint_bytes: DEFAULT_CHECKPOINT_BYTES,
             directory,
             lock,
             primary,
@@ -279,6 +307,7 @@ impl Journal {
         };
         lock.sync_all().map_err(|_| IO)?;
         Ok(Self {
+            checkpoint_bytes: DEFAULT_CHECKPOINT_BYTES,
             directory,
             lock,
             primary,
@@ -299,6 +328,8 @@ impl Journal {
         serde_json::json!({"records":self.head.records,"bytes":self.head.bytes,
             "generation":self.head.generation,"through":self.head.through,
             "image_bytes":self.head.image_bytes,"tail_records":self.head.records-1,
+            "checkpoint_bytes":self.checkpoint_bytes,"checkpoint_records":MAX_TAIL_RECORDS,
+            "image_limit_bytes":IMAGE_LIMIT,
             "tail_bytes":self.head.bytes-self.head.image_bytes,
             "limit_bytes":LIMIT,"repaired":self.repaired,
             "completed_bytes":{"primary":self.completed[0],"backup":self.completed[1]}})

@@ -349,6 +349,58 @@ fn an_active_checkpoint_and_its_suffix_restore_the_same_shell_attempt() {
 }
 
 #[test]
+fn a_small_replay_budget_rotates_without_reissuing_a_task() {
+    let dir = Area::new();
+    for value in [0, 4095, 268435457] {
+        assert!(Runtime::durable_with_threshold(1, 1, &dir.0, false, Some(value)).is_err());
+        assert_eq!(dir.0.read_dir().unwrap().count(), 0);
+    }
+    let first = Runtime::durable_with_threshold(1, 1, &dir.0, false, Some(4096)).unwrap();
+    let c = first.endpoint();
+    let def = op(
+        &c,
+        json!({"op":"load","document":{
+        "flow":{"type_id":"takler.flow","name":"f",
+            "user_parameters":[{"name":"value","value":"start"}],
+            "children":[{"name":"one","type_id":"takler.task"}]},
+        "actions":[["/f/one",{"kind":"inline"}]]}}),
+    );
+    for i in 0..6 {
+        op(
+            &c,
+            json!({"op":"set_parameter","path":"/f","expected":def,"name":"value","value":format!("{i}{}","x".repeat(4096))}),
+        );
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let state = op(&c, json!({"op":"status"}));
+            assert_eq!(state["journal"]["checkpoint_bytes"], 4096);
+            if state["journal"]["generation"] == i + 1 {
+                assert_eq!(state["journal"]["pending"], Value::Null);
+                assert!(state["journal"]["tail_bytes"].as_u64().unwrap() < 4096);
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    first.close().unwrap();
+    assert_eq!(dir.0.read_dir().unwrap().count(), 3);
+    let second = dir.recover();
+    let c = second.endpoint();
+    assert_eq!(
+        op(
+            &c,
+            json!({"op":"get_parameter","path":"/f","expected":def,"inherit":false,"name":"value"})
+        ),
+        format!("5{}", "x".repeat(4096))
+    );
+    let state = op(&c, json!({"op":"status"}));
+    assert_eq!(state["journal"]["generation"], 6);
+    assert_eq!(state["metrics"]["staged"], 0);
+    second.close().unwrap();
+}
+
+#[test]
 fn recovery_rechecks_sizes_and_never_treats_an_existing_store_as_empty() {
     let dir = Area::new();
     let first = Runtime::durable(1, 1, &dir.0, false).unwrap();

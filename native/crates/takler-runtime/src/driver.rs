@@ -221,12 +221,25 @@ impl Runtime {
         directory: &Path,
         recover: bool,
     ) -> Result<Self, Error> {
+        Self::durable_with_threshold(python_slots, shell_slots, directory, recover, None)
+    }
+
+    pub fn durable_with_threshold(
+        python_slots: usize,
+        shell_slots: usize,
+        directory: &Path,
+        recover: bool,
+        checkpoint_bytes: Option<u64>,
+    ) -> Result<Self, Error> {
+        let size = checkpoint_bytes.unwrap_or(crate::journal::DEFAULT_CHECKPOINT_BYTES);
+        Journal::validate_threshold(size)?;
         let mut service = Service::new(python_slots, shell_slots)?;
-        let (journal, elapsed) = if recover {
+        let (mut journal, elapsed) = if recover {
             service.recover_history(directory)?
         } else {
             (service.create_history(directory)?, 0)
         };
+        journal.set_threshold(size);
         Self::spawn(service, Some(journal), elapsed)
     }
 
@@ -340,11 +353,15 @@ impl Driver {
     /// An unsuccessful save retires this owner, including queued requests.
     fn save(&mut self, now: Moment, change: Change) -> Result<(), Error> {
         if let Some(log) = &mut self.history {
+            let closing = matches!(change, Change::Stop);
             self.failed = true;
             let started = Instant::now();
             self.service.save(log, now, change)?;
             self.timing.journal.add(started);
             self.failed = false;
+            if !closing && self.saving.is_none() && log.due() {
+                self.start_checkpoint(now)?;
+            }
         }
         Ok(())
     }
