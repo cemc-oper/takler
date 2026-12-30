@@ -181,7 +181,27 @@ fn empty_service_uses_the_same_owner_for_local_control_remote_load_and_job_repor
         "active"
     );
     assert!(connect(addr, b'C', child, finish.clone())["epoch"].is_number());
-    assert_eq!(connect(addr, b'C', child, finish)["error"], "access denied");
+    let before = control(json!({"op":"status"}))["value"].clone();
+    assert_eq!(
+        connect(addr, b'C', child, finish.clone())["error"],
+        "access denied"
+    );
+    let changed =
+        json!({"attempt":job.notice.attempt,"progress":{"kind":"abort","reason":"conflict"}});
+    assert_eq!(
+        connect(addr, b'C', child, changed)["error"],
+        "access denied"
+    );
+    assert_eq!(
+        connect(addr, b'C', &manager, finish)["error"],
+        "access denied"
+    );
+    let after = control(json!({"op":"status"}))["value"].clone();
+    assert_eq!(after["terminal_reports"]["duplicates"], 1);
+    assert_eq!(after["terminal_reports"]["conflicts"], 1);
+    for field in ["revision", "epoch", "inflight", "python_free", "shell_free"] {
+        assert_eq!(before[field], after[field]);
+    }
     let answer = control(json!({"op":"result","run":run.value}));
     assert_eq!(answer["value"]["state"], "complete");
     assert_eq!(answer["value"]["outputs"]["/post/a"], "done");

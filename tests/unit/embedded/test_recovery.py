@@ -175,10 +175,20 @@ PY
         with tk.child() as child:
             child.complete("delivered")
         with pytest.raises(RuntimeError, match="denied"):
+            tk.child().complete("delivered")
+        with pytest.raises(RuntimeError, match="denied"):
             tk.child().complete("duplicate")
+        stats = second.status()["terminal_reports"]
+        assert stats["retained"] == stats["conflicts"] == stats["duplicates"] == 1
         second.finish_recovery()
         second.restart()
         assert second.attach(run.handle).wait(4).outputs == {"/test/send": "delivered"}
+    with tk.Server(journal=journal, recover=True, workers=0, listen=address) as third:
+        assert third.status()["terminal_reports"]["duplicates"] == 0
+        with pytest.raises(RuntimeError, match="denied"):
+            tk.child().complete("delivered")
+        assert third.status()["terminal_reports"]["duplicates"] == 1
+        assert third.attach(run.handle).result().outputs == {"/test/send": "delivered"}
     assert list((journal / "jobs").glob("*/receipt")) == [receipt]
 
 

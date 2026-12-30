@@ -29,6 +29,7 @@ pub struct Moment {
 
 pub(crate) mod history;
 mod manual;
+mod receipts;
 mod recovery;
 mod snapshot;
 use snapshot::Checks;
@@ -79,6 +80,7 @@ pub struct Service {
     engine: Engine,
     catalog: Catalog,
     attempts: Attempts,
+    receipts: receipts::Receipts,
     slots: [usize; 2],
     rotation: Rotation,
     runs: BTreeMap<String, Run>,
@@ -109,6 +111,7 @@ impl Service {
             engine,
             catalog: Catalog::default(),
             attempts: Attempts::new(python_slots, shell_slots)?,
+            receipts: receipts::Receipts::default(),
             slots: [python_slots, shell_slots],
             rotation: Rotation::default(),
             runs: BTreeMap::new(),
@@ -765,6 +768,7 @@ impl Service {
         message: Progress,
     ) -> Result<(), Error> {
         message.validate()?;
+        let receipt = self.receipts.check(id, password, &message)?;
         let attribute = matches!(message, Progress::Event { .. } | Progress::Meter { .. });
         let before = self.attempts.free(Channel::Python);
         let attempts = &mut self.attempts;
@@ -819,6 +823,9 @@ impl Service {
             Progress::Meter { name, value } => {
                 attempts.update(engine, id, password, Update::Meter(&name, value))?
             }
+        }
+        if let Some(receipt) = receipt {
+            self.receipts.accepted(id, receipt);
         }
         self.publish(before != self.attempts.free(Channel::Python), !attribute)
     }

@@ -116,6 +116,7 @@ impl Service {
         Ok(
             json!({"flows":flows,"running":self.engine.service().running(),"revision":self.engine.revision(),
             "observation":self.observation,"epoch":self.epoch,"metrics":self.metrics,
+            "terminal_reports":self.receipts.summary(),
             "recovering":self.missing.is_some(),"missing":self.missing,
             "pending_flows":self.rotation.len(),"inflight":inflight,
             "python_free":self.attempts.free(Channel::Python),"shell_free":self.attempts.free(Channel::Shell)}),
