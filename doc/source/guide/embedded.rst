@@ -347,6 +347,26 @@
   ``api.status()["metrics"]["retries"]`` 是服务已安排的额外重试总数。
   这是有上限的自动重试。两次执行之间没有内置的退避时间。
 
+核对同一笔业务写入
+------------------
+
+尝试编号可以识别一次调用。需要跨重试防止重复写入时，另选稳定的业务键。
+以下示例把预报日期和时次作为键，使用独立的 SQLite 表记录投递和尝试。
+第一个作业提交事务后故意报告失败，第二个作业发现投递记录并核对创建者。
+正常退出时，两种方式都打印 ``2 attempts  1 delivery``。
+
+.. code-block:: bash
+
+   uv run --locked --all-groups python doc/examples/embedded/receipts.py
+   uv run --locked --all-groups python doc/examples/embedded/receipts.py --empty
+
+.. literalinclude:: ../../examples/embedded/receipts.py
+   :language: python
+
+这里由业务数据库的唯一键约束保证只能插入一次。实际接入外部作业时，
+要把成功收据保存在进程退出后还能核对的位置。提交器只需运行受信任的
+``job_cmd`` 命令。示例没有验证其他计算节点能否访问脚本或连接回环地址。
+
 分页查看一个固定版本
 --------------------
 
