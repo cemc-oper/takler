@@ -215,11 +215,11 @@ impl Service {
             .ok_or(Error::State("stale definition or run"))
     }
 
-    fn require_idle(&self, path: &str) -> Result<(), Error> {
+    fn require_idle(&self, selected: impl Fn(&str) -> bool) -> Result<(), Error> {
         if self
             .attempts
             .active()
-            .any(|(t, _, _)| owner(&t.path) == path)
+            .any(|(t, _, _)| selected(owner(&t.path)))
         {
             return Err(Error::State("outstanding attempt"));
         }
@@ -246,9 +246,9 @@ impl Service {
             if old.path != path {
                 return Err(Error::State("replacement name mismatch"));
             }
-            self.require_idle(&path)?;
+            self.require_idle(|p| p == path)?;
             self.engine.attach(compiled.flow)?;
-            self.checks.clear_flow(&path);
+            self.checks.clear_flows(|p| p == path);
         } else {
             self.engine.load(compiled.flow)?;
         }
@@ -300,43 +300,56 @@ impl Service {
 
     fn begin(
         &mut self,
-        definition: Handle,
+        definitions: &mut [Handle],
         delay: u64,
         force: bool,
         now: Moment,
-    ) -> Result<Value, Error> {
-        let run = self.validate(&definition)?;
-        self.require_idle(&definition.path)?;
-        let next = run
-            .handle
-            .run
-            .checked_add(1)
-            .ok_or(Error::State("run counter exhausted"))?;
+    ) -> Result<(), Error> {
+        Self::check_batch(definitions.len())?;
+        let mut paths = Vec::with_capacity(definitions.len());
+        for definition in definitions.iter() {
+            self.validate(definition)?;
+            if definition.run == u64::MAX {
+                return Err(Error::State("run counter exhausted"));
+            }
+            paths.push(definition.path.as_str());
+        }
+        // Group membership is reused across active attempts and old checks.
+        // Neither table should be scanned once per flow in a large start.
+        let selected: HashSet<_> = paths.iter().copied().collect();
+        self.require_idle(|p| selected.contains(p))?;
         let due = now
             .elapsed_ms
             .checked_add(delay)
             .ok_or(Error::State("delay out of range"))?;
-        let path = &definition.path;
-        self.engine.begin_selected(Some(path), force)?;
-        let run = self.runs.get_mut(path).unwrap();
-        run.handle.run = next;
-        run.due = (delay != 0).then_some(due);
-        run.cancelled = false;
-        run.outputs.clear();
-        run.output_bytes = 0;
-        run.commands.clear();
-        run.reconciled.clear();
-        self.checks.clear_flow(path);
-        self.engine.control(
-            path,
-            if run.suspended || delay != 0 {
-                Control::Suspend
-            } else {
-                Control::Resume
-            },
-        )?;
-        Self::calendar(&mut self.engine, path, now)?;
-        Ok(json!(run.handle))
+        self.engine.begin_flows(&paths, force)?;
+        if definitions.iter().any(|h| h.run != 0) {
+            self.checks.clear_flows(|p| selected.contains(p));
+        }
+        // The core has validated every root and the recovery guard. No
+        // command or dispatch can intervene before the single publication.
+        for definition in definitions {
+            let path = &definition.path;
+            let run = self.runs.get_mut(path).unwrap();
+            definition.run += 1;
+            run.handle.run = definition.run;
+            run.due = (delay != 0).then_some(due);
+            run.cancelled = false;
+            run.outputs.clear();
+            run.output_bytes = 0;
+            run.commands.clear();
+            run.reconciled.clear();
+            self.engine.control(
+                path,
+                if run.suspended || delay != 0 {
+                    Control::Suspend
+                } else {
+                    Control::Resume
+                },
+            )?;
+            Self::calendar(&mut self.engine, path, now)?;
+        }
+        Ok(())
     }
 
     fn suspend(&mut self, path: &str, value: bool) -> Result<(), Error> {
@@ -415,10 +428,21 @@ impl Service {
             Load { document, replace } => self.load(*document, replace, local)?,
             LoadMany { documents } => self.load_many(documents, local)?,
             Begin {
-                definition,
+                mut definition,
                 delay_ms,
                 force,
-            } => self.begin(definition, delay_ms, force, now)?,
+            } => {
+                self.begin(std::slice::from_mut(&mut definition), delay_ms, force, now)?;
+                json!(definition)
+            }
+            BeginMany {
+                mut definitions,
+                delay_ms,
+                force,
+            } => {
+                self.begin(&mut definitions, delay_ms, force, now)?;
+                json!(definitions)
+            }
             Cancel { run } => {
                 self.cancel(run)?;
                 Value::Null

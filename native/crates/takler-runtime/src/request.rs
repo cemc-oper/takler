@@ -53,6 +53,13 @@ pub enum Request {
         #[serde(default)]
         force: bool,
     },
+    BeginMany {
+        definitions: Vec<Handle>,
+        #[serde(default)]
+        delay_ms: u64,
+        #[serde(default)]
+        force: bool,
+    },
     Result {
         run: Handle,
     },

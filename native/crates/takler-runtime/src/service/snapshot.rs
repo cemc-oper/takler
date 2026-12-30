@@ -52,10 +52,10 @@ impl Checks {
         }
     }
 
-    pub(super) fn clear_flow(&mut self, path: &str) {
+    pub(super) fn clear_flows(&mut self, selected: impl Fn(&str) -> bool) {
         for bucket in &mut self.parts {
-            if bucket.keys().any(|key| owner(key) == path) {
-                Arc::make_mut(bucket).retain(|key, _| owner(key) != path);
+            if bucket.keys().any(|key| selected(owner(key))) {
+                Arc::make_mut(bucket).retain(|key, _| !selected(owner(key)));
             }
         }
     }
