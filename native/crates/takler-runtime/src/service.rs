@@ -448,6 +448,7 @@ impl Service {
                     | RecoveryInspect { .. }
                     | RecoveryOperation { .. }
                     | RecoveryApply { .. }
+                    | RecoveryDelivered { .. }
                     | FinishRecovery { .. }
             )
         {
@@ -480,6 +481,7 @@ impl Service {
             }
             RecoveryOperation { operation } => return self.recovery_operation(local, &operation),
             RecoveryApply { change } => return self.recovery_apply(local, *change, now),
+            RecoveryDelivered { operation } => return self.recovery_delivered(local, &operation),
             FinishRecovery { confirmation } => self.finish_recovery(local, confirmation, now)?,
             Capabilities { tasks } => return self.capabilities(&tasks),
             Status {} => return self.status(),
@@ -770,6 +772,7 @@ impl Service {
     ) -> Result<(), Error> {
         message.validate()?;
         let receipt = self.receipts.check(id, password, &message)?;
+        let completed = matches!(message, Progress::Complete { .. });
         let attribute = matches!(message, Progress::Event { .. } | Progress::Meter { .. });
         let before = self.attempts.free(Channel::Python);
         let attempts = &mut self.attempts;
@@ -826,6 +829,7 @@ impl Service {
             }
         }
         if let Some(receipt) = receipt {
+            self.recovery.observe_terminal(id, completed);
             self.receipts.accepted(id, receipt);
         }
         self.publish(before != self.attempts.free(Channel::Python), !attribute)

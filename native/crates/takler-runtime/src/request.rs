@@ -29,6 +29,11 @@ pub struct Target {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Decision {
+    Cancel {
+        target: Box<Target>,
+        reason: String,
+        dispatch: bool,
+    },
     Resolve {
         target: Box<Target>,
         evidence: String,
@@ -168,6 +173,9 @@ pub enum Request {
     },
     RecoveryApply {
         change: Box<Intervention>,
+    },
+    RecoveryDelivered {
+        operation: String,
     },
     FinishRecovery {
         confirmation: Option<String>,

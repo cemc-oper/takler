@@ -289,3 +289,64 @@ fn loss_of_a_reply_or_owner_does_not_repeat_an_operator_decision() {
     assert_eq!(status["recovering"], false);
     assert_eq!(request(&mut s, op, true).unwrap(), again);
 }
+
+#[test]
+fn cancellation_never_grants_a_retry_or_substitutes_for_the_original_result() {
+    for dispatched in [false, true] {
+        let (mut s, _, n) = ready(Channel::Shell);
+        let grant = s.launch(n).unwrap().unwrap().grant;
+        s.command_exit(n, CommandExit::Success).unwrap();
+        s.protect_recovery().unwrap();
+        register(&mut s, Channel::Shell, 3).unwrap();
+        let review = inspect(&mut s);
+        let decision = json!({"kind":"cancel","target":review["items"][0]["target"],
+            "reason":"external cleanup","dispatch":dispatched});
+        let cancel = change(&review, "request", decision.clone());
+        let delivered = json!({"op":"recovery_delivered","operation":"request"});
+        assert!(request(&mut s, cancel.clone(), false).is_err());
+        assert!(request(&mut s, delivered.clone(), true).is_err());
+        let c = request(&mut s, cancel.clone(), true).unwrap();
+        assert_eq!(c["fresh"], true);
+        assert_eq!(c["verified"], false);
+        assert_eq!(
+            c["delivery"],
+            if dispatched { "unknown" } else { "recorded" }
+        );
+        assert!(s.busy());
+        assert!(request(&mut s, delivered.clone(), false).is_err());
+        assert_eq!(request(&mut s, delivered.clone(), true).is_ok(), dispatched);
+        let outstanding = inspect(&mut s);
+        assert_ne!(review["manifest"], outstanding["manifest"]);
+        assert_eq!(outstanding["items"][0]["cancel_operation"], "request");
+        let other = change(&outstanding, "retry", decision);
+        assert!(request(&mut s, other, true).is_err());
+        assert!(request(&mut s, json!({"op":"finish_recovery"}), true).is_err());
+        s.progress(
+            n.attempt,
+            &grant.password,
+            Progress::Init {
+                task_id: "delayed".into(),
+            },
+        )
+        .unwrap();
+        s.protect_recovery().unwrap();
+        assert!(request(&mut s, delivered, true).is_err());
+        let repeated = request(&mut s, cancel.clone(), true).unwrap();
+        assert_eq!(repeated["fresh"], false);
+        assert_eq!(repeated["verified"], false);
+        assert_eq!(
+            repeated["delivery"],
+            if dispatched { "returned" } else { "recorded" }
+        );
+        s.progress(
+            n.attempt,
+            &grant.password,
+            Progress::Complete { result: json!(19) },
+        )
+        .unwrap();
+        let settled = request(&mut s, cancel, true).unwrap();
+        assert_eq!(settled["verified"], true);
+        assert_eq!(settled["completed"], true);
+        assert!(!s.busy());
+    }
+}

@@ -27,7 +27,7 @@ impl Service {
     pub(in crate::service) fn recovery_capabilities(&self, local: bool) -> Result<Value, Error> {
         require_owner(local)?;
         Ok(
-            json!({"page_size": PAGE, "operation_limit":MAX_RECORDS,"operations": self.recovery.len(), "resolve":true, "confirm":true, "recovering":self.missing.is_some(),
+            json!({"page_size": PAGE, "operation_limit":MAX_RECORDS,"operations": self.recovery.len(), "resolve":true, "confirm":true, "cancel":true, "recovering":self.missing.is_some(),
             "session":self.missing.as_ref().map(|_| self.session())}),
         )
     }
@@ -53,7 +53,8 @@ impl Service {
                 grant.attempt_id,
                 channel,
                 stage,
-                self.engine.node(path)?.execution()
+                self.engine.node(path)?.execution(),
+                self.recovery.cancellation(ticket.attempt)
             ]));
         }
         Ok(format!("{:x}", hash.finalize()))
@@ -86,6 +87,7 @@ impl Service {
                     "target":{"run":self.runs[owner(path)].handle,"path":path,
                          "attempt":ticket.attempt,"attempt_id":grant.attempt_id,
                          "task_id":node.execution().task_id},
+                    "cancel_operation":self.recovery.cancellation(ticket.attempt),
                     "channel":channel,"state":node.status(),"try_no":node.execution().try_no}));
             }
             total += 1;
