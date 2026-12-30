@@ -46,6 +46,13 @@ pub(crate) enum Change {
     Stop,
 }
 
+impl Change {
+    // A check may finish inline work but can never grant a worker permission.
+    fn is_scan(&self) -> bool {
+        matches!(self, Self::Tick) || matches!(self, Self::Advance(grants) if grants.is_empty())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
@@ -73,7 +80,9 @@ impl Service {
     }
 
     pub(crate) fn recover_history(&mut self, path: &Path) -> Result<(Journal, u64), Error> {
-        let mut log = Journal::open(path)?;
+        let mut log = Journal::open(path, |body| {
+            serde_json::from_slice::<Record>(body).is_ok_and(|r| r.change.is_scan())
+        })?;
         let mut first = true;
         let mut last = Moment::default();
         log.read(|line| {
@@ -127,14 +136,22 @@ impl Service {
     }
 
     pub(crate) fn save(&self, log: &mut Journal, now: Moment, change: Change) -> Result<(), Error> {
-        log.append(&bytes(&Record {
+        // Background checks can overlap a worker that has already received
+        // its permission. Never use this path for commands or new grants.
+        let scan = change.is_scan();
+        let record = bytes(&Record {
             now,
             epoch: self.epoch,
             revision: self.engine.revision(),
             observation: self.observation,
             visits: self.metrics.visits,
             change,
-        })?)
+        })?;
+        if scan {
+            log.append_scan(&record)
+        } else {
+            log.append(&record)
+        }
     }
 
     fn apply_record(&mut self, record: Record) -> Result<(), Error> {

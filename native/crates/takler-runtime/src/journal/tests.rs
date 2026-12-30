@@ -22,6 +22,10 @@ impl Private {
         log.append(b"first").unwrap();
         log.append(b"second").unwrap();
     }
+
+    fn open(&self) -> Result<Journal, Error> {
+        Journal::open(&self.0, |payload| payload == b"scan")
+    }
 }
 
 impl Drop for Private {
@@ -43,25 +47,22 @@ fn records(log: &mut Journal) -> Vec<String> {
 #[test]
 fn fresh_and_recovery_are_distinct_and_exclusive() {
     let dir = Private::new();
-    assert!(Journal::open(&dir.0).is_err());
+    assert!(dir.open().is_err());
     let mut owner = Journal::create(&dir.0).unwrap();
     owner.append(b"first").unwrap();
     assert!(Journal::create(&dir.0).is_err());
-    assert!(Journal::open(&dir.0).is_err());
+    assert!(dir.open().is_err());
     for name in [PRIMARY, BACKUP, "head"] {
         let info = dir.0.join(name).metadata().unwrap();
         assert_eq!(info.mode() & 0o077, 0);
     }
     drop(owner);
     assert!(Journal::create(&dir.0).is_err());
-    let mut second = Journal::open(&dir.0).unwrap();
+    let mut second = dir.open().unwrap();
     assert_eq!(records(&mut second), ["first"]);
     second.append(b"second").unwrap();
     drop(second);
-    assert_eq!(
-        records(&mut Journal::open(&dir.0).unwrap()),
-        ["first", "second"]
-    );
+    assert_eq!(records(&mut dir.open().unwrap()), ["first", "second"]);
 }
 
 #[test]
@@ -73,7 +74,7 @@ fn only_repair_from_an_exact_frontier_and_preserve_the_bad_copy() {
         let mut corrupt = fs::read(&path).unwrap();
         corrupt[4] ^= 1;
         fs::write(path, &corrupt).unwrap();
-        let mut log = Journal::open(&dir.0).unwrap();
+        let mut log = dir.open().unwrap();
         assert_eq!(log.status()["repaired"], name);
         assert_eq!(records(&mut log), ["first", "second"]);
         assert_eq!(
@@ -83,9 +84,195 @@ fn only_repair_from_an_exact_frontier_and_preserve_the_bad_copy() {
         log.append(b"third").unwrap();
         drop(log);
         assert_eq!(
-            records(&mut Journal::open(&dir.0).unwrap()),
+            records(&mut dir.open().unwrap()),
             ["first", "second", "third"]
         );
+    }
+}
+
+#[test]
+fn a_committed_scan_can_finish_missing_bytes_at_any_copy_boundary() {
+    for (primary, backup) in [(0, 0), (1, 0), (4, 2), (6, 5), (8, 0), (8, 7), (8, 8)] {
+        let dir = Private::new();
+        dir.two();
+        let mut owner = dir.open().unwrap();
+        let start = owner.head.bytes;
+        owner.append_scan(b"scan").unwrap();
+        drop(owner);
+        for (name, count) in [(PRIMARY, primary), (BACKUP, backup)] {
+            file(&dir.0.join(name), false)
+                .unwrap()
+                .set_len(start + count)
+                .unwrap();
+        }
+        let mut owner = dir.open().unwrap();
+        assert_eq!(owner.completed, [8 - primary, 8 - backup]);
+        assert_eq!(records(&mut owner), ["first", "second", "scan"]);
+        owner.append(b"next decision").unwrap();
+        drop(owner);
+        assert_eq!(
+            records(&mut dir.open().unwrap()),
+            ["first", "second", "scan", "next decision"]
+        );
+    }
+}
+
+#[test]
+fn one_short_verified_copy_can_restore_a_damaged_peer() {
+    for (bad, good) in [(PRIMARY, BACKUP), (BACKUP, PRIMARY)] {
+        let dir = Private::new();
+        dir.two();
+        let mut owner = dir.open().unwrap();
+        let prior = owner.head.bytes as usize;
+        owner.append_scan(b"scan").unwrap();
+        drop(owner);
+        let path = dir.0.join(bad);
+        let mut corrupt = fs::read(&path).unwrap();
+        corrupt[prior + 4] ^= 1;
+        fs::write(&path, &corrupt).unwrap();
+        fs::write(dir.0.join(good), &corrupt[..prior + 1]).unwrap();
+        let mut log = dir.open().unwrap();
+        assert_eq!(log.status()["repaired"], bad);
+        assert_eq!(log.status()["completed_bytes"][good], 7);
+        assert_eq!(
+            fs::read(dir.0.join(format!("{bad}.damaged-3"))).unwrap(),
+            corrupt
+        );
+        assert_eq!(records(&mut log), ["first", "second", "scan"]);
+    }
+}
+
+#[test]
+fn recover_an_inline_flow_turn_from_the_committed_scan() {
+    use crate::{Moment, Service, service::history::Change};
+    use serde_json::{Value, json};
+
+    let dir = Private::new();
+    let mut service = Service::new(0, 0).unwrap();
+    let mut log = service.create_history(&dir.0).unwrap();
+    let now = Moment::default();
+    service.tick(now).unwrap();
+    service.save(&mut log, now, Change::Tick).unwrap();
+    assert!(!log.head.scan.is_empty());
+    let mut command = |raw: Value| {
+        let op = serde_json::from_value(raw.clone()).unwrap();
+        let value = service.command(op, false, now).unwrap();
+        service
+            .save(&mut log, now, Change::Command(raw.to_string(), false))
+            .unwrap();
+        assert!(log.head.scan.is_empty());
+        value
+    };
+    let documents = ["a", "b"].map(|name| {
+        json!({
+            "flow":{"type_id":"takler.flow","name":name,"children":[{"type_id":"takler.task","name":"step"}]},
+            "actions":[[format!("/{name}/step"),{"kind":"inline"}]]
+        })
+    });
+    let defs = command(json!({"op":"load_many","documents":documents}));
+    let runs = command(json!({"op":"begin_many","definitions":defs}));
+    let mut turns = 0;
+    while service.pending() {
+        turns += 1;
+        assert!(turns < 10);
+        assert!(service.advance(now).unwrap().is_empty());
+        service
+            .save(&mut log, now, Change::Advance(vec![]))
+            .unwrap();
+    }
+    let size = log.head.scan.len() as u64;
+    assert!(size > 4);
+    let prior = log.head.bytes - size;
+    log.primary.set_len(prior + 2).unwrap();
+    log.backup.set_len(prior).unwrap();
+    drop(log);
+
+    let mut recovered = Service::new(0, 0).unwrap();
+    let (log, _) = recovered.recover_history(&dir.0).unwrap();
+    assert_eq!(log.completed, [size - 2, size]);
+    assert!(log.head.scan.is_empty());
+    for run in runs.as_array().unwrap() {
+        let op = serde_json::from_value(json!({"op":"result","run":run})).unwrap();
+        assert_eq!(
+            recovered.command(op, false, now).unwrap()["state"],
+            "complete"
+        );
+    }
+}
+
+#[test]
+fn a_scan_never_authorizes_rewind_or_repair_from_an_unverified_prefix() {
+    let dir = Private::new();
+    dir.two();
+    let mut owner = dir.open().unwrap();
+    let start = owner.head.bytes as usize;
+    owner.append_scan(b"scan").unwrap();
+    drop(owner);
+    let content = fs::read(dir.0.join(PRIMARY)).unwrap();
+    let mut corrupt = content[..start + 3].to_vec();
+    corrupt[4] ^= 1;
+    for (a, b) in [
+        (&content[..start], [content.as_slice(), b"extra"].concat()),
+        (&content[..start - 1], corrupt),
+    ] {
+        for (first, second) in [(PRIMARY, BACKUP), (BACKUP, PRIMARY)] {
+            fs::write(dir.0.join(first), a).unwrap();
+            fs::write(dir.0.join(second), &b).unwrap();
+            assert!(dir.open().is_err());
+            assert_eq!(fs::read(dir.0.join(first)).unwrap(), a);
+            assert_eq!(fs::read(dir.0.join(second)).unwrap(), b);
+        }
+    }
+    // A short record with the correct length but wrong bytes is insufficient.
+    for name in [PRIMARY, BACKUP] {
+        fs::write(dir.0.join(name), &content[..start]).unwrap();
+    }
+    assert!(Journal::open(&dir.0, |_| false).is_err());
+    let mut head: Head = serde_json::from_slice(&fs::read(dir.0.join("head")).unwrap()).unwrap();
+    head.scan[5] ^= 1;
+    fs::write(dir.0.join("head"), serde_json::to_vec(&head).unwrap()).unwrap();
+    assert!(Journal::open(&dir.0, |_| true).is_err());
+    for name in [PRIMARY, BACKUP] {
+        assert_eq!(fs::read(dir.0.join(name)).unwrap(), &content[..start]);
+    }
+}
+
+#[test]
+fn an_unpublished_draft_cannot_move_the_frontier() {
+    let dir = Private::new();
+    dir.two();
+    let draft = dir.0.join("scan-3.draft");
+    fs::write(&draft, b"partial").unwrap();
+    let mut owner = dir.open().unwrap();
+    assert_eq!(records(&mut owner), ["first", "second"]);
+    owner.append(b"recover").unwrap();
+    owner.append_scan(b"scan").unwrap();
+    drop(owner);
+    assert_eq!(fs::read(draft).unwrap(), b"partial");
+    assert_eq!(
+        records(&mut dir.open().unwrap()),
+        ["first", "second", "recover", "scan"]
+    );
+}
+
+#[test]
+fn an_oversized_scan_or_outstanding_decision_cannot_change_any_copy() {
+    for outstanding in [false, true] {
+        let dir = Private::new();
+        dir.two();
+        let mut owner = dir.open().unwrap();
+        let copies = || [PRIMARY, BACKUP, "head"].map(|p| fs::read(dir.0.join(p)).unwrap());
+        let original = copies();
+        if outstanding {
+            file(&dir.0.join("next"), true).unwrap();
+            assert!(owner.append_scan(b"scan").is_err());
+        } else {
+            assert!(owner.append_scan(&[b'X'; HEAD_LIMIT]).is_err());
+        }
+        assert!(owner.append(b"more").is_err());
+        drop(owner);
+        assert_eq!(copies(), original);
+        assert_eq!(dir.open().is_err(), outstanding);
     }
 }
 
@@ -94,17 +281,17 @@ fn do_not_roll_back_a_grant_to_an_older_backup_or_marker() {
     let dir = Private::new();
     dir.two();
     let old = fs::read(dir.0.join("head")).unwrap();
-    let mut owner = Journal::open(&dir.0).unwrap();
+    let mut owner = dir.open().unwrap();
     owner.append(b"permission").unwrap();
     drop(owner);
     fs::write(dir.0.join("head"), old).unwrap();
-    assert!(Journal::open(&dir.0).is_err());
+    assert!(dir.open().is_err());
     let dir = Private::new();
     dir.two();
     for name in [PRIMARY, BACKUP] {
         file(&dir.0.join(name), false).unwrap().set_len(9).unwrap();
     }
-    assert!(Journal::open(&dir.0).is_err());
+    assert!(dir.open().is_err());
 }
 
 #[test]
@@ -118,7 +305,7 @@ fn failed_commit_poisoning_survives_reopen() {
     assert!(owner.append(b"more").is_err());
     assert_eq!(fs::read(dir.0.join("head")).unwrap(), prior);
     drop(owner);
-    assert!(Journal::open(&dir.0).is_err());
+    assert!(dir.open().is_err());
 }
 
 #[test]
@@ -127,14 +314,14 @@ fn no_shared_or_indirect_files() {
     dir.two();
     let path = dir.0.join(PRIMARY);
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(Journal::open(&dir.0).is_err());
+    assert!(dir.open().is_err());
     fs::remove_file(&path).unwrap();
     symlink(dir.0.join(BACKUP), &path).unwrap();
-    assert!(Journal::open(&dir.0).is_err());
+    assert!(dir.open().is_err());
     fs::remove_file(&path).unwrap();
     fs::hard_link(dir.0.join(BACKUP), &path).unwrap();
-    assert!(Journal::open(&dir.0).is_err());
+    assert!(dir.open().is_err());
     fs::remove_file(&path).unwrap();
     fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(Journal::open(&dir.0).is_err());
+    assert!(dir.open().is_err());
 }

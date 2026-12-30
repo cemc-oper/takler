@@ -17,11 +17,12 @@ def store(root: Path):
     return path
 
 
-def test_worker_process_dies_after_a_side_effect_without_a_result(tmp_path):
+@pytest.mark.parametrize("mode", ["single", "grouped"])
+def test_worker_process_dies_after_a_side_effect_without_a_result(tmp_path, mode):
     journal = store(tmp_path)
     script = textwrap.dedent("""
-        from pathlib import Path
         import os
+        import sys
         import takler as tk
 
         @tk.task(type_id="site.once", version=3)
@@ -32,14 +33,25 @@ def test_worker_process_dies_after_a_side_effect_without_a_result(tmp_path):
                 os.fsync(log.fileno())
             os._exit(74)
 
-        server=tk.Server(journal="owner", workers=1)
-        flow=tk.Flow("job").limit("slot",1)
-        task=flow.task("send",once).needs("slot")
-        flow.noop("tail",after=task)
-        server.begin(server.load(flow)).wait(10)
+        server = tk.Server(journal="owner", workers=1)
+        flow = tk.Flow("job").limit("slot", 1)
+        if sys.argv[1] == "grouped":
+            peer = tk.Flow("peer")
+            ready = peer.noop("prepare")
+            task = flow.task("send", once, after=ready).needs("slot")
+            peer.noop("finish", after=task)
+            flow.noop("tail", after=task)
+            server.halt()
+            _, job = server.begin_many(server.load_many([peer, flow]))
+            server.restart()
+        else:
+            task = flow.task("send", once).needs("slot")
+            flow.noop("tail", after=task)
+            job = server.begin(server.load(flow))
+        job.wait(10)
     """)
     result = subprocess.run(
-        [sys.executable, "-B", "-c", script],
+        [sys.executable, "-B", "-c", script, mode],
         cwd=tmp_path,
         capture_output=True,
         timeout=20,
@@ -63,7 +75,13 @@ def test_worker_process_dies_after_a_side_effect_without_a_result(tmp_path):
         assert state["missing"] == {"site.once@3": "python"}
         ref = tk.TaskRef("site.once", 3)
         assert server.capabilities(ref)["tasks"][ref.key] is None
-        handle = tk.Handle(**state["flows"][0]["handle"])
+        handles = {
+            f["handle"]["path"]: tk.Handle(**f["handle"]) for f in state["flows"]
+        }
+        handle = handles["/job"]
+        if mode == "grouped":
+            assert server.attach(handles["/peer"]).result().state == "paused"
+            assert server.inspect("/peer/finish")["state"] == "queued"
         run = server.attach(handle)
         current = run.wait(1)
         assert current.state == "uncertain"
@@ -100,8 +118,11 @@ def test_worker_process_dies_after_a_side_effect_without_a_result(tmp_path):
         assert server.inspect("/job/tail")["state"] == "queued"
         server.restart()
         assert run.wait(4).outputs == {"/job/send": {"id": 1}}
+        if mode == "grouped":
+            server.attach(handles["/peer"]).wait(4).raise_for_status()
     with tk.Server(journal=journal, workers=1, recover=True) as again:
-        assert again.attach(handle).wait(1).state == "complete"
+        for item in handles.values():
+            assert again.attach(item).wait(1).state == "complete"
         assert again.status()["inflight"] == 0
         assert again.inspect("/job/send")["resolution"]["attempt_id"] == attempt
     assert b"capabilities" not in (journal / "primary").read_bytes()
