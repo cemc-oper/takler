@@ -9,7 +9,7 @@ from itertools import islice
 import math
 from time import monotonic
 
-from .definition import Flow, Node, TaskRef
+from .definition import Flow, Node, TaskRef, validate_parameter
 from .snapshot import Snapshot
 
 _FINISHED = frozenset({"complete", "cancelled", "failed", "replaced"})
@@ -143,6 +143,19 @@ def _path(node):
     return node.path if isinstance(node, (Node, Handle)) else node
 
 
+def _target(node, expected):
+    if isinstance(node, Handle):
+        if expected is not None and node != expected:
+            raise ValueError("conflicting flow handles")
+        expected = node
+    data = {"path": _path(node)}
+    if expected is not None:
+        if not isinstance(expected, Handle):
+            raise TypeError("expected a definition or run handle")
+        data["expected"] = expected.document()
+    return data
+
+
 class Client:
     """Management interface. Every request returns a detached snapshot."""
 
@@ -218,6 +231,34 @@ class Client:
     def inspect(self, node: str | Node):
         return self._command("inspect", path=_path(node))
 
+    def get_parameter(
+        self,
+        node: str | Node,
+        name: str,
+        *,
+        inherit: bool = True,
+        expected: Handle | None = None,
+    ):
+        """Read a declared user parameter. An absent name raises even if None is a valid value."""
+        return self._command(
+            "get_parameter",
+            name=name,
+            inherit=inherit,
+            **_target(node, expected),
+        )
+
+    def set_parameter(self, node: str | Node, name: str, value, *, expected: Handle):
+        """Change a local declaration on the specified current definition or run."""
+        validate_parameter(value)
+        if not isinstance(expected, Handle):
+            raise TypeError("expected a definition or run handle")
+        self._command(
+            "set_parameter",
+            name=name,
+            value=value,
+            **_target(node, expected),
+        )
+
     def snapshot(self, scope: Handle | None = None, *, ttl: float = 30) -> Snapshot:
         """Pin the whole forest or one current flow for up to 60 seconds."""
         if type(ttl) not in (int, float) or not 0 < ttl <= 60:
@@ -240,17 +281,26 @@ class Client:
 
         return Snapshot(lease["token"], lease["stamp"], read, release)
 
-    def suspend(self, node: str | Node):
-        self._command("suspend", path=_path(node))
+    def suspend(self, node: str | Node, *, expected: Handle | None = None):
+        self._command("suspend", **_target(node, expected))
 
-    def resume(self, node: str | Node):
-        self._command("resume", path=_path(node))
+    def resume(self, node: str | Node, *, expected: Handle | None = None):
+        self._command("resume", **_target(node, expected))
 
-    def event(self, node: str | Node, name: str, value: bool = True):
-        self._command("set_event", path=_path(node), name=name, value=value)
+    def event(
+        self,
+        node: str | Node,
+        name: str,
+        value: bool = True,
+        *,
+        expected: Handle | None = None,
+    ):
+        self._command("set_event", name=name, value=value, **_target(node, expected))
 
-    def meter(self, node: str | Node, name: str, value: int):
-        self._command("set_meter", path=_path(node), name=name, value=value)
+    def meter(
+        self, node: str | Node, name: str, value: int, *, expected: Handle | None = None
+    ):
+        self._command("set_meter", name=name, value=value, **_target(node, expected))
 
     def halt(self):
         self._command("halt")

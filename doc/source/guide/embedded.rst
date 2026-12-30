@@ -209,7 +209,41 @@
 * ``inspect`` 和快照中的 ``suspended`` 对应节点自身。恢复子节点不会解除父节点
   的暂停。恢复时仍需满足延迟、依赖和限额。单个任务暂停时，整个 Flow 仍可运行。
 * 只有装入新定义时才读取初始选择。同一代次强制重启保留手动选择。按路径操作
-  时，传入旧的构图对象也会指向这个路径当前的节点。替换前应先核对运行身份。
+  时，传入旧的构图对象也会指向这个路径当前的节点。用 ``expected=run.handle``
+  将暂停或恢复请求限定在指定运行上。
+
+在运行中更新声明的参数
+----------------------
+
+用 ``parameter`` 在构图时声明参数。用 ``set_parameter`` 在声明处更新，
+同时传入当前定义句柄或运行句柄。若已替换定义或已经开始下一轮，服务拒绝旧句柄。
+下面的任务在参数达到阈值、事件置位并且进度达到 2 后才运行。
+
+.. code-block:: python
+
+   import takler as tk
+
+   flow = tk.Flow("input").parameter("batch", 0).event("ready").meter("step")
+   item = flow.noop("publish").when(
+       "/input:batch >= 1 and /input:ready == set and /input:step >= 2"
+   )
+   with tk.Server() as api:
+       run = api.begin(api.load(flow))
+       api.set_parameter(flow, "batch", 1, expected=run.handle)
+       assert api.get_parameter(item, "batch", expected=run.handle) == 1
+       api.event(flow, "ready", expected=run.handle)
+       api.meter(flow, "step", 2, expected=run.handle)
+       run.wait(5).raise_for_status()
+
+* 只读取用户声明的参数。默认向上查找最近的声明，传 ``inherit=False`` 只查当前节点。
+  条件表达式写明声明节点的路径。同名事件和进度计优先于参数参与表达式求值。
+  写入不会修改祖先的同名声明，也不会改动已绑定的 Python 任务参数。
+* 布尔、整数、有限浮点数、字符串和 ``None`` 分别属于不同类型。整数范围为
+  ``-2**63`` 至 ``2**64 - 1``。修改时沿用声明的类型，包括只表示空值的 ``None``。
+  同一运行的并发更新按服务处理顺序生效。重复写入同值不会产生新的树版本。
+* ``suspend``、``resume``、``event`` 和 ``meter`` 都接受可选的 ``expected``。
+  ``api.capabilities()["features"]`` 的 ``parameters`` 和 ``guarded_edits``
+  分别表示支持参数读写和限定运行的操作。任务上报仍使用自己的尝试凭据。
 
 分页查看一个固定版本
 --------------------

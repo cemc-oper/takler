@@ -6,6 +6,7 @@ from dataclasses import dataclass, fields
 from functools import partial
 import inspect
 import json
+import math
 import re
 from typing import ClassVar, Self, dataclass_transform
 from uuid import uuid4
@@ -214,10 +215,19 @@ class Node:
         return self
 
     def parameter(self, name: str, value):
+        validate_parameter(value)
         self._spec.setdefault("user_parameters", []).append(
             {"name": _name(name), "value": value}
         )
         return self
+
+
+def validate_parameter(value):
+    if value is not None and not isinstance(value, (str, bool, int, float)):
+        raise TypeError("expected a scalar parameter")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("a floating-point parameter must be finite")
+    validate_data(value)
 
 
 class Group(Node):
