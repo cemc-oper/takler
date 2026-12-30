@@ -59,6 +59,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_observation_without_a_business_edit_is_delivered_once() {
+        use crate::Moment;
+        let mut service = Service::new(0, 0).unwrap();
+        let mut cmd = |msg: Value| {
+            service
+                .command(
+                    serde_json::from_value(msg).unwrap(),
+                    true,
+                    Moment::default(),
+                )
+                .unwrap()
+        };
+        let definition = cmd(json!({"op":"load","document":{
+            "flow":{"type_id":"takler.flow","name":"m","children":[{"type_id":"takler.task","name":"gate",
+            "events":[{"name":"go"}],"trigger":"./gate:go == set"}]},
+            "actions":[["/m/gate",{"kind":"inline"}]]
+        }}));
+        let run = cmd(json!({"op":"begin","definition":definition}));
+        let mut watches = Watches::default();
+        let token = watches
+            .open(
+                &mut service,
+                Some(serde_json::from_value(run).unwrap()),
+                60_000,
+                vec![],
+                10,
+            )
+            .unwrap();
+        let key = token["token"].as_str().unwrap();
+        let baseline = watches.readers[0].pending.clone().unwrap();
+        let after = Some(baseline.id.clone());
+        watches
+            .read(
+                &mut service,
+                key,
+                WatchRead::Ack {
+                    batch: baseline.id.clone(),
+                },
+            )
+            .unwrap();
+        assert!(service.advance(Moment::default()).unwrap().is_empty());
+        let Answer::Data(reply) = watches
+            .read(&mut service, key, WatchRead::Poll { after })
+            .unwrap()
+        else {
+            panic!()
+        };
+        let old = baseline.view.stamp();
+        let new = &reply.value["stamp"];
+        assert_eq!(new["revision"], old["revision"]);
+        assert_ne!(new["epoch"], old["epoch"]);
+        assert_ne!(new["observation"], old["observation"]);
+        let current = watches.readers[0].pending.clone().unwrap();
+        let page = current.page(0, 16).unwrap();
+        assert_eq!(page["rows"][0]["path"], "/m/gate");
+        assert_eq!(page["hints"][0], json!({"fields":[],"observation":true}));
+        let after = Some(current.id.clone());
+        watches
+            .read(
+                &mut service,
+                key,
+                WatchRead::Ack {
+                    batch: current.id.clone(),
+                },
+            )
+            .unwrap();
+        let Answer::Data(reply) = watches
+            .read(&mut service, key, WatchRead::Poll { after })
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(reply.value["state"], "unchanged");
+    }
+
+    #[test]
     fn retired_batches_release_roots_even_when_the_reader_never_returns() {
         let mut service = Service::new(0, 0).unwrap();
         let mut subscriptions = Watches::default();
