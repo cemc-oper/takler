@@ -36,9 +36,13 @@ def test_empty_service_can_be_started_loaded_and_stopped(tmp_path):
             assert info["slots"]["python"] == 0
             assert info["tasks"] == {"site.job@1": None}
             flow = tk.Flow("empty")
-            first = flow.noop("one")
+            first = flow.noop("one").initially_suspended()
             flow.noop("two", after=first)
-            api.begin(api.load(flow)).wait(4).raise_for_status()
+            started = api.begin(api.load(flow)).handle
+        with tk.connect(address, token_file=token) as api:
+            assert api.inspect(first)["suspended"]
+            api.resume(first, expected=started)
+            api.attach(started).wait(4).raise_for_status()
             outer, inner = tk.Flow("outer"), tk.Flow("inner")
             seed = outer.noop("seed")
             middle = inner.noop("middle", after=seed)

@@ -53,8 +53,10 @@ def run_empty():
         with server.connect() as client:
             assert not client.status()["flows"]
             handle = client.load(workflow())
-            run = client.begin(handle)
-            return run.wait()
+            running = client.begin(handle).handle
+        # Reconnect to the same run, even if it finished while disconnected.
+        with server.connect() as client:
+            return client.attach(running).wait()
 
 
 if __name__ == "__main__":
