@@ -28,6 +28,7 @@ pub struct Moment {
 }
 
 pub(crate) mod history;
+mod manual;
 mod recovery;
 mod snapshot;
 use snapshot::Checks;
@@ -537,6 +538,31 @@ impl Service {
                     .write_attribute(self.engine.key(&path)?, Update::Meter(&name, value))?;
                 Value::Null
             }
+            Requeue { path, expected } => {
+                return self.manual_control(&path, &expected, Control::Requeue);
+            }
+            FreeDep {
+                path,
+                expected,
+                dependency,
+            } => {
+                return self.manual_control(&path, &expected, Control::Free(dependency));
+            }
+            Force {
+                path,
+                expected,
+                state,
+                recursive,
+            } => {
+                return self.manual_control(
+                    &path,
+                    &expected,
+                    Control::Force {
+                        status: state,
+                        recursive,
+                    },
+                );
+            }
             Halt {} => {
                 self.engine.halt(true);
                 Value::Null
@@ -712,11 +738,7 @@ impl Service {
                     .runs
                     .get_mut(owner(&path))
                     .ok_or(Error::AttemptMismatch)?;
-                let bytes = if result.is_null() {
-                    0
-                } else {
-                    result.to_string().len() + path.len() + 5
-                };
+                let bytes = Run::output_size(&path, &result);
                 if run.output_bytes + bytes > RESULT_BUDGET {
                     // The report has not been applied. Only its owner may
                     // learn the run's result budget is exhausted.

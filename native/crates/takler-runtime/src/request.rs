@@ -105,6 +105,22 @@ pub enum Request {
         name: String,
         value: i64,
     },
+    Requeue {
+        path: String,
+        expected: Handle,
+    },
+    Force {
+        path: String,
+        expected: Handle,
+        state: takler_core::Status,
+        #[serde(default)]
+        recursive: bool,
+    },
+    FreeDep {
+        path: String,
+        expected: Handle,
+        dependency: takler_core::Dependency,
+    },
     Halt {},
     Restart {},
     FinishRecovery {},

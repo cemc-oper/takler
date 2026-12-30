@@ -257,7 +257,7 @@ impl Attempts {
                     },
                 )?;
             } else {
-                engine.requeue(&t.path)?;
+                engine.requeue_and_propagate(&t.path)?;
             }
             self.free[entry.channel as usize] += 1;
             self.inflight.remove(&notice.attempt);

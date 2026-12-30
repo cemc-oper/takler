@@ -1,0 +1,106 @@
+//! Scoped operator actions. Only the attempt owner can release a live grant.
+use super::{Run, Service};
+use crate::Handle;
+use serde_json::{Value, json};
+use takler_core::{Control, Error, Status};
+
+impl Run {
+    pub(super) fn output_size(path: &str, result: &Value) -> usize {
+        if result.is_null() {
+            0
+        } else {
+            result.to_string().len() + path.len() + 5
+        }
+    }
+
+    fn clear_output(&mut self, path: &str) {
+        if let Some(output) = self.outputs.remove(path) {
+            self.output_bytes -= Self::output_size(path, &output);
+        }
+    }
+
+    fn clear_attempt(&mut self, path: &str) {
+        self.clear_output(path);
+        self.commands.remove(path);
+        self.reconciled.remove(path);
+    }
+}
+
+impl Service {
+    fn manual_target(&self, path: &str, expected: &Handle) -> Result<(), Error> {
+        let run = self.validate_target(path, expected)?;
+        if run.handle.run == 0 {
+            return Err(Error::State("run not begun"));
+        }
+        if run.cancelled {
+            return Err(Error::State("cancelled run"));
+        }
+        // Includes reservations, detached workers, ambiguous submissions
+        // and finished children whose local command hasn't returned yet.
+        if self.attempts.active().any(|(t, _, _)| {
+            t.path == path
+                || t.path
+                    .strip_prefix(path)
+                    .is_some_and(|s| s.starts_with('/'))
+        }) {
+            return Err(Error::State("outstanding attempt in target subtree"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn manual_control(
+        &mut self,
+        path: &str,
+        expected: &Handle,
+        action: Control,
+    ) -> Result<Value, Error> {
+        self.manual_target(path, expected)?;
+        let node = self.engine.node(path)?;
+        match action {
+            Control::Free(_) => {
+                if node.status() != Status::Queued {
+                    return Err(Error::State("free_dep requires a queued node"));
+                }
+                self.engine.control(path, action)?;
+                self.checks.remove(path);
+            }
+            Control::Requeue | Control::Force { .. } => {
+                let reset = if let Control::Force { status, recursive } = action {
+                    if !matches!(status, Status::Queued | Status::Complete | Status::Aborted) {
+                        return Err(Error::State("cannot manufacture an attempt"));
+                    }
+                    if !recursive && !node.kind().is_task() {
+                        return Err(Error::State("force on a group or flow requires recursive"));
+                    }
+                    self.engine.control(path, action)?;
+                    status == Status::Queued
+                } else {
+                    self.engine.requeue_and_propagate(path)?;
+                    true
+                };
+                // A large reset can coalesce into one structural change.
+                // Clear exactly this subtree, independently of that journal.
+                let run = self.runs.get_mut(&expected.path).unwrap();
+                for item in self.engine.subtree(path)? {
+                    self.checks.remove(item.path());
+                    if reset {
+                        run.clear_attempt(item.path());
+                    } else if item.status() != Status::Complete {
+                        run.clear_output(item.path());
+                    }
+                }
+            }
+            _ => unreachable!("manual operation"),
+        }
+        self.publish(false, true)?;
+        self.control_result(path)
+    }
+
+    fn control_result(&self, path: &str) -> Result<Value, Error> {
+        let node = self.engine.node(path)?;
+        Ok(
+            json!({"path":path,"state":node.status(),"attempt":node.execution().attempt,
+            "try_no":node.execution().try_no,"revision":self.engine.revision(),"epoch":self.epoch}),
+        )
+    }
+}
