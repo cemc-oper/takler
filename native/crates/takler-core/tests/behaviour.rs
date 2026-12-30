@@ -35,6 +35,67 @@ fn requeue_reopens_completed_ancestors_and_keeps_the_sibling_complete() {
 }
 
 #[test]
+fn completion_waits_for_hidden_holders_and_only_then_advances_the_repeat() {
+    use takler_core::{Control, SubtreeEffect, Update};
+    let mut e = build(json!([{"type_id":"takler.flow","name":"f",
+    "events":[{"name":"skip"}],"limits":[{"name":"pool","limit":1}],
+    "children":[{"type_id":"takler.container","name":"g","complete_trigger":"/f:skip == set",
+      "repeat":{"type_id":"takler.repeat.date","name":"DAY","start_date":"20280228","end_date":"20280229"},
+      "children":[
+        {"name":"busy","type_id":"takler.task","in_limits":[{"limit_name":"pool"}]},
+        {"name":"failed","type_id":"takler.task","trigger":"/f:skip == set"}
+    ]}]}]));
+    e.manage_subtrees();
+    e.begin().unwrap();
+    assert_eq!(e.scan().unwrap(), ["/f/g/busy"]);
+    e.control(
+        "/f/g/failed",
+        Control::Force {
+            status: Status::Aborted,
+            recursive: false,
+        },
+    )
+    .unwrap();
+    e.write_attribute(e.key("/f").unwrap(), Update::Event("skip", true))
+        .unwrap();
+    e.start_checks();
+    assert!(e.scan().unwrap().is_empty());
+    assert_eq!(
+        e.take_checks(),
+        [("/f/g".to_string(), "completion_wait", Some(true))]
+    );
+    assert!(e.take_subtree_effects().is_empty());
+    assert_eq!(e.node("/f/g").unwrap().status(), Status::Aborted);
+    assert_eq!(e.node("/f/g/busy").unwrap().status(), Status::Submitted);
+    assert_eq!(e.usage("/f", "pool").unwrap().0, 1);
+    e.report("/f/g/busy", 1, Report::Complete).unwrap();
+    e.start_checks();
+    assert!(e.scan().unwrap().is_empty());
+    assert!(e.take_checks().is_empty()); // previous date's checks were dropped
+    assert_eq!(
+        e.take_subtree_effects(),
+        [
+            SubtreeEffect::Completed("/f/g".into()),
+            SubtreeEffect::Repeated("/f/g".into())
+        ]
+    );
+    assert_eq!(
+        e.node("/f/g").unwrap().runtime().repeat_value(),
+        Some(20280229)
+    );
+    assert_eq!(e.node("/f/g/busy").unwrap().execution().try_no, 0);
+    assert_eq!(e.usage("/f", "pool").unwrap().0, 0);
+    assert!(e.scan().unwrap().is_empty());
+    assert_eq!(e.node("/f").unwrap().status(), Status::Complete);
+    assert_eq!(
+        e.take_subtree_effects(),
+        [SubtreeEffect::Completed("/f/g".into())]
+    );
+    assert!(e.scan().unwrap().is_empty());
+    assert!(e.take_subtree_effects().is_empty());
+}
+
+#[test]
 fn scope_and_order() {
     let mut e = build(json!([
         {"type_id":"takler.flow","name":"flow","user_parameters":[{"name":"x","value":1}],

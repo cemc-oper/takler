@@ -3,6 +3,14 @@ use super::{Engine, Error, Id, Status};
 /// Public categories only. No expressions, references or resource names.
 pub type Check = (String, &'static str, Option<bool>);
 
+/// Effects which require the owner to retire cached observations or outputs.
+/// Track these roots even when a large update collapses into one change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SubtreeEffect {
+    Completed(String),
+    Repeated(String),
+}
+
 impl Status {
     pub fn holds_resources(self) -> bool {
         matches!(self, Self::Submitted | Self::Active)
@@ -10,6 +18,40 @@ impl Status {
 }
 
 impl Engine {
+    /// In the service, a completion expression skips a whole idle branch.
+    /// The local Python builder continues to own its own traversal semantics.
+    pub fn manage_subtrees(&mut self) {
+        self.effects.get_or_insert_default();
+    }
+
+    pub fn take_subtree_effects(&mut self) -> Vec<SubtreeEffect> {
+        self.effects
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    fn record_subtree(&mut self, id: Id, repeated: bool) {
+        let Some(effects) = self.effects.as_mut() else {
+            return;
+        };
+        let path = &self.nodes[id].path;
+        // Observations collected earlier in this slice describe the previous
+        // iteration. Keep the completion check on the root of a skipped branch.
+        if let Some(checks) = self.observations.as_mut() {
+            checks.retain(|(p, ..)| {
+                !(repeated && p == path
+                    || p.strip_prefix(path.as_str())
+                        .is_some_and(|tail| tail.starts_with('/')))
+            });
+        }
+        effects.push(if repeated {
+            SubtreeEffect::Repeated(path.clone())
+        } else {
+            SubtreeEffect::Completed(path.clone())
+        });
+    }
+
     fn time_ready(&self, id: Id) -> bool {
         let n = &self.nodes[id];
         n.minutes.is_empty()
@@ -162,9 +204,36 @@ impl Engine {
         use crate::Decision;
         let action = self.observe_decision(id)?;
         if action == Decision::Complete {
+            let subtree = self.effects.is_some() && !self.nodes[id].kind().is_task();
+            if subtree {
+                if self.nodes[id].runtime.complete_triggered
+                    && self.nodes[id].status() == Status::Complete
+                {
+                    return Ok(action);
+                }
+                // An aborted sibling can mask an active task in the parent's
+                // aggregate state. Check all actual holders before any edit.
+                if self.nodes[id + 1..self.nodes[id].end]
+                    .iter()
+                    .any(|n| n.kind().is_task() && n.status().holds_resources())
+                {
+                    if let Some((_, reason, _)) =
+                        self.observations.as_mut().and_then(|v| v.last_mut())
+                    {
+                        *reason = "completion_wait";
+                    }
+                    return Ok(Decision::Skip);
+                }
+            }
             if !self.nodes[id].runtime.complete_triggered {
                 self.nodes[id].runtime.complete_triggered = true;
                 self.changed(id, crate::Fields::RUNTIME);
+            }
+            if subtree {
+                self.record_subtree(id, false);
+                for child in (id + 1..self.nodes[id].end).rev() {
+                    self.set_only(child, Status::Complete);
+                }
             }
             self.transition(id, Status::Complete);
         }
@@ -367,7 +436,8 @@ impl Engine {
                     .as_mut()
                     .is_some_and(|r| r.advance())
             {
-                self.changed(id, crate::Fields::RUNTIME);
+                self.record_subtree(id, true);
+                self.changed(id, crate::Fields::RUNTIME | crate::Fields::PARAMETERS);
                 self.reset_subtree(id, false);
                 // A task repeat invokes swim_status_change_only on its parent.
                 // A container recomputes itself and then continues normally.

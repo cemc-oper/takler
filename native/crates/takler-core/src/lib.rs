@@ -35,6 +35,7 @@ pub use runtime::{
 mod resources;
 mod schedule;
 pub use resources::Claim;
+pub use schedule::SubtreeEffect;
 pub mod syntax;
 mod version;
 use model::Limit;
@@ -172,6 +173,8 @@ pub struct Engine {
     outer_actions: Vec<dispatch::Pending>,
     incomplete_claims: bool,
     observations: Option<Vec<schedule::Check>>,
+    /// A service owns external executions and keeps results outside the tree.
+    effects: Option<Vec<SubtreeEffect>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,6 +267,7 @@ impl Engine {
             pending: None,
             outer_actions: vec![],
             observations: None,
+            effects: None,
             incomplete_claims: false,
         };
         for (number, flow) in flows.into_iter().enumerate() {

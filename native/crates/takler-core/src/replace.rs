@@ -317,6 +317,7 @@ impl Engine {
             .unwrap_or_default();
         candidate.inherit_keys(self, new_root)?;
         candidate.service = self.service.clone();
+        candidate.effects.clone_from(&self.effects);
         candidate.last_attempt = self.last_attempt;
         for id in 0..candidate.nodes.len() {
             if inserted.contains(&id) {
