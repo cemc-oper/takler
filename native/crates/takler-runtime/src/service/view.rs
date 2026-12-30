@@ -83,7 +83,8 @@ impl Service {
         Ok(json!({
             "embedded_api": EMBEDDED_API,
             "features": {"initially_suspended":true,"parameters":true,"guarded_edits":true,
-                         "manual_control":true,"run_task":true,"repeat_date":true,"complete_when":true},
+                         "manual_control":true,"run_task":true,"repeat_date":true,"complete_when":true,
+                         "retry":true},
             "slots": {"python": self.slots[Channel::Python as usize], "shell": self.slots[Channel::Shell as usize]},
             "limits": {"task_bytes":MAX_PAYLOAD, "run_result_bytes":RESULT_BUDGET,
                        "snapshot_rows":PAGE_SIZE, "task_refs":TASK_REFS,
@@ -152,6 +153,7 @@ impl Service {
         Ok(
             json!({"path":path,"state":node.status(),"suspended":node.suspended(),"revision":self.engine.revision(),
             "repeat":node.runtime().repeat_value(),"complete_triggered":node.runtime().complete_triggered,
+            "max_tries":spec.max_tries,
             "execution":node.execution(),"command":command,"resolution":resolution,"events":events,"meters":meters,"limits":limits,"observation":self.checks.get(path)}),
         )
     }

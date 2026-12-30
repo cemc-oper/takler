@@ -181,6 +181,10 @@ pub enum Progress {
     Abort {
         reason: String,
     },
+    /// The callback already returned. Re-executing it could duplicate writes.
+    InvalidResult {
+        reason: String,
+    },
 }
 
 impl Progress {
@@ -189,7 +193,9 @@ impl Progress {
             Self::Init { task_id } if task_id.is_empty() || task_id.len() > 256 => {
                 Err(Error::State("invalid task id"))
             }
-            Self::Abort { reason } if reason.is_empty() || reason.len() > 4096 => {
+            Self::Abort { reason } | Self::InvalidResult { reason }
+                if reason.is_empty() || reason.len() > 4096 =>
+            {
                 Err(Error::State("invalid abort reason"))
             }
             Self::Complete { result }

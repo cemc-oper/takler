@@ -179,7 +179,10 @@ impl Catalog {
                 continue;
             }
             match (node.type_id, actions.remove(&path)) {
-                (Kind::Task, Some(Action::Inline {})) => {}
+                (Kind::Task, Some(Action::Inline {})) if node.max_tries == 1 => {}
+                (Kind::Task, Some(Action::Inline {})) => {
+                    return Err(Error::State("inline tasks cannot retry"));
+                }
                 (
                     Kind::Task,
                     Some(Action::Python {

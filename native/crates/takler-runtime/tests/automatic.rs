@@ -150,6 +150,87 @@ fn repeated_grants_bind_the_date_and_wait_for_both_halves_of_shell_completion() 
 }
 
 #[test]
+fn only_definitive_live_shell_failures_get_a_second_attempt() {
+    for cause in [
+        "not_started",
+        "child_first",
+        "command_first",
+        "unknown",
+        "cancel",
+        "loss",
+    ] {
+        let (mut s, mut doc) = tree(Channel::Shell);
+        doc["flow"]["children"][0]["children"][0]["max_tries"] = json!(2);
+        let run = start(&mut s, doc);
+        let n = schedule(&mut s)[0];
+        let w = s.launch(n).unwrap().unwrap();
+        let abort = || Progress::Abort {
+            reason: "rejected".into(),
+        };
+        match cause {
+            "not_started" => s.command_exit(n, CommandExit::NotStarted).unwrap(),
+            "child_first" => {
+                s.progress(n.attempt, &w.grant.password, abort()).unwrap();
+                assert!(schedule(&mut s).is_empty());
+                occupancy(&mut s, 1);
+                s.command_exit(n, CommandExit::Success).unwrap();
+            }
+            "unknown" => {
+                s.command_exit(n, CommandExit::Unknown).unwrap();
+                assert!(schedule(&mut s).is_empty());
+                assert_eq!(inspect(&mut s, "/f")["limits"]["slot"], 1);
+                let input = json!({"op":"reconcile","run":run,"attempt":n.attempt,
+                    "attempt_id":w.grant.attempt_id,"evidence":"receipt","outcome":{"kind":"abort","reason":"failed"}});
+                s.command(
+                    serde_json::from_value(input).unwrap(),
+                    true,
+                    Moment::default(),
+                )
+                .unwrap();
+            }
+            "loss" => {
+                s.progress(n.attempt, &w.grant.password, abort()).unwrap();
+                s.protect_recovery().unwrap();
+            }
+            _ => {
+                s.command_exit(n, CommandExit::Success).unwrap();
+                if cause == "cancel" {
+                    request(&mut s, json!({"op":"cancel","run":run}));
+                }
+                s.progress(n.attempt, &w.grant.password, abort()).unwrap();
+            }
+        }
+        occupancy(&mut s, 0);
+        if matches!(cause, "unknown" | "cancel" | "loss") {
+            assert!(schedule(&mut s).is_empty());
+            assert_eq!(inspect(&mut s, JOB)["state"], "aborted");
+            assert_eq!(
+                request(&mut s, json!({"op":"status"}))["metrics"]["retries"],
+                0
+            );
+            continue;
+        }
+        let next = schedule(&mut s)[0];
+        assert_ne!(next.attempt, n.attempt);
+        let newer = s.launch(next).unwrap().unwrap();
+        assert_eq!(newer.grant.ticket.try_no, 2);
+        assert!(s.progress(n.attempt, &w.grant.password, abort()).is_err());
+        occupancy(&mut s, 1);
+        s.command_exit(next, CommandExit::NotStarted).unwrap();
+        assert!(schedule(&mut s).is_empty());
+        occupancy(&mut s, 0);
+        assert_eq!(
+            request(&mut s, json!({"op":"result","run":run}))["state"],
+            "failed"
+        );
+        assert_eq!(
+            request(&mut s, json!({"op":"status"}))["metrics"]["retries"],
+            1
+        );
+    }
+}
+
+#[test]
 fn calendar_and_repeat_progress_are_separate_and_invalid_definitions_are_atomic() {
     let (mut s, mut doc) = tree(Channel::Python);
     let node = &mut doc["flow"]["children"][0];

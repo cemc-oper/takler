@@ -205,6 +205,10 @@ impl Attempts {
         Ok(())
     }
 
+    pub(crate) fn stage_of(&self, id: u64) -> Option<Stage> {
+        self.inflight.get(&id).map(|entry| entry.stage)
+    }
+
     pub(crate) fn path(&self, id: u64) -> Result<&str, Error> {
         self.inflight
             .get(&id)
@@ -311,7 +315,9 @@ impl Attempts {
             let mut at = Some(engine.node(&entry.grant.ticket.path)?);
             while let Some(n) = at {
                 let spec = n.attributes();
-                if spec.repeat.is_some() || (!n.kind().is_task() && spec.complete_trigger.is_some())
+                if spec.repeat.is_some()
+                    || (spec.max_tries > 1 && matches!(report, Report::Abort { .. }))
+                    || (!n.kind().is_task() && spec.complete_trigger.is_some())
                 {
                     engine.validate_child(entry.identity(engine, password)?)?;
                     entry.terminal = Some(report);

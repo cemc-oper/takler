@@ -61,6 +61,7 @@ struct Metrics {
     visits: u64,
     passes: u64,
     staged: u64,
+    retries: u64,
     deferred: u64,
     ticks: u64,
 }
@@ -522,11 +523,13 @@ impl Service {
                 }
                 let password = grant.password.clone();
                 self.progress(attempt, &password, outcome)?;
-                self.runs
-                    .get_mut(&run.path)
-                    .unwrap()
-                    .reconciled
-                    .insert(path, (attempt_id, evidence));
+                if self.engine.node(&path)?.execution().attempt == Some(attempt) {
+                    self.runs
+                        .get_mut(&run.path)
+                        .unwrap()
+                        .reconciled
+                        .insert(path, (attempt_id, evidence));
+                }
                 return Ok(Value::Null);
             }
             Suspend { path, .. } => {
@@ -720,21 +723,38 @@ impl Service {
         self.command_receipt(notice, exit.into())
     }
 
+    fn retry(&mut self, path: &str, id: u64) -> Result<bool, Error> {
+        if self.missing.is_none()
+            && !self.runs[owner(path)].cancelled
+            && self.attempts.stage_of(id).is_none()
+            && self.engine.retry_failed(path, id)?
+        {
+            self.clear_branch(path, true)?;
+            self.metrics.retries += 1;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     pub fn command_receipt(
         &mut self,
         notice: Notice,
         receipt: CommandReceipt,
     ) -> Result<(), Error> {
         let path = self.attempts.path(notice.attempt)?.to_owned();
-        let run = self
-            .runs
-            .get_mut(owner(&path))
-            .ok_or(Error::AttemptMismatch)?;
+        let can_retry = matches!(receipt.outcome, CommandExit::NotStarted)
+            || self.attempts.stage_of(notice.attempt) == Some(Stage::ChildFinished);
         self.attempts
             .command_exit(&mut self.engine, notice, receipt.outcome)?;
         // Keep the latest command per path and run, including the case
         // where a business result reached the owner before command exit.
-        run.commands.insert(path, (notice.attempt, receipt));
+        if !can_retry || !self.retry(&path, notice.attempt)? {
+            let run = self
+                .runs
+                .get_mut(owner(&path))
+                .ok_or(Error::AttemptMismatch)?;
+            run.commands.insert(path, (notice.attempt, receipt));
+        }
         self.publish(true, true)
     }
 
@@ -753,8 +773,26 @@ impl Service {
             Progress::Init { task_id } => {
                 attempts.report(engine, id, password, Report::Init { task_id })?
             }
+            Progress::InvalidResult { reason } => {
+                let path = attempts.path(id)?;
+                if engine.node(path)?.kind() != takler_core::Kind::Task {
+                    return Err(Error::AttemptMismatch);
+                }
+                attempts.report(engine, id, password, Report::Abort { reason })?;
+            }
             Progress::Abort { reason } => {
-                attempts.report(engine, id, password, Report::Abort { reason })?
+                // A local reconciliation or late report after loss settles the
+                // original grant only. Any new execution needs an explicit edit.
+                let path = matches!(
+                    attempts.stage_of(id),
+                    Some(Stage::Running | Stage::Submitted)
+                )
+                .then(|| attempts.path(id).map(str::to_owned))
+                .transpose()?;
+                attempts.report(engine, id, password, Report::Abort { reason })?;
+                if let Some(path) = path {
+                    self.retry(&path, id)?;
+                }
             }
             Progress::Complete { result } => {
                 let path = attempts.path(id)?.to_owned();

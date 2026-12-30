@@ -21,6 +21,9 @@ impl Service {
             return Err(Error::State("local tasks cannot be recovered"));
         }
         self.engine.halt(true);
+        // Even a previously confirmed child failure must not trigger an
+        // automatic retry while disconnecting the former owner.
+        self.missing = Some(BTreeMap::new());
         self.publish(false, true)?;
         let scope = self.engine.bunch_key();
         let old: Vec<_> = self
