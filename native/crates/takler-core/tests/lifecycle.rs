@@ -44,6 +44,32 @@ fn begin_is_explicit_and_force_revokes_identity_and_occupancy() {
 }
 
 #[test]
+fn begin_flows_validates_the_whole_selection_before_resetting_any_root() {
+    let mut e = engine();
+    e.begin_flow("/b").unwrap();
+    assert_eq!(e.scan().unwrap(), [Z]);
+    e.commit();
+    let original = e.node(Z).unwrap().runtime().clone();
+    for paths in [
+        &[][..],
+        &["/a", "/missing"],
+        &["/a", Z],
+        &["/a", "/a"],
+        &["/a", "/b"],
+    ] {
+        assert!(e.begin_flows(paths, false).is_err());
+        assert!(!e.begun(X).unwrap());
+        assert_eq!(e.node(Z).unwrap().runtime(), &original);
+        assert!(e.commit().is_none());
+    }
+    e.begin_flows(&["/a"], false).unwrap();
+    assert_eq!(e.node(Z).unwrap().runtime(), &original);
+    assert_eq!(e.scan().unwrap(), [X, Y]);
+    e.begin_flows(&["/b", "/a"], true).unwrap();
+    assert_eq!(e.scan().unwrap(), [X, Y, Z]);
+}
+
+#[test]
 fn unresolved_later_flow_prevents_any_begin_reset() {
     let mut e = engine();
     e.begin().unwrap();
@@ -66,6 +92,7 @@ fn unresolved_later_flow_prevents_any_begin_reset() {
     e.commit();
     let before = e.node(X).unwrap().runtime().clone();
     assert!(e.begin_selected(None, true).is_err());
+    assert!(e.begin_flows(&["/a", "/b"], true).is_err());
     assert_eq!(e.node(X).unwrap().runtime(), &before);
     assert!(e.commit().is_none());
     e.begin_selected(Some("/a"), true).unwrap();

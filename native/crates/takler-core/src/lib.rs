@@ -605,6 +605,31 @@ impl Engine {
     /// permits previously begun flows, never an unresolved launch.
     pub fn begin_selected(&mut self, flow: Option<&str>, force: bool) -> Result<(), Error> {
         self.require_control()?;
+        let (start, end) = self.check_begin(flow, force)?;
+        self.begin_range(start, end);
+        Ok(())
+    }
+
+    /// Start exactly these flows, in tree order, after checking every root.
+    /// The selection may omit other flows that are already running.
+    pub fn begin_flows(&mut self, paths: &[&str], force: bool) -> Result<(), Error> {
+        self.require_control()?;
+        if paths.is_empty() {
+            return Err(Error::State("empty flow selection"));
+        }
+        let mut ranges = BTreeSet::new();
+        for &path in paths {
+            if !ranges.insert(self.check_begin(Some(path), force)?) {
+                return Err(Error::State("duplicate flow"));
+            }
+        }
+        for (start, end) in ranges {
+            self.begin_range(start, end);
+        }
+        Ok(())
+    }
+
+    fn check_begin(&self, flow: Option<&str>, force: bool) -> Result<(Id, Id), Error> {
         let (start, end) = if let Some(path) = flow {
             let id = self.id(path)?;
             if self.nodes[id].kind() != Kind::Flow {
@@ -622,6 +647,10 @@ impl Engine {
             return Err(Error::State("already begun"));
         }
         self.check_reset(start, end)?;
+        Ok((start, end))
+    }
+
+    fn begin_range(&mut self, start: Id, end: Id) {
         let mut id = start;
         while id < end {
             let state = self.flow_state_mut(id);
@@ -633,6 +662,5 @@ impl Engine {
             self.reset_subtree(id, true);
             id = self.nodes[id].end;
         }
-        Ok(())
     }
 }
