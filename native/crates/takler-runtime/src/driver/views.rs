@@ -48,7 +48,14 @@ impl Views {
 
     pub(super) fn status(&mut self) -> Value {
         self.expire(Instant::now());
-        json!({"capacity":CAPACITY,"active":self.live.len(),"pinned":self.outstanding.len(),"max_ttl_ms":MAX_TTL})
+        let cached_bytes = self
+            .outstanding
+            .iter()
+            .filter_map(Weak::upgrade)
+            .map(|s| s.cached_bytes())
+            .sum::<usize>();
+        json!({"capacity":CAPACITY,"active":self.live.len(),"pinned":self.outstanding.len(),"max_ttl_ms":MAX_TTL,
+            "detail_bytes":cached_bytes})
     }
 
     pub(super) fn open(

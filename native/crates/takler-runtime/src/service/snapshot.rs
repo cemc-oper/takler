@@ -10,6 +10,8 @@ use std::{
     sync::Arc,
 };
 use takler_core::{Error, FrozenNode, Kind, RuntimeVersion};
+mod detail;
+pub(crate) use detail::{CHUNK_SIZE, DETAIL_LIMIT};
 
 const BUCKETS: usize = 256;
 pub(crate) const PAGE_SIZE: usize = 256;
@@ -73,12 +75,30 @@ pub struct Snapshot {
     scope: Option<Handle>,
     epoch: u64,
     observation: u64,
+    recovering: bool,
+    parameters: std::collections::BTreeSet<String>,
+    cached: std::sync::Mutex<Option<detail::Encoded>>,
 }
 
 impl Service {
     pub fn snapshot(&mut self, scope: Option<Handle>) -> Result<Snapshot, Error> {
+        self.selected_snapshot(scope, Vec::new())
+    }
+
+    pub fn selected_snapshot(
+        &mut self,
+        scope: Option<Handle>,
+        parameters: Vec<String>,
+    ) -> Result<Snapshot, Error> {
         if let Some(handle) = &scope {
             self.validate(handle)?;
+        }
+        if parameters.len() > 256
+            || parameters
+                .iter()
+                .any(|s| s.is_empty() || s.len() > 256 || s.starts_with("TAKLER_"))
+        {
+            return Err(Error::State("invalid public parameter selection"));
         }
         Ok(Snapshot {
             tree: self.pin()?,
@@ -86,11 +106,22 @@ impl Service {
             scope,
             epoch: self.epoch,
             observation: self.observation,
+            recovering: self.missing.is_some(),
+            parameters: parameters.into_iter().collect(),
+            cached: Default::default(),
         })
     }
 }
 
 impl Snapshot {
+    pub(crate) fn cached_bytes(&self) -> usize {
+        self.cached
+            .try_lock()
+            .ok()
+            .and_then(|v| v.as_ref().map(|e| e.text.len()))
+            .unwrap_or(0)
+    }
+
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
@@ -107,6 +138,14 @@ impl Snapshot {
             Some(v) => self.tree.subtree_at(&v.path, offset),
             None => self.tree.node_at(offset),
         }
+    }
+
+    fn authorized(&self, path: &str) -> Result<&FrozenNode, Error> {
+        let unavailable = Error::State("node outside snapshot");
+        if !path.starts_with('/') || self.scope.as_ref().is_some_and(|s| owner(path) != s.path) {
+            return Err(unavailable);
+        }
+        self.tree.node(path).ok_or(unavailable)
     }
 
     /// Independent requests may retry the same page on the same snapshot.

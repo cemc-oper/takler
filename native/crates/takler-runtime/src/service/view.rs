@@ -89,6 +89,9 @@ impl Service {
             "limits": {"task_bytes":MAX_PAYLOAD, "run_result_bytes":RESULT_BUDGET,
                        "snapshot_rows":PAGE_SIZE, "task_refs":TASK_REFS,
                        "flows_per_batch":FLOW_BATCH_LIMIT},
+            "query":{"detail_bytes":super::snapshot::DETAIL_LIMIT,"chunk_bytes":super::snapshot::CHUNK_SIZE,
+                "groups":["definition","parameters","runtime","artifacts","service"],
+                "parameter_names":256,"snapshot_rows":PAGE_SIZE},
             "tasks": tasks,
         }))
     }

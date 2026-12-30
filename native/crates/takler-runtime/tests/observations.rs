@@ -166,3 +166,83 @@ fn flow_scopes_survive_replacement_without_leaking_privileged_data_or_siblings()
     assert_eq!(old.page(1, 2).unwrap()["rows"][0]["path"], "/a/t");
     assert_eq!(now.page(1, 2).unwrap()["rows"][0]["path"], "/a/b");
 }
+
+fn read_detail(s: &takler_runtime::Snapshot, path: &str, limit: usize) -> Value {
+    let mut text = String::new();
+    let mut hash = None;
+    loop {
+        let piece = s.detail_chunk(path, text.len(), limit).unwrap();
+        assert_eq!(piece["path"], path);
+        assert_eq!(piece["stamp"], s.stamp());
+        assert_eq!(piece["start"], text.len());
+        assert_eq!(
+            *hash.get_or_insert_with(|| piece["sha256"].clone()),
+            piece["sha256"]
+        );
+        let content = piece["data"].as_str().unwrap();
+        assert!(!content.is_empty() && content.len() <= limit);
+        text.push_str(content);
+        if piece["next"].is_null() {
+            assert_eq!(piece["total_bytes"], text.len());
+            break;
+        }
+        assert_eq!(piece["next"], text.len());
+    }
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn detail_waits_and_expressions_are_bound_to_the_pinned_scope() {
+    let (mut service, _) = gated(10);
+    advance(&mut service, 4);
+    let status = request(&mut service, json!({"op":"status"}));
+    let handle = serde_json::from_value(status["flows"][0]["handle"].clone()).unwrap();
+    let restricted = service.snapshot(Some(handle)).unwrap();
+    let full = service.snapshot(None).unwrap();
+    let gate = read_detail(&restricted, "/f/t0", 256);
+    assert_eq!(gate["runtime"]["waiting_for"], "dependency");
+    assert_eq!(gate["runtime"]["observation"]["elapsed_ms"], 4);
+    assert!(gate["definition"]["trigger"].is_null());
+    let other = read_detail(&full, "/f/t0", 256);
+    assert_eq!(other["definition"]["trigger"], "./gate == complete");
+    for path in ["/f/../f/t0", "/foo", "f/t0", "/f/t0/", "/"] {
+        assert!(restricted.detail_chunk(path, 0, 32).is_err())
+    }
+    request(&mut service, json!({"op":"halt"}));
+    let after = service.snapshot(None).unwrap();
+    assert_eq!(
+        read_detail(&after, "/f/t0", 64)["runtime"]["waiting_for"],
+        "halted"
+    );
+    assert_eq!(read_detail(&restricted, "/f/t0", 23), gate);
+}
+
+#[test]
+fn only_explicit_parameters_are_exposed_and_unicode_boundaries_survive_chunks() {
+    let mut service = Service::new(0, 0).unwrap();
+    let value = "气象🛰".repeat(5000);
+    let doc = json!({"flow":{"name":"q","type_id":"takler.flow","user_parameters":[
+        {"name":"OPEN","value":value},{"name":"PRIVATE","value":"not for the reader"}],
+        "children":[{"name":"t","type_id":"takler.task"}]},
+        "actions":[["/q/t",{"kind":"inline"}]]});
+    request(&mut service, json!({"op":"load","document":doc}));
+    let safe = service.snapshot(None).unwrap();
+    let visible = service
+        .selected_snapshot(None, vec!["OPEN".to_string()])
+        .unwrap();
+    assert!(
+        service
+            .selected_snapshot(None, vec!["TAKLER_TOKEN".into()])
+            .is_err()
+    );
+    let default = read_detail(&safe, "/q/t", 256);
+    assert!(default["parameters"][1]["user"][0].get("value").is_none());
+    let detail = read_detail(&visible, "/q/t", 101);
+    assert_eq!(detail["parameters"][1]["user"][0]["value"], value);
+    assert!(!detail.to_string().contains("not for the reader"));
+    let part = visible.detail_chunk("/q/t", 0, 65536).unwrap();
+    let split = part["data"].as_str().unwrap().find("气").unwrap() + 1;
+    for (start, limit) in [(0, 3), (0, 65537), (split, 9), (usize::MAX, 4)] {
+        assert!(visible.detail_chunk("/q/t", start, limit).is_err());
+    }
+}
