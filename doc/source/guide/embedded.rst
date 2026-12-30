@@ -186,6 +186,31 @@
   ``api.capabilities()["limits"]["flows_per_batch"]`` 可查询批量上限。
   缺少这个字段时，请确认 Python 包与原生库都来自支持成组操作的同一次构建。
 
+在第一次调度前暂停
+------------------
+
+在 Flow、容器或任务上调用 ``initially_suspended()``，暂停标记随定义一起装入。
+下面的脚本先启动两个流程。输入检查可以立即运行，发布任务在显式恢复前不会
+占用执行槽或业务名额。单脚本和先启动空服务两种方式都可运行。
+
+.. code-block:: bash
+
+   uv run --locked --all-groups python doc/examples/embedded/paused.py
+   uv run --locked --all-groups python doc/examples/embedded/paused.py --empty
+
+.. literalinclude:: ../../examples/embedded/paused.py
+   :language: python
+
+* 在构图时传 ``initially_suspended(False)`` 可撤销设置。装载后用
+  ``api.resume(node)`` 恢复。启动后再补发 ``suspend`` 可能已错过首次派发。
+  任务领取许可后，暂停不能撤回已发出的许可。检查
+  ``api.capabilities().get("features", {}).get("initially_suspended")``
+  可确认服务支持这项声明。
+* ``inspect`` 和快照中的 ``suspended`` 对应节点自身。恢复子节点不会解除父节点
+  的暂停。恢复时仍需满足延迟、依赖和限额。单个任务暂停时，整个 Flow 仍可运行。
+* 只有装入新定义时才读取初始选择。同一代次强制重启保留手动选择。按路径操作
+  时，传入旧的构图对象也会指向这个路径当前的节点。替换前应先核对运行身份。
+
 分页查看一个固定版本
 --------------------
 

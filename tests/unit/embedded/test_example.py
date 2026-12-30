@@ -19,6 +19,7 @@ import pytest
             ],
         ),
         ("process_flow.py", ["2666664666667000000"]),
+        ("paused.py", ["Checks complete, publication paused", "published 06"]),
         (
             "flow_batch.py",
             [

@@ -7,7 +7,7 @@ from functools import partial
 import inspect
 import json
 import re
-from typing import ClassVar, dataclass_transform
+from typing import ClassVar, Self, dataclass_transform
 from uuid import uuid4
 import weakref
 
@@ -156,6 +156,20 @@ class Node:
     def __init__(self, path, spec):
         self.path = path
         self._spec = spec
+
+    def initially_suspended(self, value: bool = True) -> Self:
+        """Hold this node from installation until explicitly resumed.
+
+        The flag applies once per loaded definition. Starting the same flow
+        again preserves manual changes. Pass False to clear the builder flag.
+        """
+        if not isinstance(value, bool):
+            raise TypeError("initial suspension requires a boolean")
+        if value:
+            self._spec["initially_suspended"] = True
+        else:
+            self._spec.pop("initially_suspended", None)
+        return self
 
     def when(self, expression: str):
         if not isinstance(expression, str) or not expression.strip():
