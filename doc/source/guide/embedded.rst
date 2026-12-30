@@ -450,6 +450,32 @@ Flow。树版本相同的两个时间点也可能有不同的最近检查序号�
 最长 60 秒，断线不会续期。到期、服务重启或管理端撤销后需要重新申请，
 从头读取新版本。为避免拼接不同版本，客户端不会自动重新申请。
 
+同版详情和分块传输
+~~~~~~~~~~~~~~~~~~
+
+摘要与 ``view.detail(path)`` 使用同一个版本。详情包含定义、从当前节点向上的
+参数声明、运行信息、Shell 作业的相对文件引用和服务状态。文件引用只是预期位置，
+不能证明文件已产生。``runtime["observation"]`` 是最近一次实际检查，当前暂停、
+恢复保护或尚未启动也可由 ``runtime["waiting_for"]`` 和 ``paused_at`` 识别。
+读取不会重新计算条件。执行器当前占用请查 ``diagnostics()``。
+
+.. code-block:: python
+
+   with api.snapshot(run.handle, parameters=["cycle"]) as view:
+       for row in view:
+           data = view.detail(row["path"])
+           print(data["path"], data["runtime"]["waiting_for"])
+
+参数值默认隐藏。签发时可指定最多 256 个名称，作用于所选范围及其内部的祖先
+声明。请只选允许向持有令牌的所有人公开的名称。单 Flow 范围隐藏原始触发
+表达式与资源引用，防止透露其他 Flow。任务实参、执行密码、脚本、原始错误
+文本和结果不属于详情。管理端可另用 ``inspect`` 或运行结果了解当前错误。
+
+单项详情上限 16 MiB，一次最多 64 KiB。``view.detail_chunk(path, start=0)``
+返回 UTF-8 文本、字节偏移、总长度、摘要与下一偏移量 ``next``。断开后在
+同一租期内用原读者令牌重连并从 ``next`` 继续。``detail`` 自动取完全部块，
+校验版本、长度和 SHA-256。``api.capabilities()["query"]`` 列出字段组和上限。
+
 进程中断与核对
 --------------
 

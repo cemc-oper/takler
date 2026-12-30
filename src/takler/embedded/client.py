@@ -16,6 +16,20 @@ _FINISHED = frozenset({"complete", "cancelled", "failed", "replaced"})
 _FLOW_BATCH_LIMIT = 1024
 
 
+def _parameters(names):
+    if isinstance(names, (str, bytes)):
+        raise TypeError("pass an iterable of public parameter names")
+    selected = tuple(islice(names, 257))
+    if len(selected) > 256 or any(
+        not isinstance(name, str)
+        or not 1 <= len(name.encode()) <= 256
+        or name.startswith("TAKLER_")
+        for name in selected
+    ):
+        raise ValueError("expected at most 256 public parameter names")
+    return selected
+
+
 def _batch(items, expected):
     batch = tuple(islice(items, _FLOW_BATCH_LIMIT + 1))
     if not 1 <= len(batch) <= _FLOW_BATCH_LIMIT:
@@ -274,7 +288,13 @@ class Client:
             **_target(node, expected),
         )
 
-    def snapshot(self, scope: Handle | None = None, *, ttl: float = 30) -> Snapshot:
+    def snapshot(
+        self,
+        scope: Handle | None = None,
+        *,
+        ttl: float = 30,
+        parameters: Iterable[str] = (),
+    ) -> Snapshot:
         """Pin the whole forest or one current flow for up to 60 seconds."""
         if type(ttl) not in (int, float) or not 0 < ttl <= 60:
             raise ValueError(
@@ -284,6 +304,7 @@ class Client:
             raise TypeError("expected a current definition or run handle")
         lease = self._command(
             "open_snapshot",
+            parameters=_parameters(parameters),
             scope=scope.document() if scope is not None else None,
             ttl_ms=math.ceil(1000 * ttl),
         )
@@ -294,7 +315,12 @@ class Client:
         def release(token):
             self._command("close_snapshot", token=token)
 
-        return Snapshot(lease["token"], lease["stamp"], read, release)
+        def detail(token, path, start, limit):
+            return self._command(
+                "snapshot_detail", token=token, path=path, start=start, limit=limit
+            )
+
+        return Snapshot(lease["token"], lease["stamp"], read, release, detail=detail)
 
     def suspend(self, node: str | Node, *, expected: Handle | None = None):
         self._command("suspend", **_target(node, expected))

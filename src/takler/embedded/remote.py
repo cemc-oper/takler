@@ -143,5 +143,10 @@ def read_snapshot(address: str, *, token: str) -> Snapshot:
             "value"
         ]
 
+    def detail(key, path, start, limit):
+        return exchange(
+            target, b"D", _key(key), {"path": path, "start": start, "limit": limit}
+        )["value"]
+
     first = read(token, 0, 1)
-    return Snapshot(token, first["stamp"], read)
+    return Snapshot(token, first["stamp"], read, detail=detail)
