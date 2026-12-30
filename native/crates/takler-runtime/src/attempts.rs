@@ -157,6 +157,17 @@ impl Attempts {
         self.free[channel as usize]
     }
 
+    pub(super) fn count(&self) -> usize {
+        self.inflight.len()
+    }
+
+    pub(super) fn after(&self, id: u64) -> impl Iterator<Item = (&Ticket, Channel, Stage)> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        self.inflight
+            .range((Excluded(id), Unbounded))
+            .map(|(_, e)| (&e.grant.ticket, e.channel, e.stage))
+    }
+
     pub fn active(&self) -> impl Iterator<Item = (&Ticket, Channel, Stage)> {
         self.inflight
             .values()

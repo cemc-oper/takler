@@ -57,6 +57,11 @@ pub enum Request {
         tasks: Vec<Implementation>,
     },
     Status {},
+    Ping {},
+    Diagnostics {
+        after: u64,
+        limit: usize,
+    },
     Inspect {
         path: String,
     },
@@ -205,6 +210,8 @@ impl Request {
                 | Self::RecoveryOperation { .. }
                 | Self::RecoveryInspect { .. }
                 | Self::Status {}
+                | Self::Ping {}
+                | Self::Diagnostics { .. }
                 | Self::Inspect { .. }
                 | Self::GetParameter { .. }
                 | Self::Result { .. }

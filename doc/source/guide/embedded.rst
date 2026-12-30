@@ -386,6 +386,31 @@
 要把成功收据保存在进程退出后还能核对的位置。提交器只需运行受信任的
 ``job_cmd`` 命令。示例没有验证其他计算节点能否访问脚本或连接回环地址。
 
+检查服务与执行器
+----------------
+
+``api.ping()`` 经过写者返回存活、运行与恢复标记，以及业务版本 ``revision``、
+检查序号 ``observation`` 和唤醒序号 ``epoch``。它不遍历节点和作业。
+``api.status()`` 还会清点各 Flow 及全部在途尝试。需要查找等待位置时使用
+``api.diagnostics()``。这些接口在恢复保护期间也可用。
+
+.. code-block:: python
+
+   info = api.diagnostics(limit=64)
+   print(info["slots"], info["queue"], info["writer"])
+   while True:
+       for worker in info["workers"]:
+           print(worker["path"], worker["attempt"], worker["waiting_for"])
+       if info["next"] is None:
+           break
+       info = api.diagnostics(after=info["next"], limit=64)
+
+每次查询返回当时的在途作业，最多 256 项。等候项可能在两页之间结束。
+``claim`` 等待领取，``callback`` 等待 Python 回调，``command_exit`` 等待提交
+命令退出，``child`` 等待原作业回报，``evidence`` 等待迟报或独立终态证据。
+名称描述调度器观察到的阶段，不能据此推断外部进程状态。``writer`` 中计时
+为纳秒累计数和单次最大值，包括排队时间及写者内部的阻塞时间。
+
 分页查看一个固定版本
 --------------------
 

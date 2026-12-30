@@ -84,13 +84,52 @@ impl Service {
             "embedded_api": EMBEDDED_API,
             "features": {"initially_suspended":true,"parameters":true,"guarded_edits":true,
                          "manual_control":true,"run_task":true,"repeat_date":true,"complete_when":true,
-                         "retry":true},
+                         "retry":true,"ping":true,"diagnostics":true},
             "slots": {"python": self.slots[Channel::Python as usize], "shell": self.slots[Channel::Shell as usize]},
             "limits": {"task_bytes":MAX_PAYLOAD, "run_result_bytes":RESULT_BUDGET,
                        "snapshot_rows":PAGE_SIZE, "task_refs":TASK_REFS,
                        "flows_per_batch":FLOW_BATCH_LIMIT},
             "tasks": tasks,
         }))
+    }
+
+    pub(super) fn ping(&self) -> Value {
+        json!({"alive":true,"running":self.engine.service().running(),"recovering":self.missing.is_some(),
+            "revision":self.engine.revision(),"observation":self.observation,"epoch":self.epoch})
+    }
+
+    /// Live worker diagnostics use the numeric attempt as a seek key. No
+    /// callback objects, arguments, environment or credentials are copied.
+    pub(super) fn diagnostics(
+        &self,
+        after: u64,
+        limit: usize,
+        now: super::Moment,
+    ) -> Result<Value, Error> {
+        if !(1..=PAGE_SIZE).contains(&limit) {
+            return Err(Error::State("invalid diagnostics page"));
+        }
+        let mut entries = self.attempts.after(after);
+        let mut workers = Vec::with_capacity(limit);
+        let mut cursor = after;
+        for (ticket, channel, stage) in entries.by_ref().take(limit) {
+            cursor = ticket.attempt;
+            let wait = match stage {
+                Stage::Reserved => "claim",
+                Stage::Running if channel == Channel::Python => "callback",
+                Stage::Running | Stage::ChildFinished => "command_exit",
+                Stage::Submitted => "child",
+                Stage::Uncertain | Stage::Detached => "evidence",
+            };
+            workers.push(json!({"path":ticket.path,"attempt":cursor,"channel":channel,
+                "stage":stage,"waiting_for":wait,"cancel_requested":self.attempts.cancelled(cursor)}));
+        }
+        let next = entries.next().map(|_| cursor);
+        Ok(json!({"service":self.ping(),"workers":workers,"next":next,
+            "inflight":self.attempts.count(),"metrics":self.metrics,"pending_flows":self.rotation.len(),
+            "elapsed_ms":now.elapsed_ms,"next_due_ms":self.next_due(),
+            "slots":{"python":{"capacity":self.slots[0],"free":self.attempts.free(Channel::Python)},
+                     "shell":{"capacity":self.slots[1],"free":self.attempts.free(Channel::Shell)}}}))
     }
 
     pub(super) fn status(&self) -> Result<Value, Error> {

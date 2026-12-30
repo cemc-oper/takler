@@ -440,6 +440,8 @@ impl Service {
                 request,
                 Capabilities { .. }
                     | Status {}
+                    | Ping {}
+                    | Diagnostics { .. }
                     | Inspect { .. }
                     | GetParameter { .. }
                     | Result { .. }
@@ -485,6 +487,8 @@ impl Service {
             FinishRecovery { confirmation } => self.finish_recovery(local, confirmation, now)?,
             Capabilities { tasks } => return self.capabilities(&tasks),
             Status {} => return self.status(),
+            Ping {} => return Ok(self.ping()),
+            Diagnostics { after, limit } => return self.diagnostics(after, limit, now),
             Inspect { path } => return self.inspect(&path),
             GetParameter {
                 path,

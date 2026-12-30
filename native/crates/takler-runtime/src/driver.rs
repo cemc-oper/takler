@@ -411,7 +411,7 @@ impl Driver {
                 value
             }
             Action::Command(command, local, raw) => {
-                let status = matches!(command, Request::Status {});
+                let status = matches!(command, Request::Status {} | Request::Diagnostics { .. });
                 let result = matches!(command, Request::Result { .. });
                 let restart = matches!(command, Request::Restart {});
                 let mut value = self.service.command(command, local, now)?;

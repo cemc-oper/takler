@@ -225,6 +225,21 @@ class Client:
             raise TypeError("expected TaskRef objects")
         return self._command("capabilities", tasks=[task.document() for task in tasks])
 
+    def ping(self) -> dict:
+        """Reach the writer without walking the flow or attempt inventory."""
+        return self._command("ping")
+
+    def diagnostics(self, *, after: int = 0, limit: int = 64) -> dict:
+        """Inspect live executors and queues. Use next as the following after key."""
+        if (
+            type(after) is not int
+            or not 0 <= after < 2**64
+            or type(limit) is not int
+            or not 1 <= limit <= 256
+        ):
+            raise ValueError("expected an unsigned cursor and 1 to 256 attempts")
+        return self._command("diagnostics", after=after, limit=limit)
+
     def status(self):
         return self._command("status")
 
