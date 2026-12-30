@@ -183,7 +183,7 @@ fn receive(
     let max = match role {
         b'M' => MAX_FRAME,
         b'W' | b'V' => 128,
-        b'D' => 32 * 1024,
+        b'D' | b'R' => 32 * 1024,
         b'C' => MAX_PAYLOAD + 4096,
         _ => return Err(INVALID),
     };
@@ -226,6 +226,11 @@ fn receive(
             client
                 .read_page(key, page.start, page.limit)
                 .map_err(|_| DENIED)
+        }
+        b'R' => {
+            let read = serde_json::from_slice(&body).map_err(|_| INVALID)?;
+            let key = std::str::from_utf8(given).map_err(|_| DENIED)?;
+            client.read_watch(key, read, size)
         }
         b'D' => {
             let item: Detail = serde_json::from_slice(&body).map_err(|_| INVALID)?;

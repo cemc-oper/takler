@@ -51,11 +51,13 @@ impl Checks {
         Arc::make_mut(&mut self.parts[slot]).insert(path, check);
     }
 
-    pub(super) fn remove(&mut self, path: &str) {
+    pub(super) fn remove(&mut self, path: &str) -> bool {
         let slot = self.slot(path);
         if self.parts[slot].contains_key(path) {
             Arc::make_mut(&mut self.parts[slot]).remove(path);
+            return true;
         }
+        false
     }
 
     pub(super) fn clear_flows(&mut self, selected: impl Fn(&str) -> bool) {
@@ -140,12 +142,33 @@ impl Snapshot {
         }
     }
 
-    fn authorized(&self, path: &str) -> Result<&FrozenNode, Error> {
+    pub(super) fn authorized(&self, path: &str) -> Result<&FrozenNode, Error> {
         let unavailable = Error::State("node outside snapshot");
         if !path.starts_with('/') || self.scope.as_ref().is_some_and(|s| owner(path) != s.path) {
             return Err(unavailable);
         }
         self.tree.node(path).ok_or(unavailable)
+    }
+
+    pub(super) fn summary(&self, node: &FrozenNode) -> Result<Value, Error> {
+        let kind = match node.spec.type_id {
+            Kind::Flow => "flow",
+            Kind::Container => "container",
+            Kind::Task if node.spec.extension.is_some() => "python",
+            Kind::Task => "task",
+            Kind::Shell => "shell",
+            Kind::Bunch => return Err(Error::State("unexpected bunch in flow")),
+        };
+        Ok(
+            json!({"path":node.path.as_ref(),"kind":kind,"state":node.runtime.status,
+            "suspended":node.runtime.suspended,"try_no":node.runtime.execution.try_no,
+            "observation":self.facts.get(&node.path)}),
+        )
+    }
+
+    pub(crate) fn service_state(&self) -> Value {
+        json!({"running":self.tree.service.running(),"recovering":self.recovering,
+            "halt_causes":self.tree.service.causes()})
     }
 
     /// Independent requests may retry the same page on the same snapshot.
@@ -157,19 +180,7 @@ impl Snapshot {
         let mut rows = Vec::with_capacity(limit);
         for i in start..start + limit {
             let Some(node) = self.node(i) else { break };
-            let kind = match node.spec.type_id {
-                Kind::Flow => "flow",
-                Kind::Container => "container",
-                Kind::Task if node.spec.extension.is_some() => "python",
-                Kind::Task => "task",
-                Kind::Shell => "shell",
-                Kind::Bunch => return Err(Error::State("unexpected bunch in flow")),
-            };
-            rows.push(json!({
-                "path":node.path.as_ref(),"kind":kind,"state":node.runtime.status,
-                "suspended":node.runtime.suspended,"try_no":node.runtime.execution.try_no,
-                "observation":self.facts.get(&node.path),
-            }));
+            rows.push(self.summary(node)?);
         }
         if start != 0 && rows.is_empty() {
             return Err(Error::State("position outside snapshot"));

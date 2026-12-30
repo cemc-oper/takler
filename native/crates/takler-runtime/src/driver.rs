@@ -5,6 +5,7 @@ mod checkpoint;
 mod mailbox;
 mod timing;
 mod views;
+mod watch;
 use crate::{
     Channel, CommandExit, CommandReceipt, Implementation, MAX_PAYLOAD, Moment, Notice, Progress,
     Request, Service, Work,
@@ -45,6 +46,7 @@ enum Answer {
     Data(Response),
     Work(Option<Box<Work>>),
     Page(Arc<crate::Snapshot>, usize, usize),
+    WatchPage(Arc<watch::Batch>, usize, usize),
     Detail(Arc<crate::Snapshot>, String, usize, usize),
     Retired(Vec<String>),
 }
@@ -92,6 +94,10 @@ impl Endpoint {
                 epoch: snapshot.epoch(),
                 value: snapshot.page(start, limit)?,
             }),
+            Answer::WatchPage(batch, start, limit) => Ok(Response {
+                epoch: batch.view.epoch(),
+                value: batch.page(start, limit)?,
+            }),
             Answer::Detail(snapshot, path, start, limit) => Ok(Response {
                 epoch: snapshot.epoch(),
                 value: snapshot.detail_chunk(&path, start, limit)?,
@@ -122,6 +128,20 @@ impl Endpoint {
             None
         };
         self.call(Action::Command(request, local, raw), Some(permit))
+    }
+
+    pub(crate) fn read_watch(
+        &self,
+        key: &str,
+        read: crate::request::WatchRead,
+        bytes: usize,
+    ) -> Result<Response, Error> {
+        let permit = self.mailbox.admit(key.len() + bytes)?;
+        let request = Request::Watch {
+            token: key.to_owned(),
+            read,
+        };
+        self.call(Action::Command(request, false, None), Some(permit))
     }
 
     pub(crate) fn read_page(
@@ -289,6 +309,7 @@ impl Runtime {
                     service,
                     timing: timing::Counters::default(),
                     views: views::Views::default(),
+                    watches: watch::Watches::default(),
                     rx,
                     mailbox,
                     started: Instant::now(),
@@ -346,6 +367,7 @@ struct Driver {
     service: Service,
     timing: timing::Counters,
     views: views::Views,
+    watches: watch::Watches,
     rx: Receiver<Message>,
     mailbox: Arc<Mailbox>,
     started: Instant,
@@ -399,6 +421,24 @@ impl Driver {
     fn handle(&mut self, action: Action) -> Result<Answer, Error> {
         let now = self.now();
         let value = match action {
+            Action::Command(
+                Request::OpenWatch {
+                    scope,
+                    ttl_ms,
+                    parameters,
+                    max_paths,
+                },
+                _,
+                None,
+            ) => self
+                .watches
+                .open(&mut self.service, scope, ttl_ms, parameters, max_paths)?,
+            Action::Command(Request::Watch { token, read }, _, None) => {
+                return self.watches.read(&mut self.service, &token, read);
+            }
+            Action::Command(Request::CloseWatch { token }, _, None) => {
+                json!(self.watches.close(&mut self.service, &token))
+            }
             Action::Command(Request::Checkpoint {}, local, _) => {
                 if !local {
                     return Err(Error::State("checkpoint requires the local owner"));
@@ -465,6 +505,7 @@ impl Driver {
                     value["queue"] = json!(self.mailbox.backlog());
                     value["writer"] = json!(self.timing);
                     value["snapshots"] = self.views.status();
+                    value["watches"] = self.watches.status(&mut self.service);
                     if let Some(log) = &self.history {
                         value["journal"] = log.status();
                         value["journal"]["pending"] = self
@@ -518,6 +559,7 @@ impl Driver {
             Action::Cancelled(id) => json!(self.service.cancellation_requested(id)),
             Action::RevokeReaders => {
                 self.views.revoke();
+                self.watches.revoke(&mut self.service);
                 Value::Null
             }
             Action::Close if self.service.busy() => {
@@ -564,6 +606,7 @@ impl Driver {
                 return;
             }
             self.views.expire(Instant::now());
+            self.watches.expire(&mut self.service, Instant::now());
             let now = self.now();
             let due = self.service.next_due();
             if minute != Some(now.utc_seconds / 60) || due.is_some_and(|t| t <= now.elapsed_ms) {

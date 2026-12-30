@@ -168,8 +168,7 @@ impl Snapshot {
                 "free_trigger":rt.free_trigger,"free_complete_trigger":rt.free_complete_trigger,
                 "time_free":rt.time_free,"events":events,"meters":meters,"limits":limits,"observation":check}),
             artifacts,
-            service: json!({"running":self.tree.service.running(),"recovering":self.recovering,
-                "halt_causes":self.tree.service.causes()}),
+            service: self.service_state(),
         })
     }
 

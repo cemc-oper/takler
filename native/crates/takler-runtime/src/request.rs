@@ -51,6 +51,28 @@ pub struct Intervention {
 }
 
 #[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WatchRead {
+    Poll {
+        after: Option<String>,
+    },
+    Page {
+        batch: String,
+        start: usize,
+        limit: usize,
+    },
+    Detail {
+        batch: String,
+        path: String,
+        start: usize,
+        limit: usize,
+    },
+    Ack {
+        batch: String,
+    },
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Capabilities {
@@ -95,6 +117,20 @@ pub enum Request {
         limit: usize,
     },
     CloseSnapshot {
+        token: String,
+    },
+    OpenWatch {
+        scope: Option<Handle>,
+        ttl_ms: u64,
+        #[serde(default)]
+        parameters: Vec<String>,
+        max_paths: usize,
+    },
+    Watch {
+        token: String,
+        read: WatchRead,
+    },
+    CloseWatch {
         token: String,
     },
     Load {
@@ -227,6 +263,9 @@ impl Request {
                 | Self::SnapshotPage { .. }
                 | Self::SnapshotDetail { .. }
                 | Self::CloseSnapshot { .. }
+                | Self::OpenWatch { .. }
+                | Self::Watch { .. }
+                | Self::CloseWatch { .. }
         )
     }
 }

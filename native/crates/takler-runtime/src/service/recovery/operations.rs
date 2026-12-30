@@ -421,6 +421,9 @@ impl Service {
         receipt.outcome = Outcome::Confirm { released: true };
         // Restart continues to require a separate, deliberate decision.
         self.missing = None;
+        if let Some(recent) = &mut self.recent {
+            recent.add("/", Some(takler_core::Fields::SERVICE))
+        }
         Ok(receipt.reply(&id, false))
     }
 }

@@ -27,6 +27,7 @@ pub struct Moment {
     pub utc_seconds: u64,
 }
 
+pub(crate) mod changes;
 pub(crate) mod checkpoint;
 pub(crate) mod history;
 mod manual;
@@ -98,6 +99,7 @@ pub struct Service {
     epoch: u64,
     observation: u64,
     checks: Checks,
+    pub(crate) recent: Option<changes::Recent>,
     missing: Option<BTreeMap<String, Channel>>,
     recovery: recovery::Ledger,
 }
@@ -130,6 +132,7 @@ impl Service {
             epoch: 1,
             observation: 0,
             checks: Checks::default(),
+            recent: None,
             missing: None,
             recovery: recovery::Ledger::default(),
         })
@@ -209,6 +212,11 @@ impl Service {
         }
         let batch = self.engine.commit();
         if let Some(ref batch) = batch {
+            if let Some(recent) = &mut self.recent {
+                for change in &batch.changes {
+                    recent.add(&change.path, Some(change.fields));
+                }
+            }
             // The last dependency check belongs to this node's current
             // status and attempt. Never carry it through a suspend/resume
             // pair. A write elsewhere does not recheck this node.
@@ -360,6 +368,11 @@ impl Service {
         self.engine.begin_flows(&paths, force)?;
         if definitions.iter().any(|h| h.run != 0) {
             self.checks.clear_flows(|p| selected.contains(p));
+            if let Some(recent) = &mut self.recent {
+                for path in &paths {
+                    recent.add(path, Some(Fields::STRUCTURE));
+                }
+            }
         }
         // The core has validated every root and the recovery guard. No
         // command or dispatch can intervene before the single publication.
@@ -475,6 +488,9 @@ impl Service {
                 limit,
                 manifest,
             } => return self.recovery_inspect(local, start, limit, manifest),
+            OpenWatch { .. } | Watch { .. } | CloseWatch { .. } => {
+                return Err(Error::State("watch requires the threaded runtime"));
+            }
             OpenSnapshot { .. }
             | SnapshotDetail { .. }
             | SnapshotPage { .. }
@@ -676,6 +692,9 @@ impl Service {
         if !checks.is_empty() {
             self.observation += 1;
             for (path, reason, completion) in checks {
+                if let Some(recent) = &mut self.recent {
+                    recent.add(&path, None)
+                }
                 self.checks.insert(
                     path,
                     Check {

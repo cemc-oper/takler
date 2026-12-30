@@ -97,7 +97,11 @@ impl Service {
                     return Err(Error::State("free_dep requires a queued node"));
                 }
                 self.engine.control(path, action)?;
-                self.checks.remove(path);
+                if self.checks.remove(path)
+                    && let Some(recent) = &mut self.recent
+                {
+                    recent.add(path, None)
+                }
             }
             Control::Requeue | Control::Force { .. } => {
                 let reset = if let Control::Force { status, recursive } = action {
@@ -126,7 +130,11 @@ impl Service {
     pub(super) fn clear_branch(&mut self, path: &str, reset: bool) -> Result<(), Error> {
         let run = self.runs.get_mut(super::owner(path)).unwrap();
         for item in self.engine.subtree(path)? {
-            self.checks.remove(item.path());
+            if self.checks.remove(item.path())
+                && let Some(recent) = &mut self.recent
+            {
+                recent.add(item.path(), None)
+            }
             if reset {
                 run.clear_attempt(item.path());
             } else if item.status() != Status::Complete {
