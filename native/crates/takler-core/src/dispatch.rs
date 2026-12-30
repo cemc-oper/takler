@@ -54,6 +54,15 @@ pub struct Cursor {
     count_root: bool,
 }
 
+/// Position of a yielded flow pass. Even a cursor exhausted on the last
+/// ticket must be resumed once for the host to observe the end of its pass.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlowPosition {
+    generation: u64,
+    next: Option<String>,
+}
+
 #[derive(Debug)]
 pub struct Progress {
     pub visited: usize,
@@ -79,6 +88,55 @@ impl Engine {
     /// Python checks the flow itself before charging the child budget.
     pub fn flow_cursor(&self, flow: &str) -> Result<Cursor, Error> {
         self.make_cursor(Some(flow), false)
+    }
+
+    pub fn flow_position(&self, flow: &str, cursor: &Cursor) -> Result<FlowPosition, Error> {
+        let key = self.key(flow)?;
+        if cursor.instance != self.instance || cursor.root != Some(key) || cursor.count_root {
+            return Err(Error::State("foreign flow cursor"));
+        }
+        let next = cursor
+            .next
+            .map(|key| self.lookup(key).map(|n| n.path().to_owned()))
+            .transpose()?;
+        Ok(FlowPosition {
+            generation: key.generation,
+            next,
+        })
+    }
+
+    pub fn resume_flow(&self, flow: &str, position: FlowPosition) -> Result<Cursor, Error> {
+        let mut cursor = self.flow_cursor(flow)?;
+        let id = self.id(flow)?;
+        let next = position.next.map(|path| self.id(&path)).transpose()?;
+        if self.nodes[id].generation != position.generation
+            || next.is_some_and(|n| self.nodes[n].flow != id)
+        {
+            return Err(Error::State("foreign flow position"));
+        }
+        cursor.next = next.map(|n| self.key_at(n));
+        Ok(cursor)
+    }
+
+    /// Derive a fresh process-local ticket for an existing, bound attempt.
+    /// This does not grant dispatch authority or change its execution state.
+    pub fn bound_ticket(&self, path: &str, attempt: u64) -> Result<Ticket, Error> {
+        let node = self.node(path)?;
+        let execution = node.execution();
+        if !node.kind().is_task()
+            || execution.attempt != Some(attempt)
+            || execution.try_no == 0
+            || execution.details.is_none()
+        {
+            return Err(Error::AttemptMismatch);
+        }
+        Ok(Ticket {
+            instance: self.instance,
+            path: path.into(),
+            generation: node.generation,
+            attempt,
+            try_no: execution.try_no,
+        })
     }
 
     pub fn start_round(&mut self, flow: Option<&str>) -> Result<(), Error> {

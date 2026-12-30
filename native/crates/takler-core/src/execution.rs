@@ -17,7 +17,7 @@ pub struct Execution {
     pub ended: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Report {
     Init { task_id: String },

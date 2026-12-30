@@ -122,6 +122,38 @@ fn cut_is_immutable_even_while_the_owner_settles_the_attempt() {
 }
 
 #[test]
+fn restored_cursor_and_ticket_use_the_new_engine_and_original_attempt() {
+    let mut old = active();
+    old.halt(false);
+    old.commit();
+    let mut cursor = old.flow_cursor("/f").unwrap();
+    assert_eq!(old.visit(&mut cursor, 1).unwrap().visited, 1);
+    let position = old.flow_position("/f", &cursor).unwrap();
+    let original = old.bound_ticket("/f/g/t", 1).unwrap();
+    let mut new = old
+        .pin_checkpoint()
+        .unwrap()
+        .image()
+        .unwrap()
+        .restore()
+        .unwrap();
+    assert_ne!(original, new.bound_ticket("/f/g/t", 1).unwrap());
+    assert!(new.bound_ticket("/f/g/t", 2).is_err());
+    assert!(new.flow_position("/f", &cursor).is_err());
+    assert!(
+        new.resume_flow("/pool", old.flow_position("/f", &cursor).unwrap())
+            .is_err()
+    );
+    let mut after = new.resume_flow("/f", position).unwrap();
+    let step = new.visit(&mut after, 10).unwrap();
+    assert_eq!(step.visited, 2);
+    assert_eq!(step.visited, old.visit(&mut cursor, 10).unwrap().visited);
+    let done = new.flow_position("/f", &after).unwrap();
+    let mut resumed = new.resume_flow("/f", done).unwrap();
+    assert_eq!(new.visit(&mut resumed, 1).unwrap().visited, 0);
+}
+
+#[test]
 fn reconstruction_validates_shape_counters_runtime_and_resource_totals() {
     let image = serde_json::to_value(active().pin_checkpoint().unwrap().image().unwrap()).unwrap();
     for (path, replacement) in [

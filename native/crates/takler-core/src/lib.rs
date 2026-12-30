@@ -11,7 +11,7 @@ mod changes;
 pub use admission::{Decision, decide};
 pub use changes::{Change, ChangeBatch, Fields, FrozenNode, RuntimeVersion, Scheduling};
 mod dispatch;
-pub use dispatch::{Cursor, HostSettlement, Outcome, Progress, Slice, Ticket};
+pub use dispatch::{Cursor, FlowPosition, HostSettlement, Outcome, Progress, Slice, Ticket};
 mod child;
 mod control;
 pub use child::{ChildCredential, ChildIdentity, ChildMessage};
