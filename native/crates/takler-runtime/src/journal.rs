@@ -7,7 +7,7 @@ use nix::unistd::Uid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, Write};
+use std::io::{ErrorKind, Read, Seek, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use takler_core::Error;
@@ -166,7 +166,10 @@ fn file(path: &Path, new: bool) -> Result<File, Error> {
         .mode(0o600)
         .custom_flags(O_NOFOLLOW | O_NONBLOCK)
         .open(path)
-        .map_err(|_| IO)?;
+        .map_err(|error| match error.kind() {
+            ErrorKind::NotFound if !new => Error::State("missing recovery journal file"),
+            _ => IO,
+        })?;
     let meta = f.metadata().map_err(|_| IO)?;
     if !meta.is_file() || !private(&meta) || meta.nlink() != 1 {
         return Err(UNSAFE);

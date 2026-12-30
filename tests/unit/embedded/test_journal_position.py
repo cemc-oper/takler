@@ -12,6 +12,24 @@ def files(directory):
     return {p.name: p.read_bytes() for p in directory.iterdir()}
 
 
+def test_empty_or_unmarked_directory_cannot_replace_the_expected_journal(tmp_path):
+    source, target = tmp_path / "source", tmp_path / "target"
+    for root in (source, target):
+        root.mkdir(mode=0o700)
+    with tk.Server(journal=source) as owner:
+        expected = owner.status()["journal"]
+    original = files(source)
+    for with_copies in (False, True):
+        if with_copies:
+            for name in ("primary", "backup"):
+                shutil.copy2(source / name, target / name)
+        before = files(target)
+        with pytest.raises(RuntimeError, match="missing recovery journal file"):
+            tk.Server(journal=target, recover=True, expected_journal=expected)
+        assert files(target) == before
+        assert files(source) == original
+
+
 def test_refuse_another_owner_or_an_older_position_before_repair(tmp_path):
     directory = tmp_path / "owner"
     other = tmp_path / "other"
