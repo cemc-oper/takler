@@ -175,18 +175,54 @@ async def smoke_recovery(checkpoint):
 
 
 def smoke_embedded():
-    # Verify that the installed Python and native wheels agree on the
-    # grouped commands, including a reference to a later flow.
-    with takler.Server(workers=0, shell_workers=0) as host:
+    @takler.task(type_id="install.echo", version=2)
+    def echo(ctx, value):
+        ctx.meter("step", 1)
+        return value
+
+    ref = takler.TaskRef("install.echo", 2)
+    with takler.Server(workers=1, shell_workers=0, listen="127.0.0.1:0") as host:
         assert host.status()["flows"] == []
-        assert host.capabilities()["limits"]["flows_per_batch"] >= 2
-        outer, inner = takler.Flow("outer"), takler.Flow("inner")
-        seed = outer.noop("seed")
-        step = inner.noop("step", after=seed)
-        outer.noop("done", after=step)
-        handles = host.load_many([outer, inner])
-        for run in host.begin_many(handles):
-            run.wait(5).raise_for_status()
+        host.register(echo)
+        with host.connect() as client:
+            info = client.capabilities(ref)
+            assert info["embedded_api"] == 2
+            assert info["limits"]["flows_per_batch"] >= 2
+            assert info["tasks"][ref.key] == "python"
+            outer, inner = takler.Flow("outer"), takler.Flow("inner")
+            seed = outer.noop("seed").initially_suspended()
+            step = inner.task("step", ref, after=seed, value=42).meter("step")
+            outer.noop("done", after=step)
+            first, second = client.begin_many(client.load_many([outer, inner]))
+
+        with host.connect() as client, client.watch(second.handle) as reader:
+            initial = reader.poll()
+            assert initial.initial
+            installed = {row["path"]: row for row in initial}
+            assert installed[step.path]["state"] == "queued"
+            initial.ack()
+            client.resume(seed, expected=first.handle)
+            client.attach(first.handle).wait(5).raise_for_status()
+            result = client.attach(second.handle).wait(5)
+            result.raise_for_status()
+            assert result.outputs == {step.path: 42}
+            client.halt()
+            update = reader.poll()
+            assert update is not None and not update.initial
+            installed.update((row["path"], row) for row in update)
+            update.ack()
+            with (
+                client.snapshot(second.handle) as view,
+                client.export(second.handle) as export,
+            ):
+                assert installed == {row["path"]: row for row in view}
+                assert installed[step.path]["state"] == "complete"
+                assert export.stamp == view.stamp
+                data = "".join(part["data"] for part in export.chunks())
+                header, *rows = map(json.loads, data.splitlines())
+                assert header["stamp"] == view.stamp
+                assert rows == [view.detail(row["path"]) for row in view]
+            assert client.status()["snapshots"]["pinned"] == 0
 
 
 def check(variant, checkpoint):
