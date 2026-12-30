@@ -154,6 +154,38 @@
 ``load`` 不会自动开始，``begin`` 返回本轮句柄。关闭客户端连接不会停止服务。
 在空服务终端按 Ctrl+C 停止继续派发，等待已接手的任务结束后退出。
 
+成组装载与启动相互引用的 Flow
+------------------------------
+
+假设 ``/products`` 要等 ``/cycle/ready`` 完成，而 ``/cycle/finish`` 又要等两个产品
+生成。任务可以依次执行，但逐个装载 Flow 时总有一条引用找不到目标。
+用 ``load_many`` 把整组新定义交给服务，再用 ``begin_many`` 启动。
+以下示例用一个共享名额限制同时处理的产品数。直接运行时无需监听端口。
+加 ``--empty`` 时，先启动空服务并注册 Python 任务，再从回环客户端装入同一组定义。
+
+.. code-block:: bash
+
+   uv run --locked --all-groups python doc/examples/embedded/flow_batch.py
+   uv run --locked --all-groups python doc/examples/embedded/flow_batch.py --empty
+
+.. literalinclude:: ../../examples/embedded/flow_batch.py
+   :language: python
+
+* 两个操作各自校验整组并发布一次，返回值为按输入顺序排列的元组。
+  ``load_many`` 只接受新定义。名称冲突、实现缺失或依赖引用出错时，
+  本次新增的 Flow 一个也不会装入。已安装的稳定实现仍保留在服务中。
+  装载成功后可以先检查状态，或单独启动部分 Flow。
+* ``begin_many`` 接收当前定义或运行句柄。所有选中项共用 ``delay`` 秒的延迟。
+  任一句柄过期、重复或仍有未结束的尝试时，整组启动都会被拒绝，已装入的定义仍在。
+  重启已开始的 Flow 时传当前的 ``run.handle`` 并设置 ``force=True``。
+  手动暂停继续生效。传入顺序不改变任务依赖、资源限制或轮转顺序。
+* 启动后各个 ``Run`` 独立。一个 Flow 失败时，等待它成功的其他 Flow 可能一直排队。
+  为等待设置超时，逐个核对结果，再决定是否取消相关运行。取消不会撤销已执行的作业。
+  连接中断时先用 ``status()`` 核对当前句柄，通过 ``attach`` 继续观察，避免重复提交。
+* 每批 1 至 1,024 个 Flow，单条管理请求编码后最多 32 MiB。
+  ``api.capabilities()["limits"]["flows_per_batch"]`` 可查询批量上限。
+  缺少这个字段时，请确认 Python 包与原生库都来自支持成组操作的同一次构建。
+
 分页查看一个固定版本
 --------------------
 

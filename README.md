@@ -60,6 +60,11 @@ uv run --locked --all-groups takler-server --empty
 See the [Python API guide](doc/source/guide/embedded.rst) for registration,
 job reports, cancellation and the current limits of this service.
 
+For flows that reference each other, use `server.load_many(flows)` followed
+by `server.begin_many(handles)`. The [two-flow example](doc/examples/embedded/flow_batch.py)
+shares a resource limit and waits for both runs. Add `--empty` to try the
+same calls from a loopback client.
+
 ## Choose a wheel installation
 
 | Install | Use |

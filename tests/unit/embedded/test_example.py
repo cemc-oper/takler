@@ -19,6 +19,13 @@ import pytest
             ],
         ),
         ("process_flow.py", ["2666664666667000000"]),
+        (
+            "flow_batch.py",
+            [
+                "/products/h06 2026-01-01T06:00:00+00:00",
+                "/products/h12 2026-01-01T12:00:00+00:00",
+            ],
+        ),
     ],
 )
 @pytest.mark.parametrize("options", [[], ["--empty"]])
