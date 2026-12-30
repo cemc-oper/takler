@@ -1,11 +1,15 @@
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use takler_core::JobPassword;
 use takler_runtime::{Channel, Implementation, Listener, Runtime};
 
 fn connect(address: SocketAddr, role: u8, secret: &str, message: Value) -> Value {
+    read(send(address, role, secret, message))
+}
+
+fn send(address: SocketAddr, role: u8, secret: &str, message: Value) -> TcpStream {
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(1)).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(4)))
@@ -17,6 +21,10 @@ fn connect(address: SocketAddr, role: u8, secret: &str, message: Value) -> Value
     bytes.extend((data.len() as u32).to_be_bytes());
     bytes.extend(data);
     stream.write_all(&bytes).unwrap();
+    stream
+}
+
+fn read(mut stream: TcpStream) -> Value {
     let mut prefix = [0; 4];
     stream.read_exact(&mut prefix).unwrap();
     let mut reply = vec![0; u32::from_be_bytes(prefix) as usize];
@@ -182,6 +190,81 @@ fn view_keys_cannot_act_as_managers_or_change_their_flow_scope() {
         control(json!({"op":"status"}))["value"]["snapshots"]["active"],
         0
     );
+    runtime.close().unwrap();
+}
+
+#[test]
+fn parked_waits_leave_room_for_an_earlier_deadline_reports_control_and_revocation() {
+    let runtime = Runtime::start(1, 0).unwrap();
+    let client = runtime.endpoint();
+    client
+        .register(
+            Implementation {
+                type_id: "tasks.worker".into(),
+                version: 1,
+            },
+            Channel::Python,
+            false,
+        )
+        .unwrap();
+    let key = "1".repeat(64);
+    let listener = Listener::bind(
+        client.clone(),
+        "127.0.0.1:0".parse().unwrap(),
+        JobPassword::new(key.clone()),
+    )
+    .unwrap();
+    let address = listener.address();
+    let control = |data| connect(address, b'M', &key, data);
+    let flow = control(doc());
+    control(json!({"op":"begin","definition":flow["value"]}));
+    let job = client
+        .take(Channel::Python, Duration::from_secs(2))
+        .unwrap()
+        .unwrap();
+    // Keep UTC ticks out of the exact waiter count. Reports still apply.
+    let epoch = control(json!({"op":"halt"}))["epoch"].as_u64().unwrap();
+    let park = |epoch: u64, count: u64| {
+        let streams: Vec<_> = (0..count)
+            .map(|_| send(address, b'W', &key, json!({"epoch":epoch,"timeout_ms":250})))
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let status = control(json!({"op":"status"}));
+            assert_eq!(status["epoch"], epoch);
+            if status["value"]["queue"]["waiters"] == count {
+                break;
+            }
+            assert!(Instant::now() < deadline, "waits must coexist with status");
+            std::thread::yield_now();
+        }
+        streams
+    };
+    let waiting = park(epoch, 16);
+    assert_eq!(control(json!({"op":"ping"}))["epoch"], epoch);
+    let immediate = connect(address, b'W', &key, json!({"epoch":epoch,"timeout_ms":1}));
+    assert_eq!(immediate["epoch"], epoch);
+    let response = connect(
+        address,
+        b'C',
+        job.grant.password.expose(),
+        json!({
+            "attempt":job.notice.attempt,"progress":{"kind":"complete","result":true}
+        }),
+    );
+    let after = response["epoch"].as_u64().unwrap();
+    assert!(after > epoch);
+    for socket in waiting {
+        assert_eq!(read(socket)["epoch"], after);
+    }
+    let before_rotation = park(after, 8);
+    listener
+        .rotate_token(JobPassword::new("2".repeat(64)))
+        .unwrap();
+    for socket in before_rotation {
+        assert_eq!(read(socket)["error"], "access denied");
+    }
+    drop(listener);
     runtime.close().unwrap();
 }
 

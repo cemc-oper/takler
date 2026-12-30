@@ -11,6 +11,7 @@ use crate::{
     Request, Service, Work,
 };
 use crate::{journal::Journal, service::history::Change};
+pub(crate) use mailbox::WaitPermit;
 use mailbox::{BUSY, CLOSED, Mailbox, Permit};
 use serde::Serialize;
 use serde_json::{Value, json};
