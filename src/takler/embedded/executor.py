@@ -7,6 +7,7 @@ import inspect
 import json
 import logging
 from threading import Lock, Thread, current_thread
+from types import MappingProxyType
 
 from .definition import Binding, encode, validate_data
 
@@ -28,6 +29,7 @@ class TaskContext:
         "attempt_id",
         "generation",
         "try_no",
+        "repeats",
     )
 
     def __init__(self, host, grant):
@@ -38,6 +40,7 @@ class TaskContext:
         self.attempt_id = grant["attempt_id"]
         self.generation = grant["generation"]
         self.try_no = grant["try_no"]
+        self.repeats = MappingProxyType(grant["repeats"])
 
     def log(self, message: str):
         _logger.info("%s (%s) %s", self.path, self.try_no, message)

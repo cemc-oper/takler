@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
+from datetime import date
 from functools import partial
 import inspect
 import json
@@ -172,11 +173,39 @@ class Node:
             self._spec.pop("initially_suspended", None)
         return self
 
+    def repeat_date(self, name: str, start: str, end: str, *, step: int = 1) -> Self:
+        """Run this branch for each date from start to end in YYYYMMDD format."""
+        if "repeat" in self._spec:
+            raise ValueError("a node supports one repeat")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]{1,128}", name):
+            raise ValueError("invalid repeat name")
+        for value in start, end:
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9]{8}", value):
+                raise ValueError("expected YYYYMMDD")
+            date.fromisoformat(value)
+        if start > end or type(step) is not int or not 0 < step < 2**64:
+            raise ValueError("invalid repeat range or step")
+        self._spec["repeat"] = {
+            "type_id": "takler.repeat.date",
+            "name": name,
+            "start_date": start,
+            "end_date": end,
+            "step": step,
+        }
+        return self
+
+    def complete_when(self, expression: str) -> Self:
+        """Finish this branch without starting more work once it is idle."""
+        return self._condition("complete_trigger", expression)
+
     def when(self, expression: str):
+        return self._condition("trigger", expression)
+
+    def _condition(self, field, expression):
         if not isinstance(expression, str) or not expression.strip():
             raise ValueError("empty trigger")
-        previous = self._spec.get("trigger")
-        self._spec["trigger"] = (
+        previous = self._spec.get(field)
+        self._spec[field] = (
             f"({previous}) and ({expression})" if previous else expression
         )
         return self

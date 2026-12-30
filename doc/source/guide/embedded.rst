@@ -276,6 +276,37 @@
   需显式传 ``recursive=True``。强制排队保留尝试次数、事件与进度。
   设置完成不执行任务，也不生成输出。设置或清除事件用 ``event``。
 
+按日期重复与自动完成
+--------------------
+
+在任务、组或 Flow 上设置 ``repeat_date("DAY", "20280228", "20280301")``，
+进入每一轮时 ``DAY`` 是八位日期整数。两端都包含，默认每天推进一次，
+``step=2`` 表示每两天一次。日期用来枚举业务输入。实际调度仍由 ``at``
+指定的 UTC 分钟控制，进入下一轮会清除旧的时间放行标记。
+
+.. code-block:: python
+
+   import takler as tk
+
+   @tk.task
+   def calculate(ctx):
+       return ctx.repeats["DAY"]
+
+   flow = tk.Flow("archive")
+   days = flow.group("days").repeat_date("DAY", "20280228", "20280301")
+   item = days.task("work", calculate).complete_when("/archive/days:DAY == 20280229")
+   result = tk.run(flow, timeout=10)
+   result.raise_for_status()
+   assert result.outputs[item.path] == 20280301
+
+* 条件表达式用日期的声明路径。Python 任务从 ``ctx.repeats`` 读取许可中的只读日期，
+  Shell 作业从 ``TAKLER_REPEATS`` 读取 JSON 对象。嵌套同名取最近的声明。
+  外层自动推进保留内层已经走到的日期。手工重排会将子树的日期都重置为起点。
+* ``complete_when`` 成立时跳过未执行的部分。已获许可的任务继续运行，
+  组等它们结束后再结算。带有日期重复或父级自动完成的 Shell 作业，
+  若子作业先回报终态，需等本机提交命令退出才归还业务名额并推进子树。
+  被跳过的任务没有新尝试。重复分支只返回最后一轮的输出。
+
 分页查看一个固定版本
 --------------------
 
