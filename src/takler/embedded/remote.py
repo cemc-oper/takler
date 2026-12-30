@@ -15,6 +15,7 @@ from time import monotonic
 from .client import Client
 from .definition import encode
 from .snapshot import Snapshot
+from .watch import Watch
 
 _MAX_FRAME = 32 * 1024 * 1024
 _DEADLINE = 4.0
@@ -132,6 +133,17 @@ def connect(
         raise ValueError("provide exactly one of token and token_file")
     key = read_token(token_file) if token_file is not None else _key(token)
     return Remote(address, key)
+
+
+def read_watch(address: str, *, token: str, after: str | None = None) -> Watch:
+    """Reconnect to one authorized stream using its last installed cursor."""
+    target = _target(address)
+    _key(token)
+
+    def read(key, request):
+        return exchange(target, b"R", _key(key), request)["value"]
+
+    return Watch(token, read, after=after)
 
 
 def read_snapshot(address: str, *, token: str) -> Snapshot:

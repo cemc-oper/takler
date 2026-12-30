@@ -11,6 +11,7 @@ from time import monotonic
 
 from .definition import Flow, Node, TaskRef, validate_parameter
 from .snapshot import Snapshot
+from .watch import Watch
 
 _FINISHED = frozenset({"complete", "cancelled", "failed", "replaced"})
 _FLOW_BATCH_LIMIT = 1024
@@ -321,6 +322,42 @@ class Client:
             )
 
         return Snapshot(lease["token"], lease["stamp"], read, release, detail=detail)
+
+    def watch(
+        self,
+        scope: Handle | None = None,
+        *,
+        ttl: float = 300,
+        parameters: Iterable[str] = (),
+        max_paths: int = 32768,
+    ) -> Watch:
+        """Issue a single-reader change feed with a pinned initial version."""
+        if scope is not None and not isinstance(scope, Handle):
+            raise TypeError("expected a current definition or run handle")
+        if (
+            type(ttl) not in (int, float)
+            or not 0 < ttl <= 3600
+            or type(max_paths) is not int
+            or not 1 <= max_paths <= 32768
+        ):
+            raise ValueError(
+                "expected a lifetime up to 3600 seconds and 1 to 32768 changed paths"
+            )
+        lease = self._command(
+            "open_watch",
+            scope=scope.document() if scope else None,
+            ttl_ms=math.ceil(ttl * 1000),
+            parameters=_parameters(parameters),
+            max_paths=max_paths,
+        )
+
+        def read(token, request):
+            return self._command("watch", token=token, read=request)
+
+        def release(token):
+            self._command("close_watch", token=token)
+
+        return Watch(lease["token"], read, release)
 
     def suspend(self, node: str | Node, *, expected: Handle | None = None):
         self._command("suspend", **_target(node, expected))

@@ -22,6 +22,7 @@ import pytest
         ("paused.py", ["Checks complete, publication paused", "published 06"]),
         ("receipts.py", ["forecast/20260101/06  2 attempts  1 delivery"]),
         ("recovery.py", ["{'published': True}"]),
+        ("watch.py", ["queued", "complete"]),
         (
             "flow_batch.py",
             [
