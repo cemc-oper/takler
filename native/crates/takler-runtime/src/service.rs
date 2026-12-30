@@ -287,7 +287,9 @@ impl Service {
                 handle: handle.clone(),
                 local,
                 cancelled: false,
-                suspended: false,
+                // This is the manual flag. A delay may independently hold the
+                // root suspended until its deadline.
+                suspended: root.suspended(),
                 due: None,
                 outputs: BTreeMap::new(),
                 output_bytes: 0,

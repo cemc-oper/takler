@@ -37,6 +37,8 @@ pub(super) struct WireSpec {
     #[serde(default, deserialize_with = "present")]
     default_node_status: Option<Status>,
     #[serde(default, deserialize_with = "present")]
+    initially_suspended: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
     trigger: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     complete_trigger: Option<Option<String>>,
@@ -61,6 +63,7 @@ impl TryFrom<WireSpec> for Spec {
             if w.children.is_some()
                 || w.type_data.is_some()
                 || w.default_node_status.is_some()
+                || w.initially_suspended.is_some()
                 || w.trigger.is_some()
                 || w.complete_trigger.is_some()
                 || w.repeat.is_some()
@@ -87,6 +90,7 @@ impl TryFrom<WireSpec> for Spec {
             flows: w.flows.unwrap_or_default(),
             children: w.children.unwrap_or_default(),
             default_node_status: w.default_node_status.unwrap_or(Status::Queued),
+            initially_suspended: w.initially_suspended.unwrap_or(false),
             trigger: w.trigger.flatten(),
             complete_trigger: w.complete_trigger.flatten(),
             repeat: w.repeat.flatten(),

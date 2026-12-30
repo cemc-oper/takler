@@ -14,6 +14,42 @@ fn base() -> Engine {
 }
 
 #[test]
+fn suspension_is_a_strict_node_attribute_not_a_bunch_default() {
+    for value in [json!(null), json!(1), json!("false"), json!([])] {
+        let doc = json!({"name":"x","type_id":"takler.task","initially_suspended":value});
+        assert!(serde_json::from_value::<Spec>(doc).is_err());
+    }
+    for value in [true, false] {
+        let doc = json!({"name":"","type_id":"takler.bunch","initially_suspended":value});
+        assert!(serde_json::from_value::<Spec>(doc).is_err());
+    }
+}
+
+#[test]
+fn the_initial_flag_applies_to_new_nodes_but_does_not_undo_a_resume() {
+    let mut e = base();
+    let fresh = spec(
+        json!({"name":"gated","type_id":"takler.flow","initially_suspended":true,
+        "children":[{"name":"step","type_id":"takler.task","initially_suspended":false}]}),
+    );
+    e.load(fresh).unwrap();
+    assert!(e.node("/gated").unwrap().suspended());
+    assert!(!e.node("/gated/step").unwrap().suspended());
+    e.begin_flow("/gated").unwrap();
+    assert!(e.scan().unwrap().is_empty());
+    e.control("/gated", takler_core::Control::Resume).unwrap();
+    e.requeue("/gated").unwrap();
+    e.begin_flows(&["/gated"], true).unwrap();
+    e.delete_flow("/base").unwrap();
+    assert!(!e.node("/gated").unwrap().suspended());
+    let exported = e.definition("/gated").unwrap();
+    assert!(exported.initially_suspended);
+    e.attach(exported).unwrap();
+    assert!(e.node("/gated").unwrap().suspended());
+    assert!(!e.begun("/gated").unwrap());
+}
+
+#[test]
 fn failed_append_leaves_no_index_or_holder_changes() {
     let mut e = base();
     e.begin().unwrap();

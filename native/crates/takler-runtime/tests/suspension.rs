@@ -66,6 +66,69 @@ fn occupancy(s: &mut Service, count: u64) {
 const TARGETS: [&str; 3] = ["/f", "/f/g", "/f/g/job"];
 
 #[test]
+fn initial_suspension_is_visible_before_begin_and_prevents_the_first_reservation() {
+    for channel in [Channel::Python, Channel::Shell] {
+        for (depth, path) in TARGETS.into_iter().enumerate() {
+            let (mut s, mut doc) = tree(channel);
+            let mut target = &mut doc["flow"];
+            for _ in 0..depth {
+                target = &mut target["children"][0];
+            }
+            target["initially_suspended"] = json!(true);
+            let defs = request(&mut s, json!({"op":"load_many","documents":[doc]}));
+            let before = request(&mut s, json!({"op":"status"}));
+            assert_eq!(before["flows"][0]["state"], "loaded");
+            assert_eq!(inspect(&mut s, path)["suspended"], true);
+            request(&mut s, json!({"op":"begin_many","definitions":defs}));
+            assert!(schedule(&mut s).is_empty());
+            occupancy(&mut s, 0);
+            assert_eq!(inspect(&mut s, "/f/g/job")["execution"]["try_no"], 0);
+            let expected = if depth == 0 { "paused" } else { "running" };
+            assert_eq!(
+                request(&mut s, json!({"op":"status"}))["flows"][0]["state"],
+                expected
+            );
+            request(&mut s, json!({"op":"resume","path":path}));
+            let notices = schedule(&mut s);
+            assert_eq!(notices.len(), 1);
+            assert_eq!(notices[0].channel, channel);
+            occupancy(&mut s, 1);
+            assert!(s.launch(notices[0]).unwrap().is_some());
+        }
+    }
+}
+
+#[test]
+fn a_delay_neither_erases_nor_shortens_a_manual_hold() {
+    for resume_early in [false, true] {
+        let (mut s, mut doc) = tree(Channel::Python);
+        doc["flow"]["initially_suspended"] = json!(true);
+        let def = request(&mut s, json!({"op":"load","document":doc}));
+        request(&mut s, json!({"op":"begin","definition":def,"delay_ms":5}));
+        if resume_early {
+            request(&mut s, json!({"op":"resume","path":"/f"}));
+        }
+        request(&mut s, json!({"op":"halt"}));
+        request(&mut s, json!({"op":"restart"}));
+        assert_eq!(s.next_due(), Some(5));
+        assert!(schedule(&mut s).is_empty());
+        assert_eq!(inspect(&mut s, "/f")["suspended"], true);
+        s.tick(Moment {
+            elapsed_ms: 5,
+            utc_seconds: 0,
+        })
+        .unwrap();
+        assert_eq!(inspect(&mut s, "/f")["suspended"], !resume_early);
+        if !resume_early {
+            assert!(schedule(&mut s).is_empty());
+            occupancy(&mut s, 0);
+            request(&mut s, json!({"op":"resume","path":"/f"}));
+        }
+        assert_eq!(schedule(&mut s).len(), 1);
+    }
+}
+
+#[test]
 fn halted_setup_prevents_even_the_first_reservation() {
     for channel in [Channel::Python, Channel::Shell] {
         for path in TARGETS {

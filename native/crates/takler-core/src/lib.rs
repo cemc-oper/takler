@@ -396,7 +396,7 @@ impl Engine {
                 execution: Execution::default(),
                 task_generation: None,
                 complete_triggered: false,
-                suspended: false,
+                suspended: spec.initially_suspended,
                 free_trigger: false,
                 free_complete_trigger: false,
                 flow_state: (spec.type_id == Kind::Flow).then(Box::default),

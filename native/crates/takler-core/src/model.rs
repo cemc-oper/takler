@@ -68,6 +68,9 @@ pub struct Spec {
     pub children: Vec<Spec>,
     pub user_parameters: Vec<Parameter>,
     pub default_node_status: Status,
+    /// Seed the local flag when installing a new node. Requeue and Begin
+    /// preserve any subsequent changes to the runtime flag.
+    pub initially_suspended: bool,
     pub trigger: Option<String>,
     pub complete_trigger: Option<String>,
     pub repeat: Option<crate::calendar::RepeatSpec>,
@@ -126,7 +129,8 @@ impl Spec {
     }
 
     pub(crate) fn has_attributes(&self) -> bool {
-        self.repeat.is_some()
+        self.initially_suspended
+            || self.repeat.is_some()
             || !self.times.is_empty()
             || self.trigger.is_some()
             || self.complete_trigger.is_some()
