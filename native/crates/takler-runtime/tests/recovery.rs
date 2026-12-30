@@ -191,3 +191,101 @@ fn a_reported_terminal_result_survives_the_loss_of_its_command() {
     assert_eq!(result["state"], "complete");
     assert_eq!(result["outputs"]["/f/a"], true);
 }
+
+fn inspect(s: &mut Service) -> Value {
+    request(
+        s,
+        json!({"op":"recovery_inspect","start":0,"limit":64}),
+        true,
+    )
+    .unwrap()
+}
+
+fn change(review: &Value, id: &str, decision: Value) -> Value {
+    json!({"op":"recovery_apply","change":{"operation":id,"manifest":review["manifest"],"decision":decision}})
+}
+
+#[test]
+fn loss_of_a_reply_or_owner_does_not_repeat_an_operator_decision() {
+    let (mut s, run, n) = ready(Channel::Python);
+    let work = s.launch(n).unwrap().unwrap();
+    s.protect_recovery().unwrap();
+    let old = inspect(&mut s);
+    register(&mut s, Channel::Python, 3).unwrap();
+    let review = inspect(&mut s);
+    let decision = json!({"kind":"resolve","target":review["items"][0]["target"],
+        "evidence":"private evidence","outcome":{"kind":"complete","result":17}});
+    let resolve = change(&review, "investigate", decision.clone());
+    let op = json!({"op":"recovery_operation","operation":"investigate"});
+    assert!(request(&mut s, op.clone(), true).unwrap().is_null());
+    for bad in ["path", "task_id", "attempt_id"] {
+        let mut forged = resolve.clone();
+        forged["change"]["decision"]["target"][bad] = json!("unrelated");
+        assert!(request(&mut s, forged, true).is_err());
+    }
+    for id in ["", "~reserve", "/test"] {
+        assert!(request(&mut s, change(&review, id, decision.clone()), true).is_err());
+    }
+    assert!(request(&mut s, change(&old, "investigate", decision.clone()), true).is_err());
+    assert!(
+        request(
+            &mut s,
+            change(&review, "ack", json!({"kind":"confirm"})),
+            true
+        )
+        .is_err()
+    );
+    assert!(request(&mut s, resolve.clone(), false).is_err());
+    assert_eq!(inspect(&mut s), review);
+    let receipt = request(&mut s, resolve.clone(), true).unwrap();
+    assert_eq!(receipt["fresh"], true);
+    assert!(!receipt.to_string().contains("private evidence"));
+    assert!(!receipt.to_string().contains(work.grant.password.expose()));
+    assert!(request(&mut s, resolve.clone(), false).is_err());
+    assert!(request(&mut s, op.clone(), false).is_err());
+    let again = request(&mut s, resolve.clone(), true).unwrap();
+    assert_eq!(again["fresh"], false);
+    assert_eq!(again, request(&mut s, op.clone(), true).unwrap());
+    let mut different = resolve.clone();
+    different["change"]["decision"]["evidence"] = json!("changed");
+    assert!(request(&mut s, different, true).is_err());
+    assert!(
+        s.progress(
+            n.attempt,
+            &work.grant.password,
+            Progress::Abort {
+                reason: "late".into()
+            }
+        )
+        .is_err()
+    );
+    let actual = request(&mut s, json!({"op":"result","run":run}), true).unwrap();
+    assert_eq!(actual["outputs"]["/f/a"], 17);
+    let confirm = change(&inspect(&mut s), "ack", json!({"kind":"confirm"}));
+    assert_eq!(
+        request(&mut s, confirm.clone(), true).unwrap()["released"],
+        false
+    );
+    assert!(request(&mut s, json!({"op":"finish_recovery"}), true).is_err());
+    assert!(request(&mut s, json!({"op":"restart"}), true).is_err());
+    s.protect_recovery().unwrap();
+    register(&mut s, Channel::Python, 3).unwrap();
+    assert_eq!(request(&mut s, resolve, true).unwrap(), again);
+    assert_eq!(request(&mut s, confirm, true).unwrap()["fresh"], false);
+    assert!(
+        request(
+            &mut s,
+            json!({"op":"finish_recovery","confirmation":"ack"}),
+            true
+        )
+        .is_err()
+    );
+    let fresh = change(&inspect(&mut s), "new", json!({"kind":"confirm"}));
+    request(&mut s, fresh, true).unwrap();
+    let finish = json!({"op":"finish_recovery","confirmation":"new"});
+    assert_eq!(request(&mut s, finish, true).unwrap()["released"], true);
+    let status = request(&mut s, json!({"op":"status"}), true).unwrap();
+    assert_eq!(status["running"], false);
+    assert_eq!(status["recovering"], false);
+    assert_eq!(request(&mut s, op, true).unwrap(), again);
+}

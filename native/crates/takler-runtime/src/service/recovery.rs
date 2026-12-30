@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use takler_core::{Error, Kind};
 
 mod inventory;
-pub(super) use inventory::Ledger;
+mod operations;
+pub(super) use operations::Ledger;
 
 impl Service {
     pub(crate) fn may_park(&self) -> bool {
@@ -86,10 +87,7 @@ impl Service {
         self.publish(false, true)
     }
 
-    pub(super) fn finish_recovery(&mut self, local: bool) -> Result<(), Error> {
-        if !local {
-            return Err(Error::State("recovery requires the local owner"));
-        }
+    fn can_confirm(&self) -> Result<(), Error> {
         let missing = self
             .missing
             .as_ref()
@@ -100,8 +98,6 @@ impl Service {
         if self.busy() {
             return Err(Error::State("outstanding attempt"));
         }
-        self.missing = None;
-        // Keep the manual halt. Restart is a separate, explicit operation.
         Ok(())
     }
 }

@@ -16,6 +16,35 @@ pub struct Handle {
     pub run: u64,
 }
 
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    pub run: Handle,
+    pub path: String,
+    pub attempt: u64,
+    pub attempt_id: String,
+    pub task_id: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Decision {
+    Resolve {
+        target: Box<Target>,
+        evidence: String,
+        outcome: Progress,
+    },
+    Confirm {},
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Intervention {
+    pub operation: String,
+    pub manifest: String,
+    pub decision: Decision,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
@@ -134,7 +163,15 @@ pub enum Request {
         limit: usize,
         manifest: Option<String>,
     },
-    FinishRecovery {},
+    RecoveryOperation {
+        operation: String,
+    },
+    RecoveryApply {
+        change: Box<Intervention>,
+    },
+    FinishRecovery {
+        confirmation: Option<String>,
+    },
 }
 
 impl Request {
@@ -157,6 +194,7 @@ impl Request {
             self,
             Self::Capabilities { .. }
                 | Self::RecoveryCapabilities {}
+                | Self::RecoveryOperation { .. }
                 | Self::RecoveryInspect { .. }
                 | Self::Status {}
                 | Self::Inspect { .. }

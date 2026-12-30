@@ -2,30 +2,14 @@
 //! All fields that can change the decision belong in the manifest. Idle
 //! clock polls and the elapsed time of a reader must not invalidate it.
 use super::Service;
+use super::operations::MAX_RECORDS;
 use crate::service::owner;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use takler_core::Error;
 
 const PAGE: usize = 64;
 pub(super) const STALE: Error = Error::State("stale recovery manifest");
-
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::service) struct Ledger {
-    session: u64,
-}
-
-impl Ledger {
-    pub(super) fn next_session(&mut self) -> Result<(), Error> {
-        self.session = self
-            .session
-            .checked_add(1)
-            .ok_or(Error::State("recovery sessions exhausted"))?;
-        Ok(())
-    }
-}
 
 pub(super) fn require_owner(local: bool) -> Result<(), Error> {
     if local {
@@ -43,7 +27,7 @@ impl Service {
     pub(in crate::service) fn recovery_capabilities(&self, local: bool) -> Result<Value, Error> {
         require_owner(local)?;
         Ok(
-            json!({"page_size": PAGE, "recovering":self.missing.is_some(),
+            json!({"page_size": PAGE, "operation_limit":MAX_RECORDS,"operations": self.recovery.len(), "resolve":true, "confirm":true, "recovering":self.missing.is_some(),
             "session":self.missing.as_ref().map(|_| self.session())}),
         )
     }
@@ -119,7 +103,7 @@ impl Service {
         let end = start + items.len();
         Ok(
             json!({"session":self.session(),"manifest":manifest, "pending":pending,
-            "missing":missing.len(), "total":total,"items":items,"next":(end<total).then_some(end)}),
+            "missing":missing.len(),"confirmation":self.recovery.confirmed, "total":total,"items":items,"next":(end<total).then_some(end)}),
         )
     }
 }

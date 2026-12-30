@@ -198,6 +198,7 @@ impl Image {
         service.metrics = owner_data.metrics;
         service.missing = owner_data.missing;
         service.recovery = owner_data.recovery;
+        service.check_recovery_ledger()?;
         if service.missing.is_some() && service.engine.service().running() {
             return Err(INVALID);
         }

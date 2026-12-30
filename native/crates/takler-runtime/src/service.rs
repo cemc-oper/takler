@@ -446,7 +446,9 @@ impl Service {
                     | Reconcile { .. }
                     | RecoveryCapabilities {}
                     | RecoveryInspect { .. }
-                    | FinishRecovery {}
+                    | RecoveryOperation { .. }
+                    | RecoveryApply { .. }
+                    | FinishRecovery { .. }
             )
         {
             return Err(Error::State("recovery pending"));
@@ -476,10 +478,9 @@ impl Service {
             RunTask { .. } => {
                 return Err(Error::State("run_task requires a dispatch receiver"));
             }
-            FinishRecovery {} => {
-                self.finish_recovery(local)?;
-                Value::Null
-            }
+            RecoveryOperation { operation } => return self.recovery_operation(local, &operation),
+            RecoveryApply { change } => return self.recovery_apply(local, *change, now),
+            FinishRecovery { confirmation } => self.finish_recovery(local, confirmation, now)?,
             Capabilities { tasks } => return self.capabilities(&tasks),
             Status {} => return self.status(),
             Inspect { path } => return self.inspect(&path),
@@ -532,28 +533,8 @@ impl Service {
                 if !local {
                     return Err(Error::State("reconciliation requires the local owner"));
                 }
-                if evidence.trim().is_empty()
-                    || evidence.len() > 4096
-                    || !matches!(outcome, Progress::Abort { .. } | Progress::Complete { .. })
-                {
-                    return Err(Error::State("expected evidence and a terminal outcome"));
-                }
-                self.validate(&run)?;
-                let grant = self.attempts.unresolved(attempt, &attempt_id)?;
-                let path = grant.ticket.path.clone();
-                if owner(&path) != run.path {
-                    return Err(Error::AttemptMismatch);
-                }
-                let password = grant.password.clone();
-                self.progress(attempt, &password, outcome)?;
-                if self.engine.node(&path)?.execution().attempt == Some(attempt) {
-                    self.runs
-                        .get_mut(&run.path)
-                        .unwrap()
-                        .reconciled
-                        .insert(path, (attempt_id, evidence));
-                }
-                return Ok(Value::Null);
+                let target = self.target(run, attempt, attempt_id)?;
+                return self.reconcile(target, evidence, outcome, now);
             }
             Suspend { path, .. } => {
                 self.suspend(&path, true)?;
