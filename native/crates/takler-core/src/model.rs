@@ -12,7 +12,7 @@ pub enum Status {
     Aborted,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     #[serde(rename = "takler.bunch")]
     Bunch,

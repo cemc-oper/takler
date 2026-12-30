@@ -15,6 +15,7 @@ pub use dispatch::{Cursor, HostSettlement, Outcome, Progress, Slice, Ticket};
 mod child;
 mod control;
 pub use child::{ChildCredential, ChildIdentity, ChildMessage};
+pub mod checkpoint;
 mod execution;
 mod local;
 pub mod recovery;
@@ -281,6 +282,14 @@ impl Engine {
     /// The trusted builder may have deeper nesting than the public JSON
     /// schema. A flat preorder import avoids interpreter and parser recursion.
     pub fn append_preorder(&mut self, rows: Vec<(Option<usize>, Spec)>) -> Result<(), Error> {
+        self.install_preorder(rows, true)
+    }
+
+    fn install_preorder(
+        &mut self,
+        rows: Vec<(Option<usize>, Spec)>,
+        local: bool,
+    ) -> Result<(), Error> {
         self.require_control()?;
         if !self.nodes.is_empty() {
             return Err(Error::State("preorder import requires an empty candidate"));
@@ -305,13 +314,13 @@ impl Engine {
             } else {
                 self.last_generation += 1;
             }
-            self.insert(spec, parent, self.last_generation, true)?;
+            self.insert(spec, parent, self.last_generation, local)?;
             ancestors.push(id);
         }
         for id in ancestors {
             self.nodes[id].end = self.nodes.len();
         }
-        self.bind_from(0, true, &mut |_| {})
+        self.bind_from(0, local, &mut |_| {})
     }
 
     pub fn preorder_keys(&self) -> impl Iterator<Item = NodeKey> + '_ {

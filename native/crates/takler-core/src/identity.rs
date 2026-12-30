@@ -12,7 +12,7 @@ pub(super) fn instance() -> Result<u64, Error> {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct NodeKey {
     instance: u64,
-    generation: u64,
+    pub(super) generation: u64,
     serial: u64,
 }
 

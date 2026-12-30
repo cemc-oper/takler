@@ -7,6 +7,23 @@ fn invalid() -> Error {
     Error::State("invalid local field")
 }
 
+pub(super) fn generated_key(name: &str) -> Option<&'static str> {
+    [
+        "TASK",
+        "TAKLER_NAME",
+        "TAKLER_RID",
+        "TAKLER_ATTEMPT_ID",
+        "TAKLER_TRY_NO",
+        "DATE",
+        "TIME",
+        "TAKLER_SCRIPT",
+        "TAKLER_JOB",
+        "TAKLER_JOBOUT",
+    ]
+    .into_iter()
+    .find(|key| *key == name)
+}
+
 fn number(value: Value) -> Result<u64, Error> {
     match value {
         Value::Integer(v) => v.try_into().map_err(|_| invalid()),
@@ -215,21 +232,7 @@ impl Engine {
             "repeat" => return self.set_repeat(key, integer(value)?),
             "TASK" | "TAKLER_NAME" | "TAKLER_RID" | "TAKLER_ATTEMPT_ID" | "TAKLER_TRY_NO"
             | "DATE" | "TIME" | "TAKLER_SCRIPT" | "TAKLER_JOB" | "TAKLER_JOBOUT" => {
-                let key = [
-                    "TASK",
-                    "TAKLER_NAME",
-                    "TAKLER_RID",
-                    "TAKLER_ATTEMPT_ID",
-                    "TAKLER_TRY_NO",
-                    "DATE",
-                    "TIME",
-                    "TAKLER_SCRIPT",
-                    "TAKLER_JOB",
-                    "TAKLER_JOBOUT",
-                ]
-                .into_iter()
-                .find(|k| *k == name)
-                .ok_or_else(invalid)?;
+                let key = generated_key(name).ok_or_else(invalid)?;
                 if r.generated.get(key) == Some(&value) {
                     return Ok(());
                 }

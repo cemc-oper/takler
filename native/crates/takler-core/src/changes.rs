@@ -92,6 +92,13 @@ impl Default for Journal {
 }
 
 impl Journal {
+    pub(super) fn restored(revision: u64) -> Self {
+        Self {
+            revision,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn is_dirty(&self) -> bool {
         !self.pending.is_empty()
     }

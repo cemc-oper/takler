@@ -190,7 +190,8 @@ pub struct CalendarState {
     pub last_real_time: Option<String>,
 }
 
-#[derive(Default, Clone, Debug, PartialEq)]
+#[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FlowState {
     pub begun: bool,
     pub definition_generation: Option<String>,

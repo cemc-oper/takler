@@ -91,7 +91,7 @@ impl Repeat {
         self.current = self.start;
         self.value = Value::Integer(self.number());
     }
-    fn change(&mut self, number: i64) -> Result<(), Error> {
+    pub(super) fn change(&mut self, number: i64) -> Result<(), Error> {
         let bad = || Error::State("invalid repeat position");
         let day =
             NaiveDate::parse_from_str(&format!("{number:08}"), "%Y%m%d").map_err(|_| bad())?;

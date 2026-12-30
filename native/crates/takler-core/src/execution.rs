@@ -2,7 +2,8 @@ use crate::{Engine, Error, Node, Status};
 use serde::{Deserialize, Serialize};
 
 /// A local attempt number is scoped to this engine. It is never a credential.
-#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Execution {
     #[serde(skip)]
     pub details: Option<Box<crate::AttemptDetails>>,
