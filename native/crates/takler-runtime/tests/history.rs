@@ -352,10 +352,10 @@ fn an_active_checkpoint_and_its_suffix_restore_the_same_shell_attempt() {
 fn a_small_replay_budget_rotates_without_reissuing_a_task() {
     let dir = Area::new();
     for value in [0, 4095, 268435457] {
-        assert!(Runtime::durable_with_threshold(1, 1, &dir.0, false, Some(value)).is_err());
+        assert!(Runtime::durable_with_options(1, 1, &dir.0, false, Some(value), None).is_err());
         assert_eq!(dir.0.read_dir().unwrap().count(), 0);
     }
-    let first = Runtime::durable_with_threshold(1, 1, &dir.0, false, Some(4096)).unwrap();
+    let first = Runtime::durable_with_options(1, 1, &dir.0, false, Some(4096), None).unwrap();
     let c = first.endpoint();
     let def = op(
         &c,

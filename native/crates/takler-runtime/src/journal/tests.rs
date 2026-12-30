@@ -7,7 +7,7 @@ struct Private(PathBuf);
 #[test]
 fn legacy_header_is_not_a_recoverable_private_tree() {
     let dir = Private::new();
-    let mut log = Journal::create(&dir.0).unwrap();
+    let mut log = Journal::create(&dir.0, &"a".repeat(64)).unwrap();
     let legacy = serde_json::json!({"format":"takler.embedded.journal/1","slots":[1,1],"instance":"a".repeat(64)});
     log.append(&serde_json::to_vec(&legacy).unwrap()).unwrap();
     drop(log);
@@ -15,7 +15,7 @@ fn legacy_header_is_not_a_recoverable_private_tree() {
     let before = contents();
     let mut s = crate::Service::new(1, 1).unwrap();
     assert!(matches!(
-        s.recover_history(&dir.0),
+        s.recover_history(&dir.0, None),
         Err(Error::State(
             "recovery requires the original checkpoint format"
         ))
@@ -37,13 +37,13 @@ impl Private {
     }
 
     fn two(&self) {
-        let mut log = Journal::create(&self.0).unwrap();
+        let mut log = Journal::create(&self.0, &"a".repeat(64)).unwrap();
         log.append(b"first").unwrap();
         log.append(b"second").unwrap();
     }
 
     fn open(&self) -> Result<Journal, Error> {
-        Journal::open(&self.0, |payload| payload == b"scan")
+        Journal::open(&self.0, None, |payload| payload == b"scan")
     }
 }
 
@@ -99,7 +99,7 @@ fn publish_copies_only_the_suffix_including_a_committed_scan() {
     log.primary.set_len(size - 5).unwrap();
     drop(log);
     let mut recovered = crate::Service::new(0, 0).unwrap();
-    let (log, _) = recovered.recover_history(&dir.0).unwrap();
+    let (log, _) = recovered.recover_history(&dir.0, None).unwrap();
     assert_eq!(log.checkpoint_id(), (3, 7));
     assert_eq!(log.completed, [5, 0]);
     assert_eq!(log.head.records, 4);
@@ -173,7 +173,7 @@ fn reject_unexplained_newer_generation_and_unbound_image() {
     let marker = serde_json::to_vec(&head).unwrap();
     fs::write(dir.0.join("head"), &marker).unwrap();
     let mut replacement = crate::Service::new(1, 1).unwrap();
-    assert!(replacement.recover_history(&dir.0).is_err());
+    assert!(replacement.recover_history(&dir.0, None).is_err());
     assert_eq!(fs::read(dir.0.join("head")).unwrap(), marker);
 }
 
@@ -181,16 +181,16 @@ fn reject_unexplained_newer_generation_and_unbound_image() {
 fn fresh_and_recovery_are_distinct_and_exclusive() {
     let dir = Private::new();
     assert!(dir.open().is_err());
-    let mut owner = Journal::create(&dir.0).unwrap();
+    let mut owner = Journal::create(&dir.0, &"a".repeat(64)).unwrap();
     owner.append(b"first").unwrap();
-    assert!(Journal::create(&dir.0).is_err());
+    assert!(Journal::create(&dir.0, &"a".repeat(64)).is_err());
     assert!(dir.open().is_err());
     for name in [PRIMARY, BACKUP, "head"] {
         let info = dir.0.join(name).metadata().unwrap();
         assert_eq!(info.mode() & 0o077, 0);
     }
     drop(owner);
-    assert!(Journal::create(&dir.0).is_err());
+    assert!(Journal::create(&dir.0, &"a".repeat(64)).is_err());
     let mut second = dir.open().unwrap();
     assert_eq!(records(&mut second), ["first"]);
     second.append(b"second").unwrap();
@@ -321,7 +321,7 @@ fn recover_an_inline_flow_turn_from_the_committed_scan() {
     drop(log);
 
     let mut recovered = Service::new(0, 0).unwrap();
-    let (log, _) = recovered.recover_history(&dir.0).unwrap();
+    let (log, _) = recovered.recover_history(&dir.0, None).unwrap();
     assert_eq!(log.completed, [size - 2, size]);
     assert!(log.head.scan.is_empty());
     for run in runs.as_array().unwrap() {
@@ -360,11 +360,11 @@ fn a_scan_never_authorizes_rewind_or_repair_from_an_unverified_prefix() {
     for name in [PRIMARY, BACKUP] {
         fs::write(dir.0.join(name), &content[..start]).unwrap();
     }
-    assert!(Journal::open(&dir.0, |_| false).is_err());
+    assert!(Journal::open(&dir.0, None, |_| false).is_err());
     let mut head: Head = serde_json::from_slice(&fs::read(dir.0.join("head")).unwrap()).unwrap();
     head.scan[5] ^= 1;
     fs::write(dir.0.join("head"), serde_json::to_vec(&head).unwrap()).unwrap();
-    assert!(Journal::open(&dir.0, |_| true).is_err());
+    assert!(Journal::open(&dir.0, None, |_| true).is_err());
     for name in [PRIMARY, BACKUP] {
         assert_eq!(fs::read(dir.0.join(name)).unwrap(), &content[..start]);
     }
@@ -430,7 +430,7 @@ fn do_not_roll_back_a_grant_to_an_older_backup_or_marker() {
 #[test]
 fn failed_commit_poisoning_survives_reopen() {
     let dir = Private::new();
-    let mut owner = Journal::create(&dir.0).unwrap();
+    let mut owner = Journal::create(&dir.0, &"a".repeat(64)).unwrap();
     owner.append(b"first").unwrap();
     let prior = fs::read(dir.0.join("head")).unwrap();
     file(&dir.0.join("next"), true).unwrap();

@@ -25,9 +25,17 @@ const MAX_TAIL_BYTES: u64 = 256 * 1024 * 1024;
 const PRIMARY: &str = "primary";
 const BACKUP: &str = "backup";
 
+/// A lower bound kept independently of the two local journal copies.
+pub struct JournalPosition {
+    pub instance: String,
+    pub generation: u64,
+    pub position: u64,
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Head {
+    instance: String,
     generation: u64,
     // Number of operations reflected in the first frame. 'records' counts
     // physical frames in this generation, including the private image.
@@ -43,6 +51,10 @@ struct Head {
 }
 
 impl Head {
+    fn position(&self) -> u64 {
+        self.through + self.records - 1
+    }
+
     fn name(&self, side: &str) -> String {
         if self.generation == 0 {
             side.into()
@@ -61,7 +73,8 @@ impl Head {
             return Err(BAD);
         }
         let head: Self = serde_json::from_slice(&raw).map_err(|_| BAD)?;
-        if head.records == 0
+        if !crate::service::history::valid_id(&head.instance)
+            || head.records == 0
             || head.bytes > LIMIT
             || head.image_bytes < 5
             || head.image_bytes > head.bytes
@@ -234,7 +247,7 @@ impl Journal {
         bytes >= self.checkpoint_bytes || records >= MAX_TAIL_RECORDS
     }
 
-    pub(crate) fn create(path: &Path) -> Result<Self, Error> {
+    pub(crate) fn create(path: &Path, instance: &str) -> Result<Self, Error> {
         let (directory, lock) = acquire(path)?;
         if directory.read_dir().map_err(|_| IO)?.next().is_some() {
             return Err(Error::State("use recovery for an existing journal"));
@@ -250,6 +263,7 @@ impl Journal {
             digest: Sha256::new(),
             failed: false,
             head: Head {
+                instance: instance.into(),
                 generation: 0,
                 through: 0,
                 image_bytes: 0,
@@ -263,12 +277,25 @@ impl Journal {
         })
     }
 
-    pub(crate) fn open(path: &Path, is_scan: impl FnOnce(&[u8]) -> bool) -> Result<Self, Error> {
+    pub(crate) fn open(
+        path: &Path,
+        expected: Option<&JournalPosition>,
+        is_scan: impl FnOnce(&[u8]) -> bool,
+    ) -> Result<Self, Error> {
         let (directory, lock) = acquire(path)?;
         if directory.join("next").try_exists().map_err(|_| IO)? {
             return Err(BAD);
         }
         let head = Head::read(&directory)?;
+        if let Some(prior) = expected
+            && (prior.instance != head.instance
+                || prior.generation > head.generation
+                || prior.position > head.position())
+        {
+            return Err(Error::State(
+                "unexpected recovery journal or earlier position",
+            ));
+        }
         if !head.scan.is_empty() {
             let (prefix, body) = head.scan.split_first_chunk::<4>().ok_or(BAD)?;
             if head.records < 2
@@ -324,8 +351,13 @@ impl Journal {
         (self.head.generation, self.head.through)
     }
 
+    pub(crate) fn instance(&self) -> &str {
+        &self.head.instance
+    }
+
     pub(crate) fn status(&self) -> serde_json::Value {
         serde_json::json!({"records":self.head.records,"bytes":self.head.bytes,
+            "instance": self.head.instance, "position": self.head.position(),
             "generation":self.head.generation,"through":self.head.through,
             "image_bytes":self.head.image_bytes,"tail_records":self.head.records-1,
             "checkpoint_bytes":self.checkpoint_bytes,"checkpoint_records":MAX_TAIL_RECORDS,
@@ -399,6 +431,7 @@ impl Journal {
         self.digest.update(prefix);
         self.digest.update(bytes);
         let mut next = Head {
+            instance: self.head.instance.clone(),
             generation: self.head.generation,
             through: self.head.through,
             image_bytes: if self.head.records == 0 {

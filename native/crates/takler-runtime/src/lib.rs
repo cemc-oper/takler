@@ -21,6 +21,7 @@ pub use service::{Moment, Service, Snapshot, Work};
 mod driver;
 mod journal;
 pub use driver::{Endpoint, Response, Runtime};
+pub use journal::JournalPosition;
 
 mod listener;
 pub use listener::Listener;

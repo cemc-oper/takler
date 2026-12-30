@@ -49,6 +49,7 @@ class Server(Client):
         journal: Path | str | None = None,
         recover: bool = False,
         checkpoint_bytes: int | None = None,
+        expected_journal: dict | None = None,
     ):
         if type(workers) is not int or not 0 <= workers <= 64:
             raise ValueError("workers must be an integer between 0 and 64")
@@ -71,6 +72,23 @@ class Server(Client):
                 raise ValueError(
                     "checkpoint_bytes must be an integer from 4096 to 268435456"
                 )
+        expected = None
+        if expected_journal is not None:
+            if not recover or journal is None:
+                raise ValueError("expected_journal requires recovery from a journal")
+            if not isinstance(expected_journal, dict):
+                raise TypeError("expected a journal status")
+            expected = tuple(
+                expected_journal.get(k) for k in ("instance", "generation", "position")
+            )
+            if (
+                not isinstance(expected[0], str)
+                or len(expected[0]) != 64
+                or not all(type(n) is int and 0 <= n < 2**64 for n in expected[1:])
+            ):
+                raise ValueError(
+                    "expected a journal status with instance, generation and position"
+                )
         self._host = _binding()(
             workers,
             listen,
@@ -79,6 +97,7 @@ class Server(Client):
             self._journal,
             recover,
             checkpoint_bytes,
+            expected,
         )
         self._workers = Workers(self._host, workers)
         self._pinned = set()

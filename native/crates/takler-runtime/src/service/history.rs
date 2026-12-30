@@ -65,13 +65,17 @@ impl Service {
         // Even the empty starting state uses the same private decoder as
         // later checkpoints. In particular no local catalog can slip in.
         let initial = self.checkpoint(Moment::default())?.image(0, 0)?;
-        let mut log = Journal::create(path)?;
+        let mut log = Journal::create(path, self.attempts.instance())?;
         log.append(&bytes(&initial)?)?;
         Ok(log)
     }
 
-    pub(crate) fn recover_history(&mut self, path: &Path) -> Result<(Journal, u64), Error> {
-        let mut log = Journal::open(path, |body| {
+    pub(crate) fn recover_history(
+        &mut self,
+        path: &Path,
+        expected: Option<&crate::JournalPosition>,
+    ) -> Result<(Journal, u64), Error> {
+        let mut log = Journal::open(path, expected, |body| {
             serde_json::from_slice::<Record>(body).is_ok_and(|r| r.change.is_scan())
         })?;
         let mut first = true;
@@ -94,7 +98,7 @@ impl Service {
             self.apply_record(entry)?;
             Ok(())
         })?;
-        if first {
+        if first || log.instance() != self.attempts.instance() {
             return Err(INVALID);
         }
         self.protect_recovery()?;

@@ -81,6 +81,7 @@ impl Plan {
         digest.update(prefix);
         digest.update(bytes);
         let head = Head {
+            instance: self.source.instance.clone(),
             generation,
             through,
             image_bytes: bytes.len() as u64 + 4,

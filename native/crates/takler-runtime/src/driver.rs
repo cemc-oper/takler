@@ -221,21 +221,24 @@ impl Runtime {
         directory: &Path,
         recover: bool,
     ) -> Result<Self, Error> {
-        Self::durable_with_threshold(python_slots, shell_slots, directory, recover, None)
+        Self::durable_with_options(python_slots, shell_slots, directory, recover, None, None)
     }
 
-    pub fn durable_with_threshold(
+    pub fn durable_with_options(
         python_slots: usize,
         shell_slots: usize,
         directory: &Path,
         recover: bool,
         checkpoint_bytes: Option<u64>,
+        expected: Option<&crate::JournalPosition>,
     ) -> Result<Self, Error> {
         let size = checkpoint_bytes.unwrap_or(crate::journal::DEFAULT_CHECKPOINT_BYTES);
         Journal::validate_threshold(size)?;
         let mut service = Service::new(python_slots, shell_slots)?;
         let (mut journal, elapsed) = if recover {
-            service.recover_history(directory)?
+            service.recover_history(directory, expected)?
+        } else if expected.is_some() {
+            return Err(Error::State("expected journal requires recovery"));
         } else {
             (service.create_history(directory)?, 0)
         };

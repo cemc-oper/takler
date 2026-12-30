@@ -42,7 +42,7 @@ fn bind(endpoint: &Endpoint, addr: &str, token: String) -> Result<Listener, Erro
 impl EmbeddedServer {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (workers=4, listen=None, token=None, shell_workers=0, journal=None, recover=false, checkpoint_bytes=None))]
+    #[pyo3(signature = (workers=4, listen=None, token=None, shell_workers=0, journal=None, recover=false, checkpoint_bytes=None, expected_journal=None))]
     fn new(
         py: Python<'_>,
         workers: usize,
@@ -52,16 +52,28 @@ impl EmbeddedServer {
         journal: Option<PathBuf>,
         recover: bool,
         checkpoint_bytes: Option<u64>,
+        expected_journal: Option<(String, u64, u64)>,
     ) -> PyResult<Self> {
         py.detach(move || {
+            let expected = expected_journal.map(|(instance, generation, position)| {
+                takler_runtime::JournalPosition {
+                    instance,
+                    generation,
+                    position,
+                }
+            });
             let runtime = match journal {
-                Some(path) => Runtime::durable_with_threshold(
+                Some(path) => Runtime::durable_with_options(
                     workers,
                     shell_workers,
                     &path,
                     recover,
                     checkpoint_bytes,
+                    expected.as_ref(),
                 )?,
+                None if expected.is_some() => {
+                    return Err(Error::State("expected journal requires recovery"));
+                }
                 None if checkpoint_bytes.is_some() => {
                     return Err(Error::State("checkpoint_bytes needs a journal directory"));
                 }
