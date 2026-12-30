@@ -96,6 +96,51 @@ fn completion_waits_for_hidden_holders_and_only_then_advances_the_repeat() {
 }
 
 #[test]
+fn retries_require_a_matching_terminal_failure_and_preserve_the_attempt_budget() {
+    use takler_core::{Control, Dependency, Update};
+    for limit in [Value::Null, json!(0), json!(-1), json!(65536), json!(true)] {
+        let spec = json!({"name":"x","type_id":"takler.task","max_tries":limit});
+        assert!(serde_json::from_value::<takler_core::Spec>(spec).is_err());
+    }
+    let mut e = build(json!([{"type_id":"takler.flow","name":"f","children":[
+        {"type_id":"takler.task","name":"t","max_tries":2,"events":[{"name":"partial"}],
+         "meters":[{"name":"count","min_value":2,"max_value":5}],"times":[{"time":"01:30"}]}]}]));
+    let t = "/f/t";
+    e.begin().unwrap();
+    e.control(t, Control::Free(Dependency::Time)).unwrap();
+    assert_eq!(e.scan().unwrap(), [t]);
+    assert!(!e.retry_failed(t, 1).unwrap());
+    e.update(t, 1, t, Update::Meter("count", 5)).unwrap();
+    e.update(t, 1, t, Update::Event("partial", true)).unwrap();
+    e.report(
+        t,
+        1,
+        Report::Abort {
+            reason: "one".into(),
+        },
+    )
+    .unwrap();
+    assert!(!e.retry_failed(t, 2).unwrap());
+    assert!(e.retry_failed(t, 1).unwrap());
+    assert!(!e.retry_failed(t, 1).unwrap());
+    assert_eq!(e.node(t).unwrap().event("partial"), Some(false));
+    assert_eq!(e.node(t).unwrap().meter("count"), Some(2));
+    assert_eq!(e.scan().unwrap(), [t]);
+    assert!(e.report(t, 1, Report::Complete).is_err());
+    e.report(
+        t,
+        2,
+        Report::Abort {
+            reason: "two".into(),
+        },
+    )
+    .unwrap();
+    assert!(!e.retry_failed(t, 2).unwrap());
+    assert_eq!(e.node("/f").unwrap().status(), Status::Aborted);
+    assert!(e.scan().unwrap().is_empty());
+}
+
+#[test]
 fn scope_and_order() {
     let mut e = build(json!([
         {"type_id":"takler.flow","name":"flow","user_parameters":[{"name":"x","value":1}],

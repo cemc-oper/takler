@@ -52,6 +52,36 @@ pub fn launch_allowed(
 }
 
 impl Engine {
+    /// Reopen one confirmed failure only. The owner first retires the old
+    /// grant and checks cancellation, ambiguity and recovery. Keep the date,
+    /// latched dependencies and manual holds. Progress belongs to the old try.
+    pub fn retry_failed(&mut self, path: &str, attempt: u64) -> Result<bool, Error> {
+        self.require_control()?;
+        let id = self.id(path)?;
+        let node = &mut self.nodes[id];
+        let execution = node.execution();
+        if node.status() != Status::Aborted
+            || !node.kind().is_task()
+            || execution.attempt != Some(attempt)
+            || !execution.ended
+            || execution.unknown.is_some()
+            || execution.try_no >= u64::from(node.spec.max_tries)
+        {
+            return Ok(false);
+        }
+        let tried = execution.try_no;
+        node.runtime.clear_attempt(tried);
+        for (value, event) in node.runtime.events.iter_mut().zip(&node.spec.events) {
+            *value = event.initial_value;
+        }
+        for (value, meter) in node.runtime.meters.iter_mut().zip(&node.spec.meters) {
+            *value = meter.min_value;
+        }
+        self.changed(id, crate::Fields::ATTEMPT);
+        self.transition(id, Status::Queued);
+        Ok(true)
+    }
+
     /// Child reports are accepted only after authentication by the host.
     pub fn report(&mut self, path: &str, attempt: u64, report: Report) -> Result<(), Error> {
         self.require_control()?;

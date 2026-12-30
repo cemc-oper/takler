@@ -39,6 +39,8 @@ pub(super) struct WireSpec {
     #[serde(default, deserialize_with = "present")]
     initially_suspended: Option<bool>,
     #[serde(default, deserialize_with = "present")]
+    max_tries: Option<u16>,
+    #[serde(default, deserialize_with = "present")]
     trigger: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     complete_trigger: Option<Option<String>>,
@@ -81,6 +83,11 @@ impl TryFrom<WireSpec> for Spec {
         if w.script_path.is_some() && w.type_id != Kind::Shell {
             return Err("unexpected script_path");
         }
+        if let Some(limit) = w.max_tries
+            && (limit == 0 || !w.type_id.is_task())
+        {
+            return Err("max_tries requires a task and a positive count");
+        }
         Ok(Self {
             name: w.name,
             type_id: w.type_id,
@@ -91,6 +98,7 @@ impl TryFrom<WireSpec> for Spec {
             children: w.children.unwrap_or_default(),
             default_node_status: w.default_node_status.unwrap_or(Status::Queued),
             initially_suspended: w.initially_suspended.unwrap_or(false),
+            max_tries: w.max_tries.unwrap_or(1),
             trigger: w.trigger.flatten(),
             complete_trigger: w.complete_trigger.flatten(),
             repeat: w.repeat.flatten(),

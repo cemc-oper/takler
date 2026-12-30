@@ -71,6 +71,8 @@ pub struct Spec {
     /// Seed the local flag when installing a new node. Requeue and Begin
     /// preserve any subsequent changes to the runtime flag.
     pub initially_suspended: bool,
+    /// Total delivered attempts per iteration, including the first one.
+    pub max_tries: u16,
     pub trigger: Option<String>,
     pub complete_trigger: Option<String>,
     pub repeat: Option<crate::calendar::RepeatSpec>,
