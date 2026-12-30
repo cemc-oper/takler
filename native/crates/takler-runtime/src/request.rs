@@ -43,6 +43,9 @@ pub enum Request {
         #[serde(default)]
         replace: Option<Handle>,
     },
+    LoadMany {
+        documents: Vec<Document>,
+    },
     Begin {
         definition: Handle,
         #[serde(default)]

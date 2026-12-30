@@ -38,6 +38,7 @@ def test_query_installed_versions_before_loading_on_an_empty_server():
                 "run_result_bytes": 4 * 1024**2,
                 "snapshot_rows": 256,
                 "task_refs": 256,
+                "flows_per_batch": 1024,
             }
             assert report["tasks"] == {
                 ref.key: "python",

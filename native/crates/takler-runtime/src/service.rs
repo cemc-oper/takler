@@ -14,6 +14,8 @@ use std::{
 use takler_core::{Control, Engine, Error, Fields, JobPassword, Report, RuntimeVersion, Update};
 
 const SLICE: usize = 256;
+// Even a reply of fully escaped 4096-byte paths must fit in one frame.
+const FLOW_BATCH_LIMIT: usize = 1024;
 const RESULT_BUDGET: usize = 4 * 1024 * 1024;
 pub(crate) const RESULT_FULL: Error = Error::State("run results exceed 4 MiB");
 
@@ -224,6 +226,13 @@ impl Service {
         Ok(())
     }
 
+    fn check_batch(size: usize) -> Result<(), Error> {
+        if size == 0 || size > FLOW_BATCH_LIMIT {
+            return Err(Error::State("invalid flow batch size"));
+        }
+        Ok(())
+    }
+
     fn load(
         &mut self,
         doc: Document,
@@ -243,20 +252,40 @@ impl Service {
         } else {
             self.engine.load(compiled.flow)?;
         }
+        Ok(self.install_run(path, compiled.local))
+    }
+
+    fn load_many(&mut self, documents: Vec<Document>, local: bool) -> Result<Value, Error> {
+        Self::check_batch(documents.len())?;
+        let mut flows = Vec::with_capacity(documents.len());
+        let mut runs = Vec::with_capacity(documents.len());
+        for doc in documents {
+            let compiled = self.catalog.compile(doc, local)?;
+            runs.push((format!("/{}", compiled.flow.name), compiled.local));
+            flows.push(compiled.flow);
+        }
+        // The core indexes every root before binding cross-flow references.
+        // No service handles are installed until the entire suffix is valid.
+        self.engine.load_many(flows)?;
+        Ok(Value::Array(
+            runs.into_iter()
+                .map(|(path, tasks)| self.install_run(path, tasks))
+                .collect(),
+        ))
+    }
+
+    fn install_run(&mut self, path: String, local: HashSet<Implementation>) -> Value {
+        let root = self.engine.node(&path).expect("loaded flow is indexed");
         let handle = Handle {
             path: path.clone(),
-            generation: format!(
-                "{}-{}",
-                self.attempts.instance(),
-                self.engine.node(&path)?.generation()
-            ),
+            generation: format!("{}-{}", self.attempts.instance(), root.generation()),
             run: 0,
         };
         self.runs.insert(
             path,
             Run {
                 handle: handle.clone(),
-                local: compiled.local,
+                local,
                 cancelled: false,
                 suspended: false,
                 due: None,
@@ -266,7 +295,7 @@ impl Service {
                 reconciled: BTreeMap::new(),
             },
         );
-        Ok(json!(handle))
+        json!(handle)
     }
 
     fn begin(
@@ -384,6 +413,7 @@ impl Service {
             Inspect { path } => return self.inspect(&path),
             Result { run } => return self.result(&run),
             Load { document, replace } => self.load(*document, replace, local)?,
+            LoadMany { documents } => self.load_many(documents, local)?,
             Begin {
                 definition,
                 delay_ms,

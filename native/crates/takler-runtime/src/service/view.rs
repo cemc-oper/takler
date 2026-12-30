@@ -1,5 +1,5 @@
 //! Read-only projections. Execution credentials remain in the service.
-use super::{RESULT_BUDGET, Run, Service, owner, snapshot::PAGE_SIZE};
+use super::{FLOW_BATCH_LIMIT, RESULT_BUDGET, Run, Service, owner, snapshot::PAGE_SIZE};
 use crate::{Channel, EMBEDDED_API, Handle, Implementation, MAX_PAYLOAD, Stage};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -84,7 +84,8 @@ impl Service {
             "embedded_api": EMBEDDED_API,
             "slots": {"python": self.slots[Channel::Python as usize], "shell": self.slots[Channel::Shell as usize]},
             "limits": {"task_bytes":MAX_PAYLOAD, "run_result_bytes":RESULT_BUDGET,
-                       "snapshot_rows":PAGE_SIZE, "task_refs":TASK_REFS},
+                       "snapshot_rows":PAGE_SIZE, "task_refs":TASK_REFS,
+                       "flows_per_batch":FLOW_BATCH_LIMIT},
             "tasks": tasks,
         }))
     }
