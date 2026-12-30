@@ -16,7 +16,7 @@ pub use rotation::{Dispatch, Rotation, SliceStats};
 mod request;
 pub use request::{Handle, Progress, Request};
 mod service;
-pub use service::{Moment, Service, Snapshot, Work};
+pub use service::{Export, Moment, Service, Snapshot, Work};
 
 mod driver;
 mod journal;

@@ -35,7 +35,7 @@ mod receipts;
 mod recovery;
 mod snapshot;
 use snapshot::Checks;
-pub use snapshot::Snapshot;
+pub use snapshot::{Export, Snapshot};
 mod view;
 
 pub struct Work {

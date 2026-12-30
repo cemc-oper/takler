@@ -11,7 +11,9 @@ use std::{
 };
 use takler_core::{Error, FrozenNode, Kind, RuntimeVersion};
 mod detail;
+mod export;
 pub(crate) use detail::{CHUNK_SIZE, DETAIL_LIMIT};
+pub use export::Export;
 
 const BUCKETS: usize = 256;
 pub(crate) const PAGE_SIZE: usize = 256;

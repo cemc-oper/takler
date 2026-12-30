@@ -123,6 +123,58 @@ fn pages_pin_check_sequences_even_when_the_tree_is_unchanged() {
 }
 
 #[test]
+fn export_retries_only_the_current_chunk_and_matches_the_same_pinned_details() {
+    use sha2::{Digest, Sha256};
+    use std::sync::Arc;
+    let (mut service, _) = gated(301);
+    advance(&mut service, 3);
+    let view = Arc::new(service.snapshot(None).unwrap());
+    let stream = takler_runtime::Export::new(view.clone());
+    let mut data = Vec::new();
+    let mut blocks = 0;
+    loop {
+        let pos = data.len();
+        let next = stream.chunk(pos).unwrap();
+        assert_eq!(next, stream.chunk(pos).unwrap());
+        assert_eq!(next["stamp"], view.stamp());
+        assert_eq!(next["start"], pos);
+        let bytes = next["data"].as_str().unwrap().as_bytes();
+        assert!(!bytes.is_empty() && bytes.len() <= 65536);
+        data.extend_from_slice(bytes);
+        blocks += 1;
+        if pos != 0 {
+            assert!(stream.chunk(0).is_err())
+        }
+        if next["next"].is_null() {
+            assert_eq!(next["total_bytes"], data.len());
+            assert_eq!(next["rows"], 303);
+            assert_eq!(next["sha256"], format!("{:x}", Sha256::digest(&data)));
+            break;
+        }
+        assert_eq!(next["next"], data.len());
+        assert!(stream.chunk(data.len() + 1).is_err());
+        if blocks == 1 {
+            request(&mut service, json!({"op":"halt"}));
+        }
+    }
+    assert!(blocks > 2);
+    let rows: Vec<Value> = String::from_utf8(data)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 304);
+    assert_eq!(rows[0]["stamp"], view.stamp());
+    for row in &rows[1..] {
+        assert_eq!(
+            *row,
+            read_detail(&view, row["path"].as_str().unwrap(), 65536)
+        );
+        assert_eq!(row["service"]["running"], true)
+    }
+}
+
+#[test]
 fn flow_scopes_survive_replacement_without_leaking_privileged_data_or_siblings() {
     let mut service = Service::new(1, 0).unwrap();
     assert_eq!(
