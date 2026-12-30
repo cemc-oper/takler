@@ -63,6 +63,7 @@ impl Views {
         service: &mut Service,
         scope: Option<Handle>,
         ttl_ms: u64,
+        parameters: Vec<String>,
     ) -> Result<Value, Error> {
         if !(1..=MAX_TTL).contains(&ttl_ms) {
             return Err(Error::State("invalid snapshot lifetime"));
@@ -73,7 +74,7 @@ impl Views {
         }
         let token =
             secret(&mut File::open("/dev/urandom").map_err(|_| Error::State("no OS entropy"))?)?;
-        let view = Arc::new(service.snapshot(scope)?);
+        let view = Arc::new(service.selected_snapshot(scope, parameters)?);
         let reply = json!({"token":token,"stamp":view.stamp(),"ttl_ms":ttl_ms});
         self.outstanding.push(Arc::downgrade(&view));
         self.live.push(Lease {
@@ -111,24 +112,24 @@ mod tests {
         let mut views = Views::default();
         let mut held = Vec::new();
         for _ in 0..CAPACITY {
-            let reply = views.open(&mut s, None, MAX_TTL).unwrap();
+            let reply = views.open(&mut s, None, MAX_TTL, vec![]).unwrap();
             let token = reply["token"].as_str().unwrap();
             held.push(views.page(token).unwrap());
             assert!(views.release(token));
             assert!(!views.release(token));
             assert!(views.page(token).is_err());
         }
-        assert!(views.open(&mut s, None, MAX_TTL).is_err());
+        assert!(views.open(&mut s, None, MAX_TTL, vec![]).is_err());
         assert_eq!(views.status()["active"], 0);
         assert_eq!(views.status()["pinned"], CAPACITY);
         held.clear();
-        let reply = views.open(&mut s, None, MAX_TTL).unwrap();
+        let reply = views.open(&mut s, None, MAX_TTL, vec![]).unwrap();
         let token = reply["token"].as_str().unwrap();
         views.expire(Instant::now() + Duration::from_secs(61));
         assert!(views.page(token).is_err());
         assert_eq!(views.status()["pinned"], 0);
         for ttl in [0, MAX_TTL + 1] {
-            assert!(views.open(&mut s, None, ttl).is_err());
+            assert!(views.open(&mut s, None, ttl, vec![]).is_err());
         }
     }
 }

@@ -73,6 +73,30 @@ fn view_keys_cannot_act_as_managers_or_change_their_flow_scope() {
         assert!(!data.to_string().contains(hidden));
     }
     assert!(page(2)["error"].is_string());
+    let detail = |path: &str| {
+        connect(
+            address,
+            b'D',
+            token,
+            json!({"path":path,"start":0,"limit":65536}),
+        )
+    };
+    let first = detail("/post/a");
+    assert_eq!(first["value"]["stamp"], view["stamp"]);
+    for hidden in ["post2", "cycle", token, &manager] {
+        assert!(!first.to_string().contains(hidden));
+    }
+    assert_eq!(detail("/post2/b"), detail("/post/missing"));
+    assert!(detail("/post/../post2/b")["error"].is_string());
+    assert!(
+        connect(
+            address,
+            b'D',
+            token,
+            json!({"path":"/post/a","start":0,"limit":64,"parameters":["private"]})
+        )["error"]
+            .is_string()
+    );
     assert!(connect(address, b'M', token, json!({"op":"halt"}))["error"].is_string());
     assert!(connect(address, b'W', token, json!({"epoch":0,"timeout_ms":1}))["error"].is_string());
     assert!(
@@ -92,6 +116,7 @@ fn view_keys_cannot_act_as_managers_or_change_their_flow_scope() {
         .unwrap()
         .unwrap();
     assert_eq!(page(0), data);
+    assert_eq!(detail("/post/a"), first);
     let report =
         json!({"attempt":work.notice.attempt,"progress":{"kind":"complete","result":true}});
     assert!(connect(address, b'C', token, report.clone())["error"].is_string());
@@ -113,6 +138,7 @@ fn view_keys_cannot_act_as_managers_or_change_their_flow_scope() {
         control(json!({"op":"close_snapshot","token":token}))["value"],
         true
     );
+    assert!(detail("/post/a")["error"].is_string());
     assert!(page(0)["error"].is_string());
     assert_eq!(
         control(json!({"op":"status"}))["value"]["snapshots"]["active"],

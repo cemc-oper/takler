@@ -80,6 +80,14 @@ pub enum Request {
     OpenSnapshot {
         scope: Option<Handle>,
         ttl_ms: u64,
+        #[serde(default)]
+        parameters: Vec<String>,
+    },
+    SnapshotDetail {
+        token: String,
+        path: String,
+        start: usize,
+        limit: usize,
     },
     SnapshotPage {
         token: String,
@@ -217,6 +225,7 @@ impl Request {
                 | Self::Result { .. }
                 | Self::OpenSnapshot { .. }
                 | Self::SnapshotPage { .. }
+                | Self::SnapshotDetail { .. }
                 | Self::CloseSnapshot { .. }
         )
     }

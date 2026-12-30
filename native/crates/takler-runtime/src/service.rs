@@ -475,7 +475,10 @@ impl Service {
                 limit,
                 manifest,
             } => return self.recovery_inspect(local, start, limit, manifest),
-            OpenSnapshot { .. } | SnapshotPage { .. } | CloseSnapshot { .. } => {
+            OpenSnapshot { .. }
+            | SnapshotDetail { .. }
+            | SnapshotPage { .. }
+            | CloseSnapshot { .. } => {
                 return Err(Error::State("snapshot leases require the threaded runtime"));
             }
             RunTask { .. } => {

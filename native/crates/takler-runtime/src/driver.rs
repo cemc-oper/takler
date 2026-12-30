@@ -45,6 +45,7 @@ enum Answer {
     Data(Response),
     Work(Option<Box<Work>>),
     Page(Arc<crate::Snapshot>, usize, usize),
+    Detail(Arc<crate::Snapshot>, String, usize, usize),
     Retired(Vec<String>),
 }
 
@@ -91,6 +92,10 @@ impl Endpoint {
                 epoch: snapshot.epoch(),
                 value: snapshot.page(start, limit)?,
             }),
+            Answer::Detail(snapshot, path, start, limit) => Ok(Response {
+                epoch: snapshot.epoch(),
+                value: snapshot.detail_chunk(&path, start, limit)?,
+            }),
             Answer::Work(_) | Answer::Retired(_) => Err(Error::State("unexpected work response")),
         }
     }
@@ -128,6 +133,23 @@ impl Endpoint {
         let permit = self.mailbox.admit(key.len() + 128)?;
         let request = Request::SnapshotPage {
             token: key.to_owned(),
+            start,
+            limit,
+        };
+        self.call(Action::Command(request, false, None), Some(permit))
+    }
+
+    pub(crate) fn read_detail(
+        &self,
+        key: &str,
+        path: String,
+        start: usize,
+        limit: usize,
+    ) -> Result<Response, Error> {
+        let permit = self.mailbox.admit(key.len() + path.len() + 128)?;
+        let request = Request::SnapshotDetail {
+            token: key.to_owned(),
+            path,
             start,
             limit,
         };
@@ -383,9 +405,27 @@ impl Driver {
                 }
                 self.start_checkpoint(now)?
             }
-            Action::Command(Request::OpenSnapshot { scope, ttl_ms }, _, None) => {
-                self.views.open(&mut self.service, scope, ttl_ms)?
-            }
+            Action::Command(
+                Request::OpenSnapshot {
+                    scope,
+                    ttl_ms,
+                    parameters,
+                },
+                _,
+                None,
+            ) => self
+                .views
+                .open(&mut self.service, scope, ttl_ms, parameters)?,
+            Action::Command(
+                Request::SnapshotDetail {
+                    token,
+                    path,
+                    start,
+                    limit,
+                },
+                _,
+                None,
+            ) => return Ok(Answer::Detail(self.views.page(&token)?, path, start, limit)),
             Action::Command(
                 Request::SnapshotPage {
                     token,
