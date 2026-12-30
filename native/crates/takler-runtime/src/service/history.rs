@@ -1,7 +1,7 @@
 //! A same-build, ordered replay of accepted mutations. History contains
 //! attempt credentials, never Python objects, templates or executable code.
 //! Replaying a launch changes the reconstructed state but discards its work.
-use super::Service;
+use super::{Service, checkpoint::Image};
 use crate::{
     Channel, CommandReceipt, Implementation, Moment, Notice, Progress, Request, journal::Journal,
 };
@@ -9,16 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use takler_core::Error;
 
-const FORMAT: &str = "takler.embedded.journal/1";
 const INVALID: Error = Error::State("inconsistent recovery history");
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Header {
-    format: String,
-    slots: [usize; 2],
-    instance: String,
-}
 
 /// An attempt's public identity alone cannot authenticate a late child.
 /// Persist the original credential before a worker can acquire permission.
@@ -70,13 +61,12 @@ fn bytes(value: &impl Serialize) -> Result<Vec<u8>, Error> {
 }
 
 impl Service {
-    pub(crate) fn create_history(&self, path: &Path) -> Result<Journal, Error> {
+    pub(crate) fn create_history(&mut self, path: &Path) -> Result<Journal, Error> {
+        // Even the empty starting state uses the same private decoder as
+        // later checkpoints. In particular no local catalog can slip in.
+        let initial = self.checkpoint(Moment::default())?.image(0, 0)?;
         let mut log = Journal::create(path)?;
-        log.append(&bytes(&Header {
-            format: FORMAT.to_owned(),
-            slots: self.slots,
-            instance: self.attempts.instance().to_owned(),
-        })?)?;
+        log.append(&bytes(&initial)?)?;
         Ok(log)
     }
 
@@ -88,16 +78,10 @@ impl Service {
         let mut last = Moment::default();
         log.read(|line| {
             if first {
-                let header: Header = serde_json::from_slice(line).map_err(|_| INVALID)?;
-                if header.format != FORMAT
-                    || header.slots != self.slots
-                    || !valid_id(&header.instance)
-                {
-                    return Err(Error::State(
-                        "recovery requires the original format and executor sizes",
-                    ));
-                }
-                self.attempts.restore_instance(header.instance);
+                let image: Image = serde_json::from_slice(line).map_err(|_| {
+                    Error::State("recovery requires the original checkpoint format")
+                })?;
+                (*self, last) = image.rebuild(self.slots, 0, 0)?;
                 first = false;
                 return Ok(());
             }
@@ -243,6 +227,6 @@ impl Service {
     }
 }
 
-fn valid_id(value: &str) -> bool {
+pub(crate) fn valid_id(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }

@@ -32,6 +32,10 @@ impl Default for Checks {
 }
 
 impl Checks {
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&String, &Check)> {
+        self.parts.iter().flat_map(|b| b.iter())
+    }
+
     fn slot(&self, path: &str) -> usize {
         self.hash.hash_one(path) as usize % BUCKETS
     }

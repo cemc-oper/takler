@@ -28,12 +28,61 @@ struct Turn {
     again: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SavedTurn {
+    flow: String,
+    position: Option<takler_core::FlowPosition>,
+    again: bool,
+}
+
 #[derive(Default)]
 pub struct Rotation {
     pending: VecDeque<Turn>,
 }
 
 impl Rotation {
+    pub(crate) fn checkpoint(&self, engine: &Engine) -> Result<Vec<SavedTurn>, Error> {
+        self.pending
+            .iter()
+            .map(|turn| {
+                let flow = engine.lookup(turn.key)?.path();
+                Ok(SavedTurn {
+                    flow: flow.into(),
+                    position: turn
+                        .cursor
+                        .as_ref()
+                        .map(|c| engine.flow_position(flow, c))
+                        .transpose()?,
+                    again: turn.again,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn restore(engine: &Engine, turns: Vec<SavedTurn>) -> Result<Self, Error> {
+        let mut pending = VecDeque::new();
+        let mut seen = HashSet::new();
+        for SavedTurn {
+            flow,
+            position,
+            again,
+        } in turns
+        {
+            let key = engine.key(&flow)?;
+            if !engine.service().running()
+                || !seen.insert(key)
+                || !engine.begun(&flow)?
+                || (again && position.is_none())
+            {
+                return Err(Error::State("invalid checkpoint rotation"));
+            }
+            let cursor = position.map(|p| engine.resume_flow(&flow, p)).transpose()?;
+            pending.push_back(Turn { key, cursor, again });
+        }
+        Ok(Self { pending })
+    }
+
     pub fn is_empty(&self) -> bool {
         self.pending.is_empty()
     }

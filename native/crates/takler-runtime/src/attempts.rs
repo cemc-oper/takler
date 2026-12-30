@@ -27,7 +27,7 @@ impl Channel {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum Stage {
     Reserved,
     Running,
@@ -101,6 +101,9 @@ pub struct Attempts {
     inflight: BTreeMap<u64, Entry>,
     staged: Vec<Notice>,
 }
+
+mod checkpoint;
+pub(crate) use checkpoint::SavedAttempt;
 
 pub(crate) fn secret(source: &mut impl Read) -> Result<String, Error> {
     let mut random = [0u8; 32];

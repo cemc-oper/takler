@@ -9,6 +9,8 @@ use takler_core::{Error, JobPassword};
 
 pub(super) const RETAINED: usize = 4096;
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Receipt {
     credential: [u8; 32],
     message: [u8; 32],
@@ -23,6 +25,24 @@ pub(super) struct Receipts {
 }
 
 impl Receipts {
+    pub(super) fn checkpoint(&self) -> Vec<(u64, Receipt)> {
+        self.order
+            .iter()
+            .map(|&id| (id, self.entries[&id].clone()))
+            .collect()
+    }
+
+    pub(super) fn restore(items: Vec<(u64, Receipt)>) -> Result<Self, Error> {
+        let mut book = Self::default();
+        for (id, receipt) in items {
+            if id == 0 || book.order.len() == RETAINED || book.entries.contains_key(&id) {
+                return Err(Error::State("invalid terminal history"));
+            }
+            book.accepted(id, receipt);
+        }
+        Ok(book)
+    }
+
     pub(super) fn summary(&self) -> Value {
         json!({"retained":self.entries.len(),"limit":RETAINED,
                "duplicates":self.duplicates,"conflicts":self.conflicts})

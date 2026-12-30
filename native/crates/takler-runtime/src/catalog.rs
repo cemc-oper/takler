@@ -67,6 +67,21 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub(crate) fn stable_registrations(&self) -> Vec<(Implementation, Channel)> {
+        let mut items: Vec<_> = self
+            .implementations
+            .iter()
+            .filter(|(_, (_, local))| !*local)
+            .map(|(key, (lane, _))| (key.clone(), *lane))
+            .collect();
+        items.sort_by(|a, b| {
+            a.0.type_id
+                .cmp(&b.0.type_id)
+                .then(a.0.version.cmp(&b.0.version))
+        });
+        items
+    }
+
     /// The host controls this table. Never offer registration through Load.
     pub fn register(
         &mut self,

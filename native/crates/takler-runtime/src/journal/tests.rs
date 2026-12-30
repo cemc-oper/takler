@@ -4,6 +4,25 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 struct Private(PathBuf);
 
+#[test]
+fn legacy_header_is_not_a_recoverable_private_tree() {
+    let dir = Private::new();
+    let mut log = Journal::create(&dir.0).unwrap();
+    let legacy = serde_json::json!({"format":"takler.embedded.journal/1","slots":[1,1],"instance":"a".repeat(64)});
+    log.append(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+    drop(log);
+    let contents = || [PRIMARY, BACKUP, "head"].map(|name| fs::read(dir.0.join(name)).unwrap());
+    let before = contents();
+    let mut s = crate::Service::new(1, 1).unwrap();
+    assert!(matches!(
+        s.recover_history(&dir.0),
+        Err(Error::State(
+            "recovery requires the original checkpoint format"
+        ))
+    ));
+    assert_eq!(contents(), before);
+}
+
 impl Private {
     fn new() -> Self {
         static COUNT: AtomicU64 = AtomicU64::new(0);

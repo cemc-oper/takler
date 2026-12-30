@@ -27,6 +27,7 @@ pub struct Moment {
     pub utc_seconds: u64,
 }
 
+pub(crate) mod checkpoint;
 pub(crate) mod history;
 mod manual;
 mod receipts;
@@ -44,6 +45,8 @@ pub struct Work {
     pub repeats: BTreeMap<String, i64>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Run {
     handle: Handle,
     local: HashSet<Implementation>,
@@ -56,7 +59,8 @@ struct Run {
     reconciled: BTreeMap<String, (String, String)>,
 }
 
-#[derive(Default, Serialize)]
+#[derive(Clone, Default, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Metrics {
     slices: u64,
     visits: u64,
@@ -67,12 +71,17 @@ struct Metrics {
     ticks: u64,
 }
 
-#[derive(Clone, Serialize)]
+// The decoder maps the finite scheduling vocabulary back to static strings.
+type Reason = &'static str;
+
+#[derive(Clone, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Check {
     revision: u64,
     sequence: u64,
     elapsed_ms: u64,
-    reason: &'static str,
+    #[serde(deserialize_with = "checkpoint::reason")]
+    reason: Reason,
     completion: Option<bool>,
 }
 
