@@ -238,6 +238,22 @@ impl Engine {
         Ok(())
     }
 
+    /// Service operation. The low-level requeue remains status-only for
+    /// callers that reset several siblings before propagating once.
+    pub fn requeue_and_propagate(&mut self, path: &str) -> Result<(), Error> {
+        self.requeue(path)?;
+        let start = self.id(path)?;
+        // A completed flow must no longer look terminal while this task
+        // waits on a new dependency. A manual reset is not a completion
+        // and must never advance a parent's repeat counter.
+        let mut parent = self.nodes[start].parent;
+        while let Some(id) = parent {
+            self.set_only(id, self.nodes[id].computed_status());
+            parent = self.nodes[id].parent;
+        }
+        Ok(())
+    }
+
     /// Unlike the remote requeue command, the local builder can reset nodes
     /// before Begin. The flow guard still prevents automatic submissions.
     pub fn reset_node(&mut self, key: crate::NodeKey, reset_repeat: bool) -> Result<(), Error> {

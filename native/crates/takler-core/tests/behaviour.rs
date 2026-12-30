@@ -9,6 +9,32 @@ fn build(flows: Value) -> Engine {
 }
 
 #[test]
+fn requeue_reopens_completed_ancestors_and_keeps_the_sibling_complete() {
+    let mut e = build(json!([{"type_id":"takler.flow","name":"f","children":[
+        {"type_id":"takler.container","name":"g","children":[{"type_id":"takler.task","name":"t"}]},
+        {"type_id":"takler.task","name":"g2"}]}]));
+    e.begin().unwrap();
+    assert_eq!(e.scan().unwrap(), ["/f/g/t", "/f/g2"]);
+    e.report("/f/g/t", 1, Report::Complete).unwrap();
+    e.report("/f/g2", 2, Report::Complete).unwrap();
+    assert_eq!(e.node("/f").unwrap().status(), Status::Complete);
+    e.requeue_and_propagate("/f/g/t").unwrap();
+    for path in ["/f", "/f/g", "/f/g/t"] {
+        assert_eq!(e.node(path).unwrap().status(), Status::Queued, "{path}");
+    }
+    assert_eq!(e.node("/f/g2").unwrap().status(), Status::Complete);
+    assert_eq!(
+        e.subtree("/f/g")
+            .unwrap()
+            .iter()
+            .map(|n| n.path())
+            .collect::<Vec<_>>(),
+        ["/f/g", "/f/g/t"]
+    );
+    assert_eq!(e.scan().unwrap(), ["/f/g/t"]);
+}
+
+#[test]
 fn scope_and_order() {
     let mut e = build(json!([
         {"type_id":"takler.flow","name":"flow","user_parameters":[{"name":"x","value":1}],

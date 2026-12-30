@@ -85,6 +85,13 @@ impl Engine {
         Ok(self.node(path)?.parent.map(|id| &self.nodes[id]))
     }
 
+    /// The node and its descendants in definition order, without scanning
+    /// unrelated flows or relying on the size of the last change batch.
+    pub fn subtree(&self, path: &str) -> Result<&[Node], Error> {
+        let id = self.id(path)?;
+        Ok(&self.nodes[id..self.nodes[id].end])
+    }
+
     pub fn children(&self, path: &str) -> Result<impl Iterator<Item = &Node>, Error> {
         let id = self.id(path)?;
         Ok(self.siblings(id + 1, self.nodes[id].end))
