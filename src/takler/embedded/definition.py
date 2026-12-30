@@ -75,6 +75,16 @@ class Binding:
     ref: TaskRef
     target: object
     ephemeral: bool
+    signature: inspect.Signature | None = None
+
+    def bind_inputs(self, inputs):
+        """Check Python arguments without constructing a task or calling user code."""
+        if self.signature is None:
+            raise TypeError("expected a Python implementation")
+        if isinstance(self.target, type):
+            self.signature.bind(**inputs)
+        else:
+            self.signature.bind(None, **inputs)
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,10 +140,10 @@ def binding(target) -> Binding:
                 "task classes need a synchronous or coroutine execute method"
             )
         inspect.signature(target.execute).bind(None, None)
-        return Binding(ref, target, False)
+        return Binding(ref, target, False, inspect.signature(target))
     found = getattr(target, "__takler_task__", None)
     if isinstance(found, _Declaration) and found.owner() is target:
-        return Binding(found.ref, target, found.ephemeral)
+        return Binding(found.ref, target, found.ephemeral, inspect.signature(target))
     raise TypeError("expected a decorated task function or Task subclass")
 
 
@@ -344,11 +354,7 @@ class Group(Node):
                 handler = type(handler)
             impl = binding(handler)
             ref = impl.ref
-            signature = inspect.signature(impl.target)
-            if isinstance(handler, type):
-                signature.bind(**inputs)
-            else:
-                signature.bind(None, **inputs)
+            impl.bind_inputs(inputs)
         action = {"kind": "python", "implementation": ref.document(), "inputs": inputs}
         return self._add(name, "takler.task", after, action, impl)
 

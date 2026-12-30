@@ -773,7 +773,7 @@ impl Service {
             Progress::Init { task_id } => {
                 attempts.report(engine, id, password, Report::Init { task_id })?
             }
-            Progress::InvalidResult { reason } => {
+            Progress::InvalidInput { reason } | Progress::InvalidResult { reason } => {
                 let path = attempts.path(id)?;
                 if engine.node(path)?.kind() != takler_core::Kind::Task {
                     return Err(Error::AttemptMismatch);

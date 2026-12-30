@@ -181,6 +181,10 @@ pub enum Progress {
     Abort {
         reason: String,
     },
+    /// A TaskRef can be resolved on a different interpreter from the builder.
+    InvalidInput {
+        reason: String,
+    },
     /// The callback already returned. Re-executing it could duplicate writes.
     InvalidResult {
         reason: String,
@@ -193,7 +197,9 @@ impl Progress {
             Self::Init { task_id } if task_id.is_empty() || task_id.len() > 256 => {
                 Err(Error::State("invalid task id"))
             }
-            Self::Abort { reason } | Self::InvalidResult { reason }
+            Self::Abort { reason }
+            | Self::InvalidResult { reason }
+            | Self::InvalidInput { reason }
                 if reason.is_empty() || reason.len() > 4096 =>
             {
                 Err(Error::State("invalid abort reason"))
