@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
+from contextlib import contextmanager
 from contextvars import copy_context
 import json
 import math
@@ -15,7 +17,7 @@ from threading import RLock
 from takler._native.binding import load_core
 from takler._native.capabilities import supports_embedded
 
-from .client import Client, Handle, RunResult, _seconds
+from .client import Client, Handle, RunResult, _batch, _seconds
 from .definition import Flow, binding, encode, validate_data
 from .executor import Workers
 from .shell import Shell
@@ -171,15 +173,34 @@ class Server(Client):
         self._host.wait(epoch, timeout_ms)
 
     def load(self, flow: Flow, *, replace: Handle | None = None) -> Handle:
+        with self._loading((flow,)):
+            handle = self._load(flow._document(local=True), replace)
+            if replace is not None:
+                self.prune_tasks()
+            return handle
+
+    def load_many(self, flows: Iterable[Flow]) -> tuple[Handle, ...]:
+        """Install local implementations and load the whole group without starting it."""
+        group = _batch(flows, Flow)
+        with self._loading(group):
+            return self._load_many(group, local=True)
+
+    @contextmanager
+    def _loading(self, flows):
         # Serialize the local registration, load and cleanup sequence. The
         # native writer checks its current definitions, including remote edits.
         with self._lock:
             self._require_open()
+            bindings = {}
+            for flow in flows:
+                for key, impl in flow._bindings.items():
+                    if bindings.setdefault(key, impl).target is not impl.target:
+                        raise ValueError(f"conflicting implementation for {key}")
             try:
-                for impl in flow._bindings.values():
+                for impl in bindings.values():
                     self._register(impl)
                     self._temporary_tasks |= impl.ephemeral
-                result = self._load(flow._document(local=True), replace)
+                yield
             except BaseException as exc:
                 try:
                     self.prune_tasks()
@@ -188,9 +209,6 @@ class Server(Client):
                         f"task registry cleanup failed ({type(error).__name__})"
                     )
                 raise
-            if replace is not None:
-                self.prune_tasks()
-            return result
 
     def prune_tasks(self) -> int:
         """Release implicit local callbacks and templates after remote replacement.

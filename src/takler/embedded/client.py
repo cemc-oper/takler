@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from itertools import islice
 import math
 from time import monotonic
 
@@ -11,6 +13,16 @@ from .definition import Flow, Node, TaskRef
 from .snapshot import Snapshot
 
 _FINISHED = frozenset({"complete", "cancelled", "failed", "replaced"})
+_FLOW_BATCH_LIMIT = 1024
+
+
+def _batch(items, expected):
+    batch = tuple(islice(items, _FLOW_BATCH_LIMIT + 1))
+    if not 1 <= len(batch) <= _FLOW_BATCH_LIMIT:
+        raise ValueError(f"expected 1 to {_FLOW_BATCH_LIMIT} flows in a batch")
+    if not all(isinstance(item, expected) for item in batch):
+        raise TypeError(f"expected {expected.__name__} objects")
+    return batch
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +162,15 @@ class Client:
     def _load(self, document, replace):
         previous = None if replace is None else replace.document()
         return Handle(**self._command("load", document=document, replace=previous))
+
+    def load_many(self, flows: Iterable[Flow]) -> tuple[Handle, ...]:
+        """Load new, possibly interdependent flows together. Return handles in input order."""
+        return self._load_many(_batch(flows, Flow), local=False)
+
+    def _load_many(self, flows, *, local):
+        documents = [flow._document(local=local) for flow in flows]
+        handles = self._command("load_many", documents=documents)
+        return tuple(Handle(**item) for item in handles)
 
     def begin(
         self, definition: Handle, *, delay: float = 0, force: bool = False
