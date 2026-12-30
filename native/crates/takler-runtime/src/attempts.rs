@@ -59,6 +59,9 @@ struct Entry {
     channel: Channel,
     stage: Stage,
     cancelled: bool,
+    /// A terminal child proof that must not reset the branch before its
+    /// still-running local command has ended.
+    terminal: Option<Report>,
 }
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -242,12 +245,17 @@ impl Attempts {
             return Err(Error::AttemptMismatch);
         }
         let mut next = Some(node);
-        let mut suspended = false;
+        let mut blocked = false;
         while let Some(n) = next {
-            suspended |= n.suspended();
+            // A newly satisfied completion expression must not allow a
+            // reserved descendant to escape to its executor. Fail closed
+            // on an evaluation error and let the next pass report it.
+            blocked |= n.suspended()
+                || (n.attributes().complete_trigger.is_some()
+                    && engine.evaluate_trigger(n.path(), true).unwrap_or(true));
             next = engine.parent(n.path())?;
         }
-        if entry.cancelled || suspended || !engine.can_start(t) {
+        if entry.cancelled || blocked || !engine.can_start(t) {
             if entry.cancelled {
                 engine.report(
                     &t.path,
@@ -257,7 +265,7 @@ impl Attempts {
                     },
                 )?;
             } else {
-                engine.requeue_and_propagate(&t.path)?;
+                engine.withdraw_reservation(t)?;
             }
             self.free[entry.channel as usize] += 1;
             self.inflight.remove(&notice.attempt);
@@ -296,6 +304,23 @@ impl Attempts {
     ) -> Result<(), Error> {
         let entry = self.inflight.get_mut(&id).ok_or(Error::AttemptMismatch)?;
         let terminal = !matches!(report, Report::Init { .. });
+        if terminal && entry.channel == Channel::Shell && entry.stage == Stage::Running {
+            // A terminal report may trigger a repeat on any ancestor.
+            // Retain the business claim in these branches until the command
+            // exits. An accepted child result takes precedence over that exit.
+            let mut at = Some(engine.node(&entry.grant.ticket.path)?);
+            while let Some(n) = at {
+                let spec = n.attributes();
+                if spec.repeat.is_some() || (!n.kind().is_task() && spec.complete_trigger.is_some())
+                {
+                    engine.validate_child(entry.identity(engine, password)?)?;
+                    entry.terminal = Some(report);
+                    entry.stage = Stage::ChildFinished;
+                    return Ok(());
+                }
+                at = engine.parent(n.path())?;
+            }
+        }
         engine.apply_child(
             entry.identity(engine, password)?,
             ChildMessage::Report { report, when: None },
@@ -355,6 +380,9 @@ impl Attempts {
             return Err(Error::AttemptMismatch);
         }
         if entry.stage == Stage::ChildFinished {
+            if let Some(report) = entry.terminal.take() {
+                engine.report(&entry.grant.ticket.path, id, report)?;
+            }
             self.inflight.remove(&id);
         } else {
             let t = &entry.grant.ticket;
@@ -462,6 +490,7 @@ impl Dispatch for Attempts {
                 channel,
                 stage: Stage::Reserved,
                 cancelled: false,
+                terminal: None,
             },
         );
         Ok(())

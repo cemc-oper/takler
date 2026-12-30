@@ -211,6 +211,7 @@ impl EmbeddedServer {
                 "generation":grant.generation,
                 "path":grant.ticket.path,
                 "try_no":grant.ticket.try_no,
+                "repeats":work.repeats,
                 "password":grant.password.expose(),
                 "key":work.implementation,
                 "inputs":inputs

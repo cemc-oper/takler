@@ -40,6 +40,7 @@ pub struct Work {
     pub grant: Grant,
     pub implementation: String,
     pub inputs: Vec<u8>,
+    pub repeats: BTreeMap<String, i64>,
 }
 
 struct Run {
@@ -101,8 +102,10 @@ impl Service {
             "root":{"type_id":"takler.bunch","name":"","flows":[]}
         }))
         .expect("static empty definition");
+        let mut engine = Engine::new(definition)?;
+        engine.manage_subtrees();
         Ok(Self {
-            engine: Engine::new(definition)?,
+            engine,
             catalog: Catalog::default(),
             attempts: Attempts::new(python_slots, shell_slots)?,
             slots: [python_slots, shell_slots],
@@ -182,6 +185,13 @@ impl Service {
     /// Publish only after successful settlement. Runtime-only transitions
     /// (e.g. a command slot release) also wake clients observing a run.
     fn publish(&mut self, capacity: bool, changed: bool) -> Result<(), Error> {
+        for effect in self.engine.take_subtree_effects() {
+            use takler_core::SubtreeEffect;
+            match effect {
+                SubtreeEffect::Completed(path) => self.clear_branch(&path, false)?,
+                SubtreeEffect::Repeated(path) => self.clear_branch(&path, true)?,
+            }
+        }
         let batch = self.engine.commit();
         if let Some(ref batch) = batch {
             // The last dependency check belongs to this node's current
@@ -687,11 +697,22 @@ impl Service {
                 vec![],
             ),
         };
+        let mut repeats = BTreeMap::new();
+        let mut current = Some(self.engine.node(&grant.ticket.path)?);
+        while let Some(at) = current {
+            if let Some(repeat) = &at.attributes().repeat
+                && let Some(value) = at.runtime().repeat_value()
+            {
+                repeats.entry(repeat.name.clone()).or_insert(value);
+            }
+            current = self.engine.parent(at.path())?;
+        }
         Ok(Some(Work {
             notice,
             grant,
             implementation,
             inputs,
+            repeats,
         }))
     }
 

@@ -160,10 +160,17 @@ impl Catalog {
                     "install job commands as local shell templates",
                 ));
             }
-            // Automatic subtree reset or completion can retire a descendant
-            // while its worker owns a grant. Require an explicit handoff.
-            if node.repeat.is_some() || node.complete_trigger.is_some() {
-                return Err(Error::State("automatic subtree resets are unsupported"));
+            if let Some(repeat) = &node.repeat
+                && (repeat.name.len() > 128
+                    || !repeat
+                        .name
+                        .bytes()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_')
+                    || node.user_parameters.iter().any(|p| p.name == repeat.name)
+                    || node.events.iter().any(|e| e.name == repeat.name)
+                    || node.meters.iter().any(|m| m.name == repeat.name))
+            {
+                return Err(Error::State("invalid or shadowed repeat name"));
             }
             if !node.type_id.is_task() {
                 for child in &mut node.children {

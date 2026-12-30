@@ -266,6 +266,7 @@ impl Context {
             .env("TAKLER_ADDRESS", self.address.to_string())
             .env("TAKLER_PATH", &grant.ticket.path)
             .env("TAKLER_TRY_NO", grant.ticket.try_no.to_string())
+            .env("TAKLER_REPEATS", serde_json::to_string(&work.repeats)?)
             .env("TAKLER_ATTEMPT", work.notice.attempt.to_string())
             .env("TAKLER_ATTEMPT_ID", &grant.attempt_id)
             .env("TAKLER_JOB_PASSWORD", grant.password.expose());

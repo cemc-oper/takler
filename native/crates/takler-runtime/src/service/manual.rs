@@ -113,22 +113,27 @@ impl Service {
                     self.engine.requeue_and_propagate(path)?;
                     true
                 };
-                // A large reset can coalesce into one structural change.
-                // Clear exactly this subtree, independently of that journal.
-                let run = self.runs.get_mut(&expected.path).unwrap();
-                for item in self.engine.subtree(path)? {
-                    self.checks.remove(item.path());
-                    if reset {
-                        run.clear_attempt(item.path());
-                    } else if item.status() != Status::Complete {
-                        run.clear_output(item.path());
-                    }
-                }
+                self.clear_branch(path, reset)?;
             }
             _ => unreachable!("manual operation"),
         }
         self.publish(false, true)?;
         self.control_result(path)
+    }
+
+    // A large reset can coalesce into one structural change. Clear exactly
+    // this subtree independently of that journal, including automatic resets.
+    pub(super) fn clear_branch(&mut self, path: &str, reset: bool) -> Result<(), Error> {
+        let run = self.runs.get_mut(super::owner(path)).unwrap();
+        for item in self.engine.subtree(path)? {
+            self.checks.remove(item.path());
+            if reset {
+                run.clear_attempt(item.path());
+            } else if item.status() != Status::Complete {
+                run.clear_output(item.path());
+            }
+        }
+        Ok(())
     }
 
     fn control_result(&self, path: &str) -> Result<Value, Error> {
