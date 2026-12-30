@@ -56,6 +56,7 @@ class Server(Client):
         if token is None and listen is not None:
             token = secrets.token_hex(32)
         self._token = token
+        self._token_file = None
         if type(shell_workers) is not int or not 0 <= shell_workers <= 64:
             raise ValueError("shell_workers must be an integer between 0 and 64")
         self._job_root = None if job_root is None else Path(job_root)
@@ -145,6 +146,22 @@ class Server(Client):
             self._host.listen(address, token)
             self._token = token
         return self.address
+
+    def rotate_token(self) -> str:
+        """Replace the management key and revoke all public reader leases.
+
+        The listener address and the authority of individual jobs stay unchanged.
+        """
+        from .bootstrap import publish_token
+
+        with self._lock:
+            self._require_open()
+            token = secrets.token_hex(32)
+            self._host.rotate_token(token)
+            self._token = token
+            if self._token_file is not None:
+                publish_token(self._token_file, token)
+            return token
 
     def connect(self):
         """Create a management client using the same network endpoint as other callers."""

@@ -52,6 +52,7 @@ def read_token(path: Path | str):
         info = os.fstat(fd)
         if (
             not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
             or info.st_mode & 0o077
             or info.st_uid != os.geteuid()
             or info.st_size not in (64, 65)
