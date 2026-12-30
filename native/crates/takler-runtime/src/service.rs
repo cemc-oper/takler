@@ -459,6 +459,7 @@ impl Service {
             SetEvent { .. } | SetMeter { .. } | SetParameter { .. }
         );
         let answer = match request {
+            Checkpoint {} => return Err(Error::State("checkpoint requires a durable owner")),
             OpenSnapshot { .. } | SnapshotPage { .. } | CloseSnapshot { .. } => {
                 return Err(Error::State("snapshot leases require the threaded runtime"));
             }

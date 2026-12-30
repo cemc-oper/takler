@@ -282,6 +282,73 @@ fn no_positive_grant_reply_if_the_durable_launch_fails() {
 }
 
 #[test]
+fn an_active_checkpoint_and_its_suffix_restore_the_same_shell_attempt() {
+    let dir = Area::new();
+    let first = Runtime::durable(1, 1, &dir.0, false).unwrap();
+    let api = first.endpoint();
+    let run = start(&api, Channel::Shell);
+    let work = api.take(Channel::Shell, TIMEOUT).unwrap().unwrap();
+    let n = work.notice.attempt;
+    let password = &work.grant.password;
+    let receipt = op(&api, json!({"op":"checkpoint"}));
+    assert_eq!(receipt["generation"], 1);
+    api.command_exit(work.notice, CommandExit::Success).unwrap();
+    api.progress(
+        n,
+        password.clone(),
+        Progress::Init {
+            task_id: "elsewhere".into(),
+        },
+    )
+    .unwrap();
+    op(&api, json!({"op":"halt"}));
+    first.park().unwrap();
+    assert!(!dir.0.join("primary").exists());
+    let first_copy = fs::read(dir.0.join("primary.1")).unwrap();
+    assert_eq!(first_copy, fs::read(dir.0.join("backup.1")).unwrap());
+    fs::write(dir.0.join("primary.1"), b"damaged").unwrap();
+    let second = dir.recover();
+    let api = second.endpoint();
+    let status = op(&api, json!({"op":"status"}));
+    assert_eq!(status["journal"]["generation"], 1);
+    assert_eq!(status["journal"]["through"], receipt["through"]);
+    assert_eq!(status["journal"]["repaired"], "primary");
+    assert_eq!(status["inflight"], 1);
+    assert_eq!(status["shell_free"], 1);
+    let node = op(&api, json!({"op":"inspect","path":"/demo/a"}));
+    assert_eq!(node["execution"]["task_id"], "elsewhere");
+    assert_eq!(node["execution"]["attempt"], n);
+    assert!(api.take(Channel::Shell, Duration::ZERO).unwrap().is_none());
+    api.register(key(), Channel::Shell, false).unwrap();
+    api.progress(
+        n,
+        password.clone(),
+        Progress::Complete { result: json!(91) },
+    )
+    .unwrap();
+    op(&api, json!({"op":"finish_recovery"}));
+    assert_eq!(op(&api, json!({"op":"checkpoint"}))["generation"], 2);
+    second.close().unwrap();
+    let third = dir.recover();
+    let api = third.endpoint();
+    let result = op(&api, json!({"op":"result","run":run}));
+    assert_eq!(result["outputs"]["/demo/a"], 91);
+    assert!(
+        api.progress(
+            n,
+            password.clone(),
+            Progress::Complete { result: json!(91) }
+        )
+        .is_err()
+    );
+    let status = op(&api, json!({"op":"status"}));
+    assert_eq!(status["terminal_reports"]["duplicates"], 1);
+    assert_eq!(status["journal"]["generation"], 2);
+    assert_eq!(status["inflight"], 0);
+    third.close().unwrap();
+}
+
+#[test]
 fn recovery_rechecks_sizes_and_never_treats_an_existing_store_as_empty() {
     let dir = Area::new();
     let first = Runtime::durable(1, 1, &dir.0, false).unwrap();

@@ -127,6 +127,7 @@ pub enum Request {
     },
     Halt {},
     Restart {},
+    Checkpoint {},
     FinishRecovery {},
 }
 

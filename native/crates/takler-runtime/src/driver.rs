@@ -1,6 +1,7 @@
 //! A bounded command channel is the only mutable entry to the service.
 //! The owner thread has no interpreter dependency and never calls a worker.
 
+mod checkpoint;
 mod mailbox;
 mod timing;
 mod views;
@@ -250,6 +251,7 @@ impl Runtime {
                     started: Instant::now(),
                     fault: None,
                     history,
+                    saving: None,
                     elapsed,
                     failed: false,
                 }
@@ -306,6 +308,7 @@ struct Driver {
     started: Instant,
     fault: Option<String>,
     history: Option<Journal>,
+    saving: Option<checkpoint::Saving>,
     elapsed: u64,
     failed: bool,
 }
@@ -313,6 +316,10 @@ struct Driver {
 impl Drop for Driver {
     fn drop(&mut self) {
         self.mailbox.close();
+        // Keep the directory lock until even an abandoned encoder has exited.
+        if let Some(saving) = self.saving.take() {
+            saving.discard();
+        }
     }
 }
 
@@ -345,6 +352,12 @@ impl Driver {
     fn handle(&mut self, action: Action) -> Result<Answer, Error> {
         let now = self.now();
         let value = match action {
+            Action::Command(Request::Checkpoint {}, local, _) => {
+                if !local {
+                    return Err(Error::State("checkpoint requires the local owner"));
+                }
+                self.start_checkpoint(now)?
+            }
             Action::Command(Request::OpenSnapshot { scope, ttl_ms }, _, None) => {
                 self.views.open(&mut self.service, scope, ttl_ms)?
             }
@@ -389,6 +402,10 @@ impl Driver {
                     value["snapshots"] = self.views.status();
                     if let Some(log) = &self.history {
                         value["journal"] = log.status();
+                        value["journal"]["pending"] = self
+                            .saving
+                            .as_ref()
+                            .map_or(Value::Null, checkpoint::Saving::status);
                     }
                 }
                 if (status || result)
@@ -458,7 +475,9 @@ impl Driver {
         let class = timing::Counters::class(&message.action);
         let started = Instant::now();
         let close = matches!(message.action, Action::Close | Action::Park);
-        let result = self.handle(message.action);
+        let result = self
+            .finish_checkpoint(close)
+            .and_then(|_| self.handle(message.action));
         class(&mut self.timing).add(started);
         let done = self.failed || (close && result.is_ok());
         if !self.failed {
@@ -472,6 +491,9 @@ impl Driver {
     fn run(&mut self) {
         let mut minute = None;
         loop {
+            if self.finish_checkpoint(false).is_err() {
+                return;
+            }
             self.views.expire(Instant::now());
             let now = self.now();
             let due = self.service.next_due();
@@ -492,6 +514,11 @@ impl Driver {
                     .service
                     .next_due()
                     .map_or(1000, |t| t.saturating_sub(now.elapsed_ms).min(1000));
+                let timeout = if self.saving.is_some() {
+                    timeout.min(10)
+                } else {
+                    timeout
+                };
                 match self.rx.recv_timeout(Duration::from_millis(timeout)) {
                     Ok(message) => {
                         if self.dispatch(message) {
@@ -513,6 +540,9 @@ impl Driver {
                 }
             }
             if self.service.pending() {
+                if self.finish_checkpoint(false).is_err() {
+                    return;
+                }
                 let started = Instant::now();
                 let now = self.now();
                 let notices = match self.service.advance(now) {

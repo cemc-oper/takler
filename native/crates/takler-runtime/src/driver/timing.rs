@@ -31,6 +31,9 @@ pub(super) struct Counters {
     pub(super) captures: Span,
     pub(super) slices: Span,
     pub(super) journal: Span,
+    pub(super) checkpoint_pin: Span,
+    pub(super) checkpoint_publish: Span,
+    pub(super) checkpoint_total: Span,
 }
 
 impl Counters {

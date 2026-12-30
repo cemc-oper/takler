@@ -101,6 +101,10 @@ impl Service {
 }
 
 impl Cut {
+    pub(crate) fn slots(&self) -> [usize; 2] {
+        self.owner.slots
+    }
+
     /// Called off the writer thread. Only immutable or owned data is reachable.
     pub(crate) fn image(self, generation: u64, through: u64) -> Result<Image, Error> {
         Ok(Image {

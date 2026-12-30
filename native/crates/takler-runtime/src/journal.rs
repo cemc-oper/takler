@@ -22,7 +22,7 @@ const IMAGE_LIMIT: usize = 512 * 1024 * 1024;
 const PRIMARY: &str = "primary";
 const BACKUP: &str = "backup";
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Head {
     generation: u64,
@@ -422,6 +422,9 @@ impl Journal {
         self.lock.sync_all().map_err(|_| IO)
     }
 }
+
+mod rotate;
+pub(crate) use rotate::Prepared;
 
 #[cfg(test)]
 mod tests;

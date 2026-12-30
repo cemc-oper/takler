@@ -63,6 +63,94 @@ fn records(log: &mut Journal) -> Vec<String> {
     items
 }
 
+fn prepared(log: &Journal, service: &mut crate::Service) -> super::Prepared {
+    log.plan([0, 0])
+        .unwrap()
+        .write(service.checkpoint(crate::Moment::default()).unwrap())
+        .unwrap()
+}
+
+#[test]
+fn publish_copies_only_the_suffix_including_a_committed_scan() {
+    let dir = Private::new();
+    let mut s = crate::Service::new(0, 0).unwrap();
+    let mut log = s.create_history(&dir.0).unwrap();
+    let now = crate::Moment::default();
+    for id in 1..=3 {
+        s.tick(now).unwrap();
+        s.save(&mut log, now, crate::service::history::Change::Tick)
+            .unwrap();
+        let draft = prepared(&log, &mut s);
+        // These records were accepted after the cut, on the old generation.
+        s.save(&mut log, now, crate::service::history::Change::Stop)
+            .unwrap();
+        s.tick(now).unwrap();
+        s.save(&mut log, now, crate::service::history::Change::Tick)
+            .unwrap();
+        let names = [PRIMARY, BACKUP].map(|v| dir.0.join(log.head.name(v)));
+        log.publish(draft).unwrap();
+        assert_eq!(log.checkpoint_id(), (id, id * 3 - 2));
+        assert_eq!(log.head.records, 3);
+        assert!(!log.head.scan.is_empty());
+        assert!(names.iter().all(|p| !p.exists()));
+        assert_eq!(dir.0.read_dir().unwrap().count(), 3);
+    }
+    let size = log.head.bytes;
+    log.primary.set_len(size - 5).unwrap();
+    drop(log);
+    let mut recovered = crate::Service::new(0, 0).unwrap();
+    let (log, _) = recovered.recover_history(&dir.0).unwrap();
+    assert_eq!(log.checkpoint_id(), (3, 7));
+    assert_eq!(log.completed, [5, 0]);
+    assert_eq!(log.head.records, 4);
+}
+
+#[test]
+fn never_drop_a_suffix_or_reclaim_a_locked_generation() {
+    for fault in ["reader", "modified", "appended", "tail", "marker"] {
+        let dir = Private::new();
+        let mut s = crate::Service::new(0, 0).unwrap();
+        let mut log = s.create_history(&dir.0).unwrap();
+        let draft = prepared(&log, &mut s);
+        let reader = file(&dir.0.join(PRIMARY), false).unwrap();
+        log.append(b"confirmed").unwrap();
+        let before = fs::read(dir.0.join("head")).unwrap();
+        match fault {
+            "reader" => reader.try_lock_shared().unwrap(),
+            "modified" => {
+                let path = dir
+                    .0
+                    .read_dir()
+                    .unwrap()
+                    .map(|e| e.unwrap().path())
+                    .find(|p| p.extension().is_some_and(|v| v == "draft"))
+                    .unwrap();
+                let mut data = fs::read(&path).unwrap();
+                data[7] ^= 1;
+                fs::write(path, data).unwrap();
+            }
+            "appended" => reader.set_len(log.head.bytes + 1).unwrap(),
+            "tail" => {
+                let mut a = fs::read(dir.0.join(BACKUP)).unwrap();
+                *a.last_mut().unwrap() ^= 1;
+                fs::write(dir.0.join(BACKUP), a).unwrap();
+            }
+            "marker" => {
+                file(&dir.0.join("next"), true).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let result = log.publish(draft);
+        if fault == "reader" {
+            assert_eq!(result, Err(Error::State("journal generation still in use")));
+        }
+        assert!(result.is_err(), "{fault}");
+        assert!(log.append(b"forbidden").is_err());
+        assert_eq!(fs::read(dir.0.join("head")).unwrap(), before);
+        assert!(dir.0.join(PRIMARY).exists() && dir.0.join(BACKUP).exists());
+    }
+}
+
 #[test]
 fn reject_unexplained_newer_generation_and_unbound_image() {
     for name in ["primary.1", "backup.7"] {
