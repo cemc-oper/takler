@@ -17,13 +17,19 @@ const IO: Error = Error::State("recovery journal I/O failed");
 const UNSAFE: Error = Error::State("expected private recovery files owned by this user");
 const LIMIT: u64 = 1024 * 1024 * 1024;
 const FRAME: usize = 68 * 1024 * 1024;
-const HEAD_LIMIT: usize = 1024;
+const HEAD_LIMIT: usize = 2048;
+const IMAGE_LIMIT: usize = 512 * 1024 * 1024;
 const PRIMARY: &str = "primary";
 const BACKUP: &str = "backup";
 
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Head {
+    generation: u64,
+    // Number of operations reflected in the first frame. 'records' counts
+    // physical frames in this generation, including the private image.
+    through: u64,
+    image_bytes: u64,
     records: u64,
     bytes: u64,
     sha256: [u8; 32],
@@ -31,6 +37,50 @@ struct Head {
     // committed in the marker before its frame reaches both copies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     scan: Vec<u8>,
+}
+
+impl Head {
+    fn name(&self, side: &str) -> String {
+        if self.generation == 0 {
+            side.into()
+        } else {
+            format!("{side}.{}", self.generation)
+        }
+    }
+
+    fn read(directory: &Path) -> Result<Self, Error> {
+        let mut raw = Vec::new();
+        file(&directory.join("head"), false)?
+            .take(HEAD_LIMIT as u64 + 1)
+            .read_to_end(&mut raw)
+            .map_err(|_| IO)?;
+        if raw.len() > HEAD_LIMIT {
+            return Err(BAD);
+        }
+        let head: Self = serde_json::from_slice(&raw).map_err(|_| BAD)?;
+        if head.records == 0
+            || head.bytes > LIMIT
+            || head.image_bytes < 5
+            || head.image_bytes > head.bytes
+            || head.image_bytes > IMAGE_LIMIT as u64 + 4
+            || head.records - 1 > (head.bytes - head.image_bytes) / 5
+            || head.through.checked_add(head.records).is_none()
+            || (head.generation == 0 && head.through != 0)
+        {
+            return Err(BAD);
+        }
+        // A possibly newer published copy makes an older marker unsafe.
+        // Incomplete non-authorizing drafts use a different namespace.
+        for entry in directory.read_dir().map_err(|_| IO)? {
+            let name = entry.map_err(|_| IO)?.file_name();
+            if let Some((PRIMARY | BACKUP, suffix)) = name.to_str().and_then(|s| s.split_once('.'))
+                && suffix.parse::<u64>().is_ok_and(|g| g > head.generation)
+            {
+                return Err(BAD);
+            }
+        }
+        Ok(head)
+    }
 }
 
 pub(crate) struct Journal {
@@ -172,6 +222,9 @@ impl Journal {
             digest: Sha256::new(),
             failed: false,
             head: Head {
+                generation: 0,
+                through: 0,
+                image_bytes: 0,
                 records: 0,
                 bytes: 0,
                 sha256: [0; 32],
@@ -187,23 +240,11 @@ impl Journal {
         if directory.join("next").try_exists().map_err(|_| IO)? {
             return Err(BAD);
         }
-        let mut raw = Vec::new();
-        file(&directory.join("head"), false)?
-            .take(HEAD_LIMIT as u64 + 1)
-            .read_to_end(&mut raw)
-            .map_err(|_| IO)?;
-        let head: Head = serde_json::from_slice(&raw).map_err(|_| BAD)?;
-        if raw.len() > HEAD_LIMIT
-            || head.records == 0
-            || head.bytes > LIMIT
-            || head.records > head.bytes / 5
-        {
-            return Err(BAD);
-        }
+        let head = Head::read(&directory)?;
         if !head.scan.is_empty() {
             let (prefix, body) = head.scan.split_first_chunk::<4>().ok_or(BAD)?;
             if head.records < 2
-                || head.scan.len() as u64 + 5 * (head.records - 1) > head.bytes
+                || head.image_bytes + head.scan.len() as u64 + 5 * (head.records - 2) > head.bytes
                 || body.is_empty()
                 || u32::from_le_bytes(*prefix) as usize != body.len()
                 || !is_scan(body)
@@ -213,8 +254,8 @@ impl Journal {
         }
         // Inspect both frontiers before writing even one byte. In
         // particular, a long copy still prevents a repair of its peer.
-        let primary = checked_copy(&directory.join(PRIMARY), &head)?;
-        let backup = checked_copy(&directory.join(BACKUP), &head)?;
+        let primary = checked_copy(&directory.join(head.name(PRIMARY)), &head)?;
+        let backup = checked_copy(&directory.join(head.name(BACKUP)), &head)?;
         let mut completed = [0; 2];
         let primary = primary
             .map(|c| c.finish(&head, &mut completed[0]))
@@ -225,13 +266,13 @@ impl Journal {
         let (primary, backup, digest, repaired) = match (primary, backup) {
             (Some((a, d)), Some((b, _))) => (a, b, d, None),
             (None, Some((mut b, d))) => (
-                restore(&directory, PRIMARY, &mut b, &head)?,
+                restore(&directory, &head.name(PRIMARY), &mut b, &head)?,
                 b,
                 d,
                 Some(PRIMARY),
             ),
             (Some((mut a, d)), None) => {
-                let b = restore(&directory, BACKUP, &mut a, &head)?;
+                let b = restore(&directory, &head.name(BACKUP), &mut a, &head)?;
                 (a, b, d, Some(BACKUP))
             }
             (None, None) => return Err(BAD),
@@ -250,8 +291,15 @@ impl Journal {
         })
     }
 
+    pub(crate) fn checkpoint_id(&self) -> (u64, u64) {
+        (self.head.generation, self.head.through)
+    }
+
     pub(crate) fn status(&self) -> serde_json::Value {
         serde_json::json!({"records":self.head.records,"bytes":self.head.bytes,
+            "generation":self.head.generation,"through":self.head.through,
+            "image_bytes":self.head.image_bytes,"tail_records":self.head.records-1,
+            "tail_bytes":self.head.bytes-self.head.image_bytes,
             "limit_bytes":LIMIT,"repaired":self.repaired,
             "completed_bytes":{"primary":self.completed[0],"backup":self.completed[1]}})
     }
@@ -265,11 +313,15 @@ impl Journal {
         self.primary.rewind().map_err(|_| IO)?;
         let mut remaining = self.head.bytes;
         let mut bytes = Vec::new();
-        for _ in 0..self.head.records {
+        for i in 0..self.head.records {
             let mut prefix = [0; 4];
             self.primary.read_exact(&mut prefix).map_err(|_| BAD)?;
             let n = u32::from_le_bytes(prefix) as usize;
-            if n == 0 || n > FRAME || n as u64 + 4 > remaining {
+            if n == 0
+                || n as u64 + 4 > remaining
+                || (i == 0 && n as u64 + 4 != self.head.image_bytes)
+                || (i != 0 && n > FRAME)
+            {
                 return Err(BAD);
             }
             remaining -= 4 + n as u64;
@@ -299,6 +351,11 @@ impl Journal {
         if bytes.is_empty()
             || bytes.len() > FRAME
             || self.head.bytes + 4 + bytes.len() as u64 > LIMIT
+            || self
+                .head
+                .through
+                .checked_add(self.head.records + 1)
+                .is_none()
         {
             return Err(Error::State("recovery journal size limit"));
         }
@@ -311,6 +368,13 @@ impl Journal {
         self.digest.update(prefix);
         self.digest.update(bytes);
         let mut next = Head {
+            generation: self.head.generation,
+            through: self.head.through,
+            image_bytes: if self.head.records == 0 {
+                4 + bytes.len() as u64
+            } else {
+                self.head.image_bytes
+            },
             records: self.head.records + 1,
             bytes: self.head.bytes + 4 + bytes.len() as u64,
             sha256: self.digest.clone().finalize().into(),
@@ -327,7 +391,9 @@ impl Journal {
             next.scan.extend_from_slice(bytes);
             // An interrupted draft cannot have changed either copy. A
             // successful recovery appends Recover before another scan.
-            let draft = self.directory.join(format!("scan-{}.draft", next.records));
+            let draft = self
+                .directory
+                .join(format!("scan-{}.draft", next.through + next.records));
             self.publish_head(&next, draft)?;
         }
         for f in [&mut self.primary, &mut self.backup] {

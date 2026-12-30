@@ -64,6 +64,32 @@ fn records(log: &mut Journal) -> Vec<String> {
 }
 
 #[test]
+fn reject_unexplained_newer_generation_and_unbound_image() {
+    for name in ["primary.1", "backup.7"] {
+        let dir = Private::new();
+        dir.two();
+        file(&dir.0.join(name), true).unwrap();
+        let before = fs::read(dir.0.join("head")).unwrap();
+        assert!(dir.open().is_err());
+        assert_eq!(fs::read(dir.0.join("head")).unwrap(), before);
+    }
+    let dir = Private::new();
+    let mut old = crate::Service::new(1, 1).unwrap();
+    let log = old.create_history(&dir.0).unwrap();
+    let mut head = log.head;
+    drop(log.lock);
+    head.generation = 1;
+    for side in [PRIMARY, BACKUP] {
+        fs::rename(dir.0.join(side), dir.0.join(head.name(side))).unwrap();
+    }
+    let marker = serde_json::to_vec(&head).unwrap();
+    fs::write(dir.0.join("head"), &marker).unwrap();
+    let mut replacement = crate::Service::new(1, 1).unwrap();
+    assert!(replacement.recover_history(&dir.0).is_err());
+    assert_eq!(fs::read(dir.0.join("head")).unwrap(), marker);
+}
+
+#[test]
 fn fresh_and_recovery_are_distinct_and_exclusive() {
     let dir = Private::new();
     assert!(dir.open().is_err());

@@ -76,12 +76,13 @@ impl Service {
         })?;
         let mut first = true;
         let mut last = Moment::default();
+        let (generation, through) = log.checkpoint_id();
         log.read(|line| {
             if first {
                 let image: Image = serde_json::from_slice(line).map_err(|_| {
                     Error::State("recovery requires the original checkpoint format")
                 })?;
-                (*self, last) = image.rebuild(self.slots, 0, 0)?;
+                (*self, last) = image.rebuild(self.slots, generation, through)?;
                 first = false;
                 return Ok(());
             }
