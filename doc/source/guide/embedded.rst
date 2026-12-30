@@ -245,6 +245,37 @@
   ``api.capabilities()["features"]`` 的 ``parameters`` 和 ``guarded_edits``
   分别表示支持参数读写和限定运行的操作。任务上报仍使用自己的尝试凭据。
 
+手动运行和重排任务
+------------------
+
+以下示例在输入事件尚未置位时手动运行一次检查，然后重排这组任务，
+只解除检查任务的触发条件。两次执行有独立的尝试身份。
+
+.. code-block:: bash
+
+   uv run --locked --all-groups python doc/examples/embedded/manual.py
+   uv run --locked --all-groups python doc/examples/embedded/manual.py --empty
+
+.. literalinclude:: ../../examples/embedded/manual.py
+   :language: python
+
+每个操作只针对一个目标，传入 ``expected=job.handle``。成功时返回提交当时
+的路径、状态、尝试号、尝试次数和版本。后续调度可能已使状态变化。
+目标不属于这次运行、运行已取消、尚在恢复或子树有未决尝试时会拒绝操作。
+若连接中断，先查 ``inspect`` 和 ``job.result()``。不要直接重发可能已生效的命令。
+
+* ``run_task`` 只允许排队中的单个任务跳过自身与祖先的时间及普通触发条件。
+  它仍遵守停派、暂停、延迟、完成条件、业务名额与执行槽。拿不到名额时立即报错。
+  Python 与 Shell 返回的 ``submitted`` 只是预留，领取时还会复查暂停和取消。
+* ``free_dep`` 解除排队节点的 ``trigger``、``time`` 或默认的 ``all``。
+  只作用于本节点，重排后失效。它不清除暂停，也不强制占用名额。
+* ``requeue`` 重置目标子树的尝试、事件、进度、依赖放行标记和本轮输出。
+  手动暂停和声明的参数保留，祖先的汇总状态同步更新。同一运行可以重新打开，
+  先前取到的结果保持原值。
+* ``force`` 可设置 ``queued``、``complete`` 或 ``aborted``，对组和 Flow
+  需显式传 ``recursive=True``。强制排队保留尝试次数、事件与进度。
+  设置完成不执行任务，也不生成输出。设置或清除事件用 ``event``。
+
 分页查看一个固定版本
 --------------------
 

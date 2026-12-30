@@ -17,7 +17,7 @@ def store(root: Path):
     return path
 
 
-@pytest.mark.parametrize("mode", ["single", "grouped"])
+@pytest.mark.parametrize("mode", ["single", "grouped", "manual"])
 def test_worker_process_dies_after_a_side_effect_without_a_result(tmp_path, mode):
     journal = store(tmp_path)
     script = textwrap.dedent("""
@@ -47,7 +47,12 @@ def test_worker_process_dies_after_a_side_effect_without_a_result(tmp_path, mode
         else:
             task = flow.task("send", once).needs("slot")
             flow.noop("tail", after=task)
+            if sys.argv[1] == "manual":
+                flow.event("ready")
+                task.when("/job:ready == set")
             job = server.begin(server.load(flow))
+            if sys.argv[1] == "manual":
+                server.run_task(task, expected=job.handle)
         job.wait(10)
     """)
     result = subprocess.run(
@@ -88,6 +93,9 @@ def test_worker_process_dies_after_a_side_effect_without_a_result(tmp_path, mode
         (pending,) = current.pending
         assert pending["attempt_id"] == attempt
         assert server.inspect("/job")["limits"]["slot"] == 1
+        for method in (server.requeue, server.run_task, server.free_dep):
+            with pytest.raises(RuntimeError, match="recovery"):
+                method("/job/send", expected=handle)
         assert server.status()["python_free"] == 1
         with pytest.raises(RuntimeError, match="recovery"):
             server.restart()

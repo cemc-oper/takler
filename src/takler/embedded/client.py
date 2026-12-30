@@ -302,6 +302,37 @@ class Client:
     ):
         self._command("set_meter", name=name, value=value, **_target(node, expected))
 
+    def _control(self, op, node, expected, **payload):
+        if not isinstance(expected, Handle):
+            raise TypeError("expected the current run handle")
+        return self._command(op, **_target(node, expected), **payload)
+
+    def requeue(self, node: str | Node, *, expected: Handle) -> dict:
+        """Reset an idle subtree, preserving manual holds and declared parameters."""
+        return self._control("requeue", node, expected)
+
+    def force(
+        self, node: str | Node, state: str, *, expected: Handle, recursive: bool = False
+    ) -> dict:
+        """Set a state without starting work. Groups require recursive=True."""
+        if state not in ("queued", "complete", "aborted"):
+            raise ValueError("expected queued, complete or aborted")
+        if not isinstance(recursive, bool):
+            raise TypeError("recursive must be a boolean")
+        return self._control("force", node, expected, state=state, recursive=recursive)
+
+    def free_dep(
+        self, node: str | Node, dependency: str = "all", *, expected: Handle
+    ) -> dict:
+        """Release the selected node's time or trigger gates until reset."""
+        if dependency not in ("all", "trigger", "time"):
+            raise ValueError("expected all, trigger or time")
+        return self._control("free_dep", node, expected, dependency=dependency)
+
+    def run_task(self, node: str | Node, *, expected: Handle) -> dict:
+        """Reserve a queued task once, ignoring ordinary trigger and time gates."""
+        return self._control("run_task", node, expected)
+
     def halt(self):
         self._command("halt")
 
