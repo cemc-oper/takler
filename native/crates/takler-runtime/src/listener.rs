@@ -46,6 +46,12 @@ struct Page {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ExportRequest {
+    start: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Detail {
     path: String,
     start: usize,
@@ -182,7 +188,7 @@ fn receive(
     let role = header[4];
     let max = match role {
         b'M' => MAX_FRAME,
-        b'W' | b'V' => 128,
+        b'W' | b'V' | b'E' => 128,
         b'D' | b'R' => 32 * 1024,
         b'C' => MAX_PAYLOAD + 4096,
         _ => return Err(INVALID),
@@ -226,6 +232,11 @@ fn receive(
             client
                 .read_page(key, page.start, page.limit)
                 .map_err(|_| DENIED)
+        }
+        b'E' => {
+            let read: ExportRequest = serde_json::from_slice(&body).map_err(|_| INVALID)?;
+            let key = std::str::from_utf8(given).map_err(|_| DENIED)?;
+            client.read_export(key, read.start)
         }
         b'R' => {
             let read = serde_json::from_slice(&body).map_err(|_| INVALID)?;

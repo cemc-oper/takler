@@ -105,6 +105,19 @@ pub enum Request {
         #[serde(default)]
         parameters: Vec<String>,
     },
+    OpenExport {
+        scope: Option<Handle>,
+        ttl_ms: u64,
+        #[serde(default)]
+        parameters: Vec<String>,
+    },
+    ExportChunk {
+        token: String,
+        start: Option<usize>,
+    },
+    CancelExport {
+        token: String,
+    },
     SnapshotDetail {
         token: String,
         path: String,
@@ -259,6 +272,9 @@ impl Request {
                 | Self::Inspect { .. }
                 | Self::GetParameter { .. }
                 | Self::Result { .. }
+                | Self::OpenExport { .. }
+                | Self::ExportChunk { .. }
+                | Self::CancelExport { .. }
                 | Self::OpenSnapshot { .. }
                 | Self::SnapshotPage { .. }
                 | Self::SnapshotDetail { .. }

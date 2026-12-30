@@ -491,7 +491,10 @@ impl Service {
             OpenWatch { .. } | Watch { .. } | CloseWatch { .. } => {
                 return Err(Error::State("watch requires the threaded runtime"));
             }
-            OpenSnapshot { .. }
+            OpenExport { .. }
+            | ExportChunk { .. }
+            | CancelExport { .. }
+            | OpenSnapshot { .. }
             | SnapshotDetail { .. }
             | SnapshotPage { .. }
             | CloseSnapshot { .. } => {

@@ -46,6 +46,7 @@ enum Answer {
     Data(Response),
     Work(Option<Box<Work>>),
     Page(Arc<crate::Snapshot>, usize, usize),
+    Export(Arc<crate::Export>, usize),
     WatchPage(Arc<watch::Batch>, usize, usize),
     Detail(Arc<crate::Snapshot>, String, usize, usize),
     Retired(Vec<String>),
@@ -94,6 +95,10 @@ impl Endpoint {
                 epoch: snapshot.epoch(),
                 value: snapshot.page(start, limit)?,
             }),
+            Answer::Export(export, start) => Ok(Response {
+                epoch: export.epoch(),
+                value: export.chunk(start)?,
+            }),
             Answer::WatchPage(batch, start, limit) => Ok(Response {
                 epoch: batch.view.epoch(),
                 value: batch.page(start, limit)?,
@@ -140,6 +145,15 @@ impl Endpoint {
         let request = Request::Watch {
             token: key.to_owned(),
             read,
+        };
+        self.call(Action::Command(request, false, None), Some(permit))
+    }
+
+    pub(crate) fn read_export(&self, key: &str, start: Option<usize>) -> Result<Response, Error> {
+        let permit = self.mailbox.admit(key.len() + 128)?;
+        let request = Request::ExportChunk {
+            token: key.to_owned(),
+            start,
         };
         self.call(Action::Command(request, false, None), Some(permit))
     }
@@ -453,9 +467,38 @@ impl Driver {
                 },
                 _,
                 None,
-            ) => self
-                .views
-                .open(&mut self.service, scope, ttl_ms, parameters)?,
+            ) => self.views.open(
+                &mut self.service,
+                scope,
+                ttl_ms,
+                parameters,
+                views::Kind::Snapshot,
+            )?,
+            Action::Command(
+                Request::OpenExport {
+                    scope,
+                    ttl_ms,
+                    parameters,
+                },
+                _,
+                None,
+            ) => self.views.open(
+                &mut self.service,
+                scope,
+                ttl_ms,
+                parameters,
+                views::Kind::Export,
+            )?,
+            Action::Command(Request::ExportChunk { token, start }, _, None) => {
+                let export = self.views.export(&token)?;
+                if let Some(start) = start {
+                    return Ok(Answer::Export(export, start));
+                }
+                json!({"stamp":export.stamp()})
+            }
+            Action::Command(Request::CancelExport { token }, _, None) => {
+                json!(self.views.release(&token, views::Kind::Export))
+            }
             Action::Command(
                 Request::SnapshotDetail {
                     token,
@@ -478,7 +521,7 @@ impl Driver {
                 return Ok(Answer::Page(self.views.page(&token)?, start, limit));
             }
             Action::Command(Request::CloseSnapshot { token }, _, None) => {
-                json!(self.views.release(&token))
+                json!(self.views.release(&token, views::Kind::Snapshot))
             }
             Action::Command(Request::RunTask { path, expected }, ..) => {
                 let (value, notices) = self.service.run_task(&path, &expected)?;

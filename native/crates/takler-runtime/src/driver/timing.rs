@@ -30,6 +30,7 @@ pub(super) struct Counters {
     pub(super) reads: Span,
     pub(super) feedback: Span,
     pub(super) captures: Span,
+    pub(super) export_chunks: Span,
     pub(super) watch_polls: Span,
     pub(super) watch_acks: Span,
     pub(super) slices: Span,
@@ -42,9 +43,12 @@ pub(super) struct Counters {
 impl Counters {
     pub(super) fn class(action: &Action) -> fn(&mut Self) -> &mut Span {
         match action {
-            Action::Command(Request::OpenSnapshot { .. } | Request::OpenWatch { .. }, ..) => {
-                |c| &mut c.captures
-            }
+            Action::Command(
+                Request::OpenSnapshot { .. }
+                | Request::OpenExport { .. }
+                | Request::OpenWatch { .. },
+                ..,
+            ) => |c| &mut c.captures,
             Action::Command(
                 Request::Watch {
                     read: WatchRead::Poll { .. },
@@ -59,6 +63,9 @@ impl Counters {
                 },
                 ..,
             ) => |c| &mut c.watch_acks,
+            Action::Command(Request::ExportChunk { start: Some(_), .. }, ..) => {
+                |c| &mut c.export_chunks
+            }
             Action::Command(request, ..) if request.is_read() => |c| &mut c.reads,
             Action::Launch(_) | Action::Exit(..) | Action::Update(..) | Action::Cancelled(_) => {
                 |c| &mut c.feedback

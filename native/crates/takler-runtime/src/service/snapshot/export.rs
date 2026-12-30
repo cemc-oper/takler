@@ -42,6 +42,10 @@ impl Export {
         }
     }
 
+    pub(crate) fn stamp(&self) -> Value {
+        self.view.stamp()
+    }
+
     pub fn epoch(&self) -> u64 {
         self.view.epoch()
     }

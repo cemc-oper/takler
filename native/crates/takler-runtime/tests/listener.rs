@@ -110,7 +110,45 @@ fn view_keys_cannot_act_as_managers_or_change_their_flow_scope() {
     );
     assert!(connect(address, b'V', &manager, json!({"start":0,"limit":1}))["error"].is_string());
     assert_eq!(control(json!({"op":"status"}))["value"]["running"], true);
+    let export = control(json!({"op":"open_export","scope":flow,"ttl_ms":30000}))["value"].clone();
+    let export_key = export["token"].as_str().unwrap();
+    let part = |key: &str| connect(address, b'E', key, json!({"start":0}));
+    for key in [token, &manager] {
+        assert!(part(key)["error"].is_string());
+    }
+    for (role, body) in [
+        (b'M', json!({"op":"halt"})),
+        (b'V', json!({"start":0,"limit":1})),
+        (b'D', json!({"path":"/post/a","start":0,"limit":8})),
+        (b'R', json!({"op":"poll"})),
+        (b'E', json!({"start":0,"scope":null})),
+    ] {
+        assert!(connect(address, role, export_key, body)["error"].is_string());
+    }
+    assert_eq!(
+        control(json!({"op":"cancel_export","token":token}))["value"],
+        false
+    );
+    assert_eq!(
+        control(json!({"op":"close_snapshot","token":export_key}))["value"],
+        false
+    );
+    assert_eq!(
+        connect(address, b'E', export_key, json!({}))["value"]["stamp"],
+        view["stamp"]
+    );
     let run = control(json!({"op":"begin","definition":flow}));
+    let result = part(export_key);
+    assert_eq!(result["value"]["stamp"], view["stamp"]);
+    assert_eq!(result["value"]["rows"], 2);
+    for hidden in ["post2", "cycle", token, &manager, export_key] {
+        assert!(!result.to_string().contains(hidden));
+    }
+    assert_eq!(
+        control(json!({"op":"cancel_export","token":export_key}))["value"],
+        true
+    );
+    assert!(part(export_key)["error"].is_string());
     let work = endpoint
         .take(Channel::Python, Duration::from_secs(2))
         .unwrap()
