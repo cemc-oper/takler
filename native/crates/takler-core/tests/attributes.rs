@@ -47,6 +47,57 @@ fn nullable_local_values_override_generated_and_inherited_values() {
 }
 
 #[test]
+fn user_edits_keep_bindings_and_leave_old_reads_frozen() {
+    let mut e = load(json!({
+        "name":"f","type_id":"takler.flow","user_parameters":[{"name":"x","value":1}],
+        "children":[{"name":"g","type_id":"takler.container","trigger":"/f:x >= 2",
+            "children":[{"name":"t","type_id":"takler.task",
+                         "user_parameters":[{"name":"x","value":null}]}]}]
+    }))
+    .unwrap();
+    e.begin().unwrap();
+    e.commit();
+    let root = e.key("/f").unwrap();
+    let group = e.key("/f/g").unwrap();
+    let leaf = e.key("/f/g/t").unwrap();
+    assert!(!e.evaluate_trigger("/f/g", false).unwrap());
+    let old = e.pin_runtime().unwrap();
+    e.set_user_parameter(root, "x", Value::Integer(1)).unwrap();
+    assert!(e.set_user_parameter(root, "x", Value::Bool(true)).is_err());
+    assert!(e.set_user_parameter(group, "x", Value::Integer(2)).is_err());
+    assert!(e.user_parameter(group, "x", false).is_err());
+    assert!(e.user_parameter(root, "DATE", true).is_err());
+    assert!(e.commit().is_none());
+    let large = Value::Unsigned(u64::MAX);
+    e.set_user_parameter(root, "x", large.clone()).unwrap();
+    let batch = e.commit().unwrap();
+    assert!(batch.scheduling.state);
+    assert_eq!(batch.changes.len(), 1);
+    assert!(
+        batch.changes[0]
+            .fields
+            .contains(takler_core::Fields::PARAMETERS)
+    );
+    assert_eq!(
+        old.node("/f").unwrap().spec.user_parameters[0].value,
+        Value::Integer(1)
+    );
+    assert_eq!(
+        e.pin_runtime()
+            .unwrap()
+            .node("/f")
+            .unwrap()
+            .spec
+            .user_parameters[0]
+            .value,
+        large
+    );
+    assert_eq!(e.user_parameter(group, "x", true).unwrap(), &large);
+    assert_eq!(e.user_parameter(leaf, "x", true).unwrap(), &Value::Null);
+    assert!(e.evaluate_trigger("/f/g", false).unwrap());
+}
+
+#[test]
 fn reject_presence_of_wrong_kind_fields_even_when_empty() {
     for (kind, extra) in [
         ("takler.bunch", json!({"children":[]})),

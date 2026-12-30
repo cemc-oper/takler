@@ -324,6 +324,57 @@ impl Engine {
         self.write_attribute(self.key_at(target_id), value)
     }
 
+    /// Read a user declaration only. Generated runtime values (including job
+    /// credentials) must never be returned by the parameter management API.
+    pub fn user_parameter(
+        &self,
+        key: NodeKey,
+        name: &str,
+        inherit: bool,
+    ) -> Result<&crate::Value, Error> {
+        let mut current = Some(self.slot(key)?);
+        while let Some(id) = current {
+            let n = &self.nodes[id];
+            if let Some(p) = n.spec.user_parameters.iter().find(|p| p.name == name) {
+                return Ok(&p.value);
+            }
+            current = n.parent.filter(|_| inherit);
+        }
+        Err(Error::State("undeclared user parameter"))
+    }
+
+    /// Write only at the declaring node. Bound terms keep their original
+    /// index and type, and a repeated assignment creates no new revision.
+    pub fn set_user_parameter(
+        &mut self,
+        key: NodeKey,
+        name: &str,
+        value: crate::Value,
+    ) -> Result<(), Error> {
+        use crate::Value::*;
+        self.require_control()?;
+        let id = self.slot(key)?;
+        let param = self.nodes[id]
+            .spec
+            .user_parameters
+            .iter_mut()
+            .find(|p| p.name == name)
+            .ok_or(Error::State("no local declaration for parameter"))?;
+        if param.value == value {
+            return Ok(());
+        }
+        match (&param.value, &value) {
+            (Integer(_) | Unsigned(_), Integer(_) | Unsigned(_))
+            | (Bool(_), Bool(_))
+            | (Text(_), Text(_)) => {}
+            (Float(_), Float(x)) if x.is_finite() => {}
+            _ => return Err(Error::State("parameter type mismatch")),
+        }
+        param.value = value;
+        self.changed(id, crate::Fields::PARAMETERS | crate::Fields::DEFINITION);
+        Ok(())
+    }
+
     pub fn write_attribute(&mut self, key: NodeKey, value: Update<'_>) -> Result<(), Error> {
         self.require_control()?;
         self.apply_attribute(key, value)
