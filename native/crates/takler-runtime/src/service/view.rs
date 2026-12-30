@@ -1,32 +1,59 @@
 //! Read-only projections. Execution credentials remain in the service.
-use super::{RESULT_BUDGET, Service, owner, snapshot::PAGE_SIZE};
+use super::{RESULT_BUDGET, Run, Service, owner, snapshot::PAGE_SIZE};
 use crate::{Channel, EMBEDDED_API, Handle, Implementation, MAX_PAYLOAD, Stage};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use takler_core::{Error, Status};
+
+#[derive(Clone, Copy, Default)]
+struct Activity {
+    active: bool,
+    uncertain: bool,
+}
+
+impl Activity {
+    fn observe(&mut self, stage: Stage) {
+        self.active = true;
+        self.uncertain |= matches!(stage, Stage::Uncertain | Stage::Detached);
+    }
+}
 
 impl Service {
     pub(super) fn phase(&self, path: &str) -> Result<&'static str, Error> {
-        let run = &self.runs[path];
+        self.run_phase(&self.runs[path], || {
+            let mut activity = Activity::default();
+            for (ticket, _, stage) in self.attempts.active() {
+                if owner(&ticket.path) == path {
+                    activity.observe(stage);
+                    if activity.uncertain {
+                        break;
+                    }
+                }
+            }
+            activity
+        })
+    }
+
+    fn run_phase(
+        &self,
+        run: &Run,
+        activity: impl FnOnce() -> Activity,
+    ) -> Result<&'static str, Error> {
         if run.handle.run == 0 {
             return Ok("loaded");
         }
         if run.due.is_some() {
             return Ok("scheduled");
         }
-        let mut active = false;
-        for (ticket, _, stage) in self.attempts.active() {
-            if owner(&ticket.path) == path {
-                if matches!(stage, Stage::Uncertain | Stage::Detached) {
-                    return Ok("uncertain");
-                }
-                active = true;
-            }
+        let Activity { active, uncertain } = activity();
+        if uncertain {
+            return Ok("uncertain");
         }
         if run.cancelled {
             return Ok(if active { "cancelling" } else { "cancelled" });
         }
         if !active {
+            let path = &run.handle.path;
             match self.engine.node(path)?.status() {
                 Status::Complete => return Ok("complete"),
                 Status::Aborted if !self.rotation.contains(self.engine.key(path)?) => {
@@ -63,17 +90,30 @@ impl Service {
     }
 
     pub(super) fn status(&self) -> Result<Value, Error> {
+        // Group outstanding attempts once per read. Borrow the flow names
+        // only while constructing this response on the owner thread.
+        let mut activity: HashMap<&str, Activity> = HashMap::new();
+        let mut inflight = 0usize;
+        for (ticket, _, stage) in self.attempts.active() {
+            activity
+                .entry(owner(&ticket.path))
+                .or_default()
+                .observe(stage);
+            inflight += 1;
+        }
         let mut flows = Vec::with_capacity(self.runs.len());
         for (path, run) in &self.runs {
-            flows.push(
-                json!({"handle":run.handle,"state":self.phase(path)?,"ephemeral":!run.local.is_empty()}),
-            );
+            let state = self.run_phase(run, || {
+                activity.get(path.as_str()).copied().unwrap_or_default()
+            })?;
+            flows
+                .push(json!({"handle":run.handle,"state":state,"ephemeral":!run.local.is_empty()}));
         }
         Ok(
             json!({"flows":flows,"running":self.engine.service().running(),"revision":self.engine.revision(),
             "observation":self.observation,"epoch":self.epoch,"metrics":self.metrics,
             "recovering":self.missing.is_some(),"missing":self.missing,
-            "pending_flows":self.rotation.len(),"inflight":self.attempts.active().count(),
+            "pending_flows":self.rotation.len(),"inflight":inflight,
             "python_free":self.attempts.free(Channel::Python),"shell_free":self.attempts.free(Channel::Shell)}),
         )
     }

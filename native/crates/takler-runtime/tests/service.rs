@@ -319,6 +319,95 @@ fn a_late_error_is_inspectable_but_never_overwrites_a_child_result() {
 }
 
 #[test]
+fn status_groups_attempts_without_losing_uncertainty_or_mixing_flow_names() {
+    use takler_runtime::CommandExit;
+
+    let mut s = Service::new(0, 4).unwrap();
+    s.register(
+        Implementation {
+            type_id: "site.submit".into(),
+            version: 1,
+        },
+        Channel::Shell,
+        false,
+    )
+    .unwrap();
+    let mut handles = vec![];
+    for name in ["f", "ff", "later", "loaded"] {
+        let actions = ["a", "b"].map(|task| {
+            json!([
+                format!("/{name}/{task}"),
+                {"kind":"shell","implementation":{"type_id":"site.submit","version":1}}
+            ])
+        });
+        let load = json!({"op":"load","document":{
+            "flow":{"type_id":"takler.flow","name":name,"children":[
+                {"name":"a","type_id":"takler.shell"}, {"name":"b","type_id":"takler.shell"}
+            ]}, "actions":actions
+        }});
+        let definition = exec(&mut s, load).unwrap();
+        let handle = if name == "loaded" {
+            definition
+        } else {
+            let delay = if name == "later" { 80 } else { 0 };
+            exec(
+                &mut s,
+                json!({"op":"begin","definition":definition,"delay_ms":delay}),
+            )
+            .unwrap()
+        };
+        handles.push(handle);
+    }
+    let check = |s: &mut Service, inflight, first, second| {
+        let epoch = s.epoch();
+        let view = exec(s, json!({"op":"status"})).unwrap();
+        assert_eq!(view["inflight"], inflight);
+        assert_eq!(view["flows"].as_array().unwrap().len(), 4);
+        for (i, expected) in [first, second, "scheduled", "loaded"].iter().enumerate() {
+            let row = &view["flows"][i];
+            assert_eq!(row["handle"], handles[i]);
+            assert_eq!(row["state"], *expected);
+            let one = exec(s, json!({"op":"result","run":handles[i]})).unwrap();
+            assert_eq!(row["state"], one["state"]);
+        }
+        assert_eq!(s.epoch(), epoch);
+    };
+    let mut jobs = std::collections::BTreeMap::new();
+    let notices = pending(&mut s);
+    assert_eq!(notices.len(), 4);
+    check(&mut s, 4, "running", "running");
+    for notice in notices {
+        let grant = s.launch(notice).unwrap().unwrap().grant;
+        // The uncertain attempt comes first in one flow and last in the other.
+        let exit = match grant.ticket.path.as_str() {
+            "/f/a" | "/ff/b" => CommandExit::Unknown,
+            _ => CommandExit::Success,
+        };
+        s.command_exit(notice, exit).unwrap();
+        jobs.insert(grant.ticket.path, (notice.attempt, grant.password));
+    }
+    exec(&mut s, json!({"op":"cancel","run":handles[0]})).unwrap();
+    check(&mut s, 4, "uncertain", "uncertain");
+    for (path, left, first, second) in [
+        ("/f/a", 3, "cancelling", "uncertain"),
+        ("/ff/b", 2, "cancelling", "running"),
+        ("/f/b", 1, "cancelled", "running"),
+        ("/ff/a", 0, "cancelled", "complete"),
+    ] {
+        let (id, key) = jobs.remove(path).unwrap();
+        s.progress(
+            id,
+            &key,
+            Progress::Complete {
+                result: Value::Null,
+            },
+        )
+        .unwrap();
+        check(&mut s, left, first, second);
+    }
+}
+
+#[test]
 fn management_cannot_install_code_grant_execution_or_forge_a_worker_exit() {
     for op in ["register", "install", "launch", "command_exit", "report"] {
         assert!(serde_json::from_value::<Request>(json!({"op":op})).is_err());
