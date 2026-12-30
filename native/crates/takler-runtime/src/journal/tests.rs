@@ -428,6 +428,47 @@ fn do_not_roll_back_a_grant_to_an_older_backup_or_marker() {
 }
 
 #[test]
+fn a_live_owner_cannot_acknowledge_writes_to_displaced_files() {
+    for fault in ["both", "marker", "directory", "permissions"] {
+        let dir = Private::new();
+        dir.two();
+        let mut owner = dir.open().unwrap();
+        let displaced = dir.0.with_extension("displaced");
+        match fault {
+            "both" => {
+                for name in [PRIMARY, BACKUP] {
+                    let path = dir.0.join(name);
+                    let original = path.with_extension("old");
+                    fs::rename(&path, &original).unwrap();
+                    fs::copy(original, path).unwrap();
+                }
+            }
+            "marker" => fs::write(dir.0.join("head"), b"truncated").unwrap(),
+            "directory" => {
+                fs::rename(&dir.0, &displaced).unwrap();
+                fs::DirBuilder::new().mode(0o700).create(&dir.0).unwrap();
+                for name in [PRIMARY, BACKUP, "head"] {
+                    fs::copy(displaced.join(name), dir.0.join(name)).unwrap();
+                }
+            }
+            "permissions" => {
+                fs::set_permissions(dir.0.join(BACKUP), fs::Permissions::from_mode(0o644)).unwrap()
+            }
+            _ => unreachable!(),
+        }
+        let contents = || [PRIMARY, BACKUP, "head"].map(|name| fs::read(dir.0.join(name)).unwrap());
+        let before = contents();
+        let outcome = owner.append(b"permission");
+        if fault == "directory" {
+            fs::remove_dir_all(&displaced).unwrap()
+        }
+        assert!(outcome.is_err(), "{fault}");
+        assert_eq!(contents(), before);
+        assert!(owner.append_scan(b"scan").is_err());
+    }
+}
+
+#[test]
 fn failed_commit_poisoning_survives_reopen() {
     let dir = Private::new();
     let mut owner = Journal::create(&dir.0, &"a".repeat(64)).unwrap();

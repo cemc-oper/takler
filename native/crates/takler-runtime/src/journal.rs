@@ -105,6 +105,7 @@ pub(crate) struct Journal {
     lock: File,
     primary: File,
     backup: File,
+    files: [FileStamp; 2],
     digest: Sha256,
     head: Head,
     repaired: Option<&'static str>,
@@ -114,6 +115,35 @@ pub(crate) struct Journal {
 
 fn private(meta: &fs::Metadata) -> bool {
     meta.uid() == Uid::effective().as_raw() && meta.mode() & 0o077 == 0
+}
+
+// A held descriptor survives unlink or rename. Verify its directory entry,
+// including replacement by another file of exactly the committed length.
+#[derive(PartialEq, Eq)]
+struct FileStamp {
+    device: u64,
+    inode: u64,
+    bytes: u64,
+    changed: (i64, i64),
+}
+
+impl FileStamp {
+    fn read(meta: fs::Metadata) -> Result<Self, Error> {
+        if !meta.is_file() || !private(&meta) || meta.nlink() != 1 {
+            return Err(UNSAFE);
+        }
+        Ok(Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            bytes: meta.len(),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+
+    fn held(a: &File, b: &File) -> Result<[Self; 2], Error> {
+        let stamp = |f: &File| Self::read(f.metadata().map_err(|_| IO)?);
+        Ok([stamp(a)?, stamp(b)?])
+    }
 }
 
 fn acquire(path: &Path) -> Result<(PathBuf, File), Error> {
@@ -224,6 +254,30 @@ fn restore(dir: &Path, name: &str, source: &mut File, head: &Head) -> Result<Fil
 }
 
 impl Journal {
+    fn verify_paths(&self) -> Result<(), Error> {
+        let live = fs::symlink_metadata(&self.directory).map_err(|_| IO)?;
+        let locked = self.lock.metadata().map_err(|_| IO)?;
+        if !live.is_dir()
+            || !private(&live)
+            || (live.dev(), live.ino()) != (locked.dev(), locked.ino())
+        {
+            return Err(UNSAFE);
+        }
+        for (side, expected) in [PRIMARY, BACKUP].into_iter().zip(&self.files) {
+            let path = self.directory.join(self.head.name(side));
+            let stamp = FileStamp::read(fs::symlink_metadata(path).map_err(|_| IO)?)?;
+            if stamp.bytes != self.head.bytes || stamp != *expected {
+                return Err(BAD);
+            }
+        }
+        if self.directory.join("next").try_exists().map_err(|_| IO)?
+            || self.head.records != 0 && Head::read(&self.directory)? != self.head
+        {
+            return Err(BAD);
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_threshold(size: u64) -> Result<(), Error> {
         if !(4096..=MAX_TAIL_BYTES).contains(&size) {
             return Err(Error::State("checkpoint_bytes must be in 4096..=268435456"));
@@ -255,6 +309,7 @@ impl Journal {
         let primary = file(&directory.join(PRIMARY), true)?;
         let backup = file(&directory.join(BACKUP), true)?;
         Ok(Self {
+            files: FileStamp::held(&primary, &backup)?,
             checkpoint_bytes: DEFAULT_CHECKPOINT_BYTES,
             directory,
             lock,
@@ -334,6 +389,7 @@ impl Journal {
         };
         lock.sync_all().map_err(|_| IO)?;
         Ok(Self {
+            files: FileStamp::held(&primary, &backup)?,
             checkpoint_bytes: DEFAULT_CHECKPOINT_BYTES,
             directory,
             lock,
@@ -423,11 +479,7 @@ impl Journal {
             return Err(Error::State("recovery journal size limit"));
         }
         let prefix = (bytes.len() as u32).to_le_bytes();
-        for f in [&self.primary, &self.backup] {
-            if f.metadata().map_err(|_| IO)?.len() != self.head.bytes {
-                return Err(BAD);
-            }
-        }
+        self.verify_paths()?;
         self.digest.update(prefix);
         self.digest.update(bytes);
         let mut next = Head {
@@ -445,10 +497,7 @@ impl Journal {
             scan: Vec::new(),
         };
         if scan {
-            if self.head.records == 0
-                || bytes.len() > HEAD_LIMIT
-                || self.directory.join("next").try_exists().map_err(|_| IO)?
-            {
+            if self.head.records == 0 || bytes.len() > HEAD_LIMIT {
                 return Err(BAD);
             }
             next.scan.extend_from_slice(&prefix);
@@ -470,6 +519,8 @@ impl Journal {
             self.publish_head(&next, self.directory.join("next"))?;
         }
         self.head = next;
+        self.files = FileStamp::held(&self.primary, &self.backup)?;
+        self.verify_paths()?;
         self.failed = false;
         Ok(())
     }

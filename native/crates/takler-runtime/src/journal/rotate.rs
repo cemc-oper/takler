@@ -141,6 +141,7 @@ fn verify(path: &Path, held: &File, len: u64) -> Result<(), Error> {
 
 impl Journal {
     pub(crate) fn plan(&self, slots: [usize; 2]) -> Result<Plan, Error> {
+        self.verify_paths()?;
         if self.failed || self.head.records == 0 || self.head.generation == u64::MAX {
             return Err(BAD);
         }
@@ -156,14 +157,13 @@ impl Journal {
     /// every operation up to the same frontier as the previous durable owner.
     pub(crate) fn publish(&mut self, mut prepared: Prepared) -> Result<(), Error> {
         self.failed = true;
+        self.verify_paths()?;
         let old = &self.head;
         let source = &prepared.source;
         if source.generation != old.generation
             || source.through != old.through
             || source.bytes > old.bytes
             || source.records > old.records
-            || self.directory.join("next").try_exists().map_err(|_| IO)?
-            || Head::read(&self.directory)? != *old
         {
             return Err(BAD);
         }
@@ -198,6 +198,8 @@ impl Journal {
         self.backup = prepared.backup;
         self.digest = prepared.digest;
         self.head = prepared.head;
+        self.files = FileStamp::held(&self.primary, &self.backup)?;
+        self.verify_paths()?;
         self.failed = false;
         Ok(())
     }
