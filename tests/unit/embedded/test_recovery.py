@@ -204,3 +204,80 @@ def test_persisted_tasks_must_be_stable_and_corrupt_copies_never_authorize_retri
     with pytest.raises(RuntimeError, match="incomplete"):
         tk.Server(journal=journal, recover=True)
     assert not list(journal.glob("jobs/*"))
+
+
+def test_recover_a_cross_flow_command_without_repeating_the_submit_or_its_predecessor(
+    tmp_path,
+):
+    journal = store(tmp_path)
+    calls = []
+
+    @tk.task(type_id="site.stage", version=2)
+    def stage(ctx):
+        calls.append(ctx.path)
+        return ctx.path
+
+    template = tk.Shell(
+        type_id="site.submit",
+        script='#!/bin/sh\nprintf "%s\\n" "$TAKLER_ATTEMPT_ID" > receipt\n',
+        job_cmd='"$TAKLER_JOB" && exit 42',
+    )
+    outer = tk.Flow("outer").limit("jobs", 1)
+    inner = tk.Flow("inner")
+    prepare = outer.task("prepare", stage)
+    send = inner.shell("send", template, after=prepare).needs("jobs", owner=outer)
+    outer.task("finish", stage, after=send)
+
+    with tk.Server(journal=journal, listen="127.0.0.1:0") as owner:
+        owner.register(stage, template)
+        with owner.connect() as client:
+            definitions = client.load_many([outer, inner])
+            first, second = client.begin_many(definitions)
+            result = second.wait(10)
+            assert result.state == "uncertain"
+            (pending,) = result.pending
+            handles = [first.handle, second.handle]
+            with pytest.raises(RuntimeError, match="outstanding"):
+                client.begin_many(handles, force=True)
+            assert calls == ["/outer/prepare"]
+            assert owner.inspect(outer)["limits"]["jobs"] == 1
+        owner.halt()
+        owner.park()
+
+    (receipt,) = (journal / "jobs").glob("*/receipt")
+    assert receipt.read_text().strip() == pending["attempt_id"]
+    with tk.Server(journal=journal, recover=True) as owner:
+        assert owner.status()["missing"] == {
+            "site.stage@2": "python",
+            "site.submit@1": "shell",
+        }
+        first, second = map(owner.attach, handles)
+        assert first.result().state == "paused"
+        assert second.result().pending == (pending,)
+        assert owner.inspect(outer)["limits"]["jobs"] == 1
+        with pytest.raises(RuntimeError, match="recovery"):
+            owner.begin_many(handles, force=True)
+        owner.register(stage, template)
+        with pytest.raises(RuntimeError, match="outstanding"):
+            owner.finish_recovery()
+        with pytest.raises(RuntimeError, match="attempt_mismatch"):
+            owner.reconcile(first.handle, pending, evidence="wrong flow", result=1)
+        owner.reconcile(
+            second.handle, pending, evidence="independent completion record", result=1
+        )
+        assert owner.inspect(outer)["limits"]["jobs"] == 0
+        assert calls == ["/outer/prepare"]
+        owner.finish_recovery()
+        owner.restart()
+        assert second.wait(4).outputs == {"/inner/send": 1}
+        assert first.wait(4).outputs == {
+            "/outer/prepare": "/outer/prepare",
+            "/outer/finish": "/outer/finish",
+        }
+
+    with tk.Server(journal=journal, recover=True) as reader:
+        for handle in handles:
+            reader.attach(handle).wait(1).raise_for_status()
+        assert reader.inspect(send)["resolution"]["attempt_id"] == pending["attempt_id"]
+    assert calls == ["/outer/prepare", "/outer/finish"]
+    assert list((journal / "jobs").glob("*/receipt")) == [receipt]
