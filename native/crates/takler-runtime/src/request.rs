@@ -128,6 +128,12 @@ pub enum Request {
     Halt {},
     Restart {},
     Checkpoint {},
+    RecoveryCapabilities {},
+    RecoveryInspect {
+        start: usize,
+        limit: usize,
+        manifest: Option<String>,
+    },
     FinishRecovery {},
 }
 
@@ -150,6 +156,8 @@ impl Request {
         matches!(
             self,
             Self::Capabilities { .. }
+                | Self::RecoveryCapabilities {}
+                | Self::RecoveryInspect { .. }
                 | Self::Status {}
                 | Self::Inspect { .. }
                 | Self::GetParameter { .. }

@@ -99,6 +99,7 @@ pub struct Service {
     observation: u64,
     checks: Checks,
     missing: Option<BTreeMap<String, Channel>>,
+    recovery: recovery::Ledger,
 }
 
 fn owner(path: &str) -> &str {
@@ -130,6 +131,7 @@ impl Service {
             observation: 0,
             checks: Checks::default(),
             missing: None,
+            recovery: recovery::Ledger::default(),
         })
     }
 
@@ -442,6 +444,8 @@ impl Service {
                     | GetParameter { .. }
                     | Result { .. }
                     | Reconcile { .. }
+                    | RecoveryCapabilities {}
+                    | RecoveryInspect { .. }
                     | FinishRecovery {}
             )
         {
@@ -460,6 +464,12 @@ impl Service {
         );
         let answer = match request {
             Checkpoint {} => return Err(Error::State("checkpoint requires a durable owner")),
+            RecoveryCapabilities {} => return self.recovery_capabilities(local),
+            RecoveryInspect {
+                start,
+                limit,
+                manifest,
+            } => return self.recovery_inspect(local, start, limit, manifest),
             OpenSnapshot { .. } | SnapshotPage { .. } | CloseSnapshot { .. } => {
                 return Err(Error::State("snapshot leases require the threaded runtime"));
             }

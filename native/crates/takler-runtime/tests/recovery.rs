@@ -75,6 +75,53 @@ fn unclaimed_work_loses_its_old_permission_and_requires_real_registration() {
 }
 
 #[test]
+fn a_review_cannot_mix_attempts_versions_or_owners() {
+    let (mut s, run, n) = ready(Channel::Shell);
+    let grant = s.launch(n).unwrap().unwrap().grant;
+    s.command_exit(n, CommandExit::Success).unwrap();
+    s.protect_recovery().unwrap();
+    let caps = json!({"op":"recovery_capabilities"});
+    let page = json!({"op":"recovery_inspect","start":0,"limit":1});
+    for action in [caps.clone(), page.clone()] {
+        assert!(request(&mut s, action, false).is_err());
+    }
+    let info = request(&mut s, caps, true).unwrap();
+    let items = request(&mut s, page.clone(), true).unwrap();
+    assert_eq!(info["session"], items["session"]);
+    assert_eq!(items["pending"], 1);
+    assert_eq!(items["missing"], 1);
+    assert_eq!(items["next"], 1);
+    assert_eq!(items["items"][0]["target"]["run"], run);
+    assert!(!items.to_string().contains(grant.password.expose()));
+    let mut next = page.clone();
+    next["start"] = items["next"].clone();
+    assert!(request(&mut s, next.clone(), true).is_err());
+    next["manifest"] = items["manifest"].clone();
+    let last = request(&mut s, next.clone(), true).unwrap();
+    assert_eq!(last["items"][0]["kind"], "missing");
+    assert!(last["next"].is_null());
+    register(&mut s, Channel::Shell, 3).unwrap();
+    assert!(request(&mut s, next.clone(), true).is_err());
+    let review = request(&mut s, page.clone(), true).unwrap();
+    s.progress(
+        n.attempt,
+        &grant.password,
+        Progress::Init {
+            task_id: "site-job".into(),
+        },
+    )
+    .unwrap();
+    next["manifest"] = review["manifest"].clone();
+    assert!(request(&mut s, next, true).is_err());
+    let old = request(&mut s, page.clone(), true).unwrap();
+    assert_eq!(old["items"][0]["target"]["task_id"], "site-job");
+    s.protect_recovery().unwrap();
+    let new = request(&mut s, page, true).unwrap();
+    assert_ne!(old["session"], new["session"]);
+    assert_ne!(old["manifest"], new["manifest"]);
+}
+
+#[test]
 fn an_interrupted_callback_or_command_cannot_be_issued_again() {
     for (channel, receipt) in [
         (Channel::Python, None),

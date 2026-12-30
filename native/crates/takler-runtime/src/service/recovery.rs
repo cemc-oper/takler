@@ -5,6 +5,9 @@ use crate::{Catalog, Channel, CommandExit, CommandReceipt, Notice};
 use std::collections::BTreeMap;
 use takler_core::{Error, Kind};
 
+mod inventory;
+pub(super) use inventory::Ledger;
+
 impl Service {
     pub(crate) fn may_park(&self) -> bool {
         !self.engine.service().running()
@@ -21,6 +24,7 @@ impl Service {
             return Err(Error::State("local tasks cannot be recovered"));
         }
         self.engine.halt(true);
+        self.recovery.next_session()?;
         // Even a previously confirmed child failure must not trigger an
         // automatic retry while disconnecting the former owner.
         self.missing = Some(BTreeMap::new());

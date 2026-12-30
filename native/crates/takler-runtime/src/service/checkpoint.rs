@@ -50,6 +50,7 @@ struct Owner {
     epoch: u64,
     observation: u64,
     missing: Option<BTreeMap<String, Channel>>,
+    recovery: super::recovery::Ledger,
 }
 
 pub(crate) struct Cut {
@@ -95,6 +96,7 @@ impl Service {
                 epoch: self.epoch,
                 observation: self.observation,
                 missing: self.missing.clone(),
+                recovery: self.recovery.clone(),
             },
         })
     }
@@ -195,6 +197,7 @@ impl Image {
         service.last_minute = owner_data.last_minute;
         service.metrics = owner_data.metrics;
         service.missing = owner_data.missing;
+        service.recovery = owner_data.recovery;
         if service.missing.is_some() && service.engine.service().running() {
             return Err(INVALID);
         }
