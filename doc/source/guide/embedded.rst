@@ -307,6 +307,38 @@
   若子作业先回报终态，需等本机提交命令退出才归还业务名额并推进子树。
   被跳过的任务没有新尝试。重复分支只返回最后一轮的输出。
 
+限制失败重试次数
+----------------
+
+默认只运行一次。只对能安全重复执行的 Python 或 Shell 任务调用
+``retry(max_tries=3)``。上限包含首次执行，每个重复日期单独计算。
+重试重新竞争执行槽和业务名额，沿用已放行的时间和依赖标记，重置任务事件和
+进度。实际执行有新的 ``attempt_id``，``try_no`` 从 1 递增。
+
+.. code-block:: python
+
+   import takler as tk
+
+   @tk.task
+   def read_input(ctx):
+       if ctx.try_no == 1:
+           raise OSError("input unavailable")
+       return ctx.try_no
+
+   flow = tk.Flow("input")
+   job = flow.task("read", read_input).retry(max_tries=2)
+   result = tk.run(flow, timeout=10)
+   assert result.outputs[job.path] == 2
+
+* Python 回调抛错、Shell 命令确认未能启动或已知作业明确报告失败，可以触发重试。
+  回调已成功返回但结果无效或超限时，任务失败且不再调用。
+* Shell 终态先于命令退出时，依赖自动重试的失败要等命令退出再结算。
+  命令超时、退出非零或失去执行者时，不能由此推断作业没有被受理。
+  取消和未决受理不会自动重投。恢复中的对账或直接核销未知尝试只处理原尝试。
+* 用 ``api.inspect(job)`` 查看 ``max_tries`` 和当前 ``execution``。
+  ``api.status()["metrics"]["retries"]`` 是服务已安排的额外重试总数。
+  这是有上限的自动重试。两次执行之间没有内置的退避时间。
+
 分页查看一个固定版本
 --------------------
 

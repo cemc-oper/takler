@@ -259,6 +259,22 @@ def validate_parameter(value):
     validate_data(value)
 
 
+class Executable(Node):
+    """A Python or shell task that can explicitly opt into retries."""
+
+    __slots__ = ()
+
+    def retry(self, max_tries: int) -> Self:
+        """Limit delivered attempts per iteration, including the first try."""
+        if type(max_tries) is not int or not 1 <= max_tries <= 65535:
+            raise ValueError("max_tries must be an integer from 1 to 65535")
+        if max_tries == 1:
+            self._spec.pop("max_tries", None)
+        else:
+            self._spec["max_tries"] = max_tries
+        return self
+
+
 class Group(Node):
     def __init__(self, path, spec, bindings, actions):
         super().__init__(path, spec)
@@ -285,7 +301,9 @@ class Group(Node):
             spec["children"] = []
             return Group(path, spec, self._bindings, self._actions)
         self._actions.append((path, action))
-        return Node(path, spec)
+        return (
+            Node(path, spec) if action["kind"] == "inline" else Executable(path, spec)
+        )
 
     def group(self, name: str, *, after=None):
         return self._add(name, "takler.container", after)

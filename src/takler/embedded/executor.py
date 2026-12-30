@@ -140,17 +140,21 @@ class Workers:
 
     def _execute(self, grant):
         ctx = TaskContext(self._host, grant)
+        returned = False
         try:
             with self._lock:
                 target = self._bindings[grant["key"]].target
             ctx.raise_if_cancelled()
             result = _invoke(target, ctx, grant["inputs"])
+            returned = True
             validate_data(result)
             ctx._send("complete", result=result)
         except BaseException as exc:
             # A callback may raise CancelledError or SystemExit. Neither should
             # silently retire an executor or leave a business Limit occupied.
             try:
-                ctx._send("abort", reason=_reason(exc))
+                ctx._send(
+                    "invalid_result" if returned else "abort", reason=_reason(exc)
+                )
             except RuntimeError:
                 _logger.exception("cannot finish %s attempt %s", ctx.path, ctx.try_no)
