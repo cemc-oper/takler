@@ -21,6 +21,7 @@ import pytest
         ("process_flow.py", ["2666664666667000000"]),
         ("paused.py", ["Checks complete, publication paused", "published 06"]),
         ("receipts.py", ["forecast/20260101/06  2 attempts  1 delivery"]),
+        ("recovery.py", ["{'published': True}"]),
         (
             "flow_batch.py",
             [

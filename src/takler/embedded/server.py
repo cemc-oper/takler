@@ -19,11 +19,10 @@ from takler._native.binding import load_core
 from takler._native.capabilities import supports_embedded
 
 from .client import Client, Handle, RunResult, _batch, _seconds
-from .definition import Flow, binding, encode, validate_data
+from .definition import Flow, binding, encode
 from .executor import Workers
+from .recovery import Recovery, _UNSET, terminal
 from .shell import Shell
-
-_UNSET = object()
 
 
 def _binding():
@@ -249,27 +248,23 @@ class Server(Client):
         abort: str | None = None,
     ):
         """Resolve one uncertain attempt from independent evidence, without resubmitting it."""
-        if (abort is None) == (result is _UNSET):
-            raise ValueError("provide exactly one of result and abort")
-        if abort is None:
-            validate_data(result)
-        outcome = (
-            {"kind": "complete", "result": result}
-            if abort is None
-            else {"kind": "abort", "reason": abort}
-        )
         self._command(
             "reconcile",
             run=handle.document(),
             attempt=pending["attempt"],
             attempt_id=pending["attempt_id"],
             evidence=evidence,
-            outcome=outcome,
+            outcome=terminal(result, abort),
         )
 
-    def finish_recovery(self):
-        """Confirm all versions and outcomes. Restart separately when ready."""
-        self._command("finish_recovery")
+    @property
+    def recovery(self) -> Recovery:
+        """Access recovery operations as the local owner."""
+        return Recovery(self)
+
+    def finish_recovery(self, *, confirmation: str | None = None) -> dict:
+        """Release a confirmed review or verify an empty one now. Restart separately."""
+        return self._command("finish_recovery", confirmation=confirmation)
 
     def checkpoint(self, *, wait: bool = True, timeout: float | None = None) -> dict:
         """Start or join one private save. Return the cut's generation and log position.

@@ -447,6 +447,50 @@ Flow。树版本相同的两个时间点也可能有不同的最近检查序号�
 先 ``service.halt()``，确认没有本地工作线程或命令仍在执行，再用
 ``service.park()`` 交接。正常结束使用 ``service.close()``。
 
+按清单处理未决作业
+~~~~~~~~~~~~~~~~~~
+
+需要核实失联期间的操作时，使用本机 ``service.recovery``。普通管理连接没有
+这项权限。下面的示例模拟一次已经交付却没有终态上报的作业。命令以 42 退出，
+下一任所有者使用独立交付文件核对原尝试。两种入口使用同一恢复过程。
+
+.. code-block:: console
+
+   uv run --locked --all-groups python doc/examples/embedded/recovery.py
+   uv run --locked --all-groups python doc/examples/embedded/recovery.py --empty
+
+.. literalinclude:: ../../examples/embedded/recovery.py
+   :language: python
+
+* ``api = service.recovery``，``api.capabilities()`` 给出恢复会话、支持的操作、
+  页大小和记录上限。``page = api.inspect(limit=64)`` 返回未决尝试和缺失实现。
+  若 ``page["next"]`` 有值，继续调用
+  ``api.inspect(start=page["next"], manifest=page["manifest"])``。
+  作业迟报、补齐版本、提出取消、核对或再次交权后从第一页重新检查。
+* 写入前在服务外记下唯一的 ``operation``，使用 1 至 128 个英文字母、数字、
+  点、下划线或短横线。超时后调用 ``api.operation(operation)``。找不到记录时
+  会返回 ``None``，仍需核实原请求和外部效果。相同请求重试返回原记录及当前
+  进展，变更请求内容后复用编号会被拒绝。每个私有目录最多保留 16,384 条，
+  包括简写接口产生的记录。用完前应在结清后切换目录，服务不会自行遗忘旧编号。
+* ``api.resolve(item, operation=op, evidence=ref, abort=reason)`` 用于核实
+  失败。成功时改用 ``result=value``。证据应为独立记录的引用，避免写入密码。
+  回执保留摘要，运行自身的私有日志可含原文。``item`` 取自 ``items`` 中
+  ``kind`` 为 ``attempt`` 的一行，绑定原运行、路径、尝试和已知的外部作业号。
+* ``api.cancel(item, operation=op, reason=reason, send=adapter)`` 先记录取消意向。
+  只有拿到首次持久确认的调用才会在本机执行一次同步 ``adapter(receipt)``。
+  适配器应核实 ``receipt["target"]`` 中的原身份，不能按路径取消当前作业。
+  省略 ``send`` 时只登记意向，``delivery`` 为 ``recorded``。
+  ``unknown`` 表示尚不确定是否发出，``returned`` 表示适配器已返回。
+  回执丢失、回调抛出异常或进程中断时不会补发。请核实站点记录。
+  原作业上报或取得独立终态后才会释放名额，此时 ``verified`` 为真。
+  ``completed`` 为真表示作业最终成功，包括取消请求发出后仍成功的情形。
+* ``api.confirm`` 仅确认当前的空清单。显式确认后要用同一编号调用
+  ``service.finish_recovery(confirmation=op)``。再次中断后仍可查原记录，
+  要解除新一轮保护需重新核实。最后单独调用 ``service.restart()``。
+
+私有日志的保存范围
+~~~~~~~~~~~~~~~~~~
+
 日志目录包含凭据、任务数据和结果，只能由服务用户访问。默认作业目录也在其中。
 第一项保存私有树状态、任务版本、运行句柄和在途尝试。恢复会重新绑定依赖，
 核对资源占用，随后按原顺序重放增量。只有同一构建能用于交接。历史版本
