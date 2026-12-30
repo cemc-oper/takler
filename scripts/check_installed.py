@@ -215,7 +215,7 @@ def check(variant, checkpoint):
     import takler_core_native as native
 
     assert native.SERVICE_API == 10 and native.SUMMARY_API == 1
-    assert native.EMBEDDED_API == 1
+    assert native.EMBEDDED_API == 2
     smoke_embedded()
     native.SERVICE_API = -1
     rejected(checkpoint)

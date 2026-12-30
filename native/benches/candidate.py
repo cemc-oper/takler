@@ -27,7 +27,7 @@ def installed_modules():
 
     selected = select_receiver()
     if (
-        core != "0.1.7"
+        core != "0.1.8"
         or native.SERVICE_API != 10
         or selected.source != "combined"
         or selected.api is not native.summary

@@ -16,9 +16,17 @@ from takler._native.capabilities import (
 
 def test_embedded_server_has_an_independent_contract():
     assert supports_embedded(native)
+    methods = {
+        k: v for k, v in vars(native.EmbeddedServer).items() if not k.startswith("_")
+    }
+    methods.pop("rotate_token")
+    missing_rotation = type("MissingRotation", (), methods)
+
     for field, bad in (
         ("EMBEDDED_API", True),
-        ("EMBEDDED_API", 2),
+        ("EMBEDDED_API", 1),
+        ("EMBEDDED_API", 2.0),
+        ("EmbeddedServer", missing_rotation),
         ("EmbeddedServer", object),
     ):
         incomplete = SimpleNamespace(**vars(native))

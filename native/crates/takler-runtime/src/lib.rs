@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 /// Shared by the Python binding and read-only service discovery.
-pub const EMBEDDED_API: u32 = 1;
+pub const EMBEDDED_API: u32 = 2;
 
 mod attempts;
 pub use attempts::{Attempts, Channel, CommandExit, CommandReceipt, Grant, Notice, Stage};

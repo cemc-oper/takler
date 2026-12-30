@@ -1883,7 +1883,7 @@ test = [
 
 [[package]]
 name = "takler-core-native"
-version = "0.1.7"
+version = "0.1.8"
 source = { directory = "native/crates/takler-py" }
 
 [[package]]

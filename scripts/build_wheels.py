@@ -20,7 +20,7 @@ PROJECTS = {
 }
 CORE = "takler_core_native"
 LEGACY = "takler_summary_kernel"
-CORE_VERSION = "0.1.7"
+CORE_VERSION = "0.1.8"
 LEGACY_APIS = {"0.1.4": 9, "0.1.5": 10}
 
 
@@ -148,7 +148,7 @@ def verify(output, client_only=False, *, legacy=False, expected_target=None):
                 raise ValueError("Mismatched historical Summary API")
         elif type(core.get("summary_api")) is not int or core["summary_api"] != 1:
             raise ValueError("Missing or incompatible combined Summary API")
-        elif type(core.get("embedded_api")) is not int or core["embedded_api"] != 1:
+        elif type(core.get("embedded_api")) is not int or core["embedded_api"] != 2:
             raise ValueError("Missing or incompatible embedded server API")
     for name in ("takler",) if client_only else records:
         record = records[name]

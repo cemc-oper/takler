@@ -31,7 +31,7 @@ def _binding():
     except ImportError as exc:
         raise RuntimeError("install takler[server] to run an embedded service") from exc
     if not supports_embedded(native):
-        raise RuntimeError("install matching takler[server] with EMBEDDED_API=1")
+        raise RuntimeError("install matching takler[server] with EMBEDDED_API=2")
     return native.EmbeddedServer
 
 

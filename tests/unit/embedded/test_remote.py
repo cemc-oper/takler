@@ -31,7 +31,7 @@ def test_query_installed_versions_before_loading_on_an_empty_server():
         for api in (owner, client):
             assert api.capabilities()["tasks"] == {}
             report = api.capabilities(ref, missing, template)
-            assert report["embedded_api"] == 1
+            assert report["embedded_api"] == 2
             assert report["slots"] == {"python": 3, "shell": 1}
             assert report["limits"] == {
                 "task_bytes": 65536,

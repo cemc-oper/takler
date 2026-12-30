@@ -79,8 +79,8 @@ Python 嵌入和扩展
 升级前检查配套环境
 ------------------
 
-本版使用 ``takler-core-native==0.1.7``，同时提供 ``SERVICE_API=10``、
-``SUMMARY_API=1`` 和实验性的 ``EMBEDDED_API=1``。先按 :doc:`packages` 校验包和加载路径。
+本版使用 ``takler-core-native==0.1.8``，同时提供 ``SERVICE_API=10``、
+``SUMMARY_API=1`` 和实验性的 ``EMBEDDED_API=2``。先按 :doc:`packages` 校验包和加载路径。
 在单独的虚拟环境中安装同批 ``takler[server]`` 与目标 Python、平台匹配的
 原生包。保留旧环境及其扩展、作业模板、配置和启动参数。先在新环境验证，
 此步骤只构造服务对象，不启动监听或保存检查点。
@@ -98,10 +98,15 @@ Python 嵌入和扩展
     print(TaklerServer().scheduler.core_backend.state_owner)
     PY
 
-确认输出包含 ``0.1.7 10 1 1`` 和 ``takler_core_native.LiveCore``，并核对实际动态库。
+确认输出包含 ``0.1.8 10 1 2`` 和 ``takler_core_native.LiveCore``，并核对实际动态库。
 服务接口不全时拒绝构造。旧 Core 0.1.5 也支持服务 API 10，单看服务启动
 无法发现这种错配。定义 v1、公开查询 v1、检查点 v3、客户端命令和 RPC 均沿用
 原接口。先核对自定义类型和外部执行器所需文件，避免只验证内置节点。
+
+使用 :doc:`../guide/embedded` 的 ``tk.Server`` 时，还要核对嵌入接口。
+版本 2 增加保存阈值、恢复目录进度和管理凭据轮换。原生包 0.1.7 的嵌入
+接口是版本 1，服务和摘要接口版本与本版相同。安装错配时请在新环境
+重新安装同一构建的两个 wheel，保留旧环境和原恢复目录。
 
 暂停、切换与回退
 ----------------

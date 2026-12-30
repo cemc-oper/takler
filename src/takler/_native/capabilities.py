@@ -28,7 +28,7 @@ def supports_summary(native, *, standalone=False):
 def supports_embedded(native):
     server = getattr(native, "EmbeddedServer", None)
     return (
-        _version(native, "EMBEDDED_API", 1)
+        _version(native, "EMBEDDED_API", 2)
         and callable(server)
         and all(
             callable(getattr(server, method, None))
@@ -40,6 +40,7 @@ def supports_embedded(native):
                 "configure_shell",
                 "register_shell",
                 "listen",
+                "rotate_token",
                 "take",
                 "progress",
                 "cancelled",

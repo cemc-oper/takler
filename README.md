@@ -73,7 +73,7 @@ same calls from a loopback client.
 | `takler[native]` or `takler[tui,native]` | Accelerate the built-in initial summary read with the combined Core binding. |
 | `takler[server]` or `takler[server,http]` | Run the Rust scheduler in the Python service. The HTTP extra adds the optional transport dependencies. |
 
-The native and server extras both select `takler-core-native==0.1.7`.
+The native and server extras both select `takler-core-native==0.1.8`.
 Installing this binding makes service construction possible. Reading a
 summary does not start a service. The Go client is available separately
 from [takler-client](https://github.com/cemc-oper/takler-client).

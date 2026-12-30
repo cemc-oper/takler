@@ -137,7 +137,7 @@ async def exercise(root, mode, receiver_mode):
     if mode in ("old", "rollback"):
         assert version("takler-core-native") == "0.1.5"
     else:
-        assert version("takler-core-native") == "0.1.7"
+        assert version("takler-core-native") == "0.1.8"
     # The announced host and the transport listener are separate settings.
     server.grpc_transport.host = "127.0.0.1"
     await server.start()
