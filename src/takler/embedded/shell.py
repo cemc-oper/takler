@@ -47,13 +47,15 @@ class Shell:
 class Child:
     """A child credential can only report progress on its own attempt."""
 
-    def __init__(self):
-        self._target = _target(os.environ["TAKLER_ADDRESS"])
-        self._key = _key(os.environ["TAKLER_JOB_PASSWORD"])
-        self._attempt = int(os.environ["TAKLER_ATTEMPT"])
-        self.attempt_id = os.environ["TAKLER_ATTEMPT_ID"]
-        self.path = os.environ["TAKLER_PATH"]
-        self.try_no = int(os.environ["TAKLER_TRY_NO"])
+    def __init__(self, environment: Mapping[str, str]):
+        self._target = _target(environment["TAKLER_ADDRESS"])
+        self._key = _key(environment["TAKLER_JOB_PASSWORD"])
+        self._attempt = int(environment["TAKLER_ATTEMPT"])
+        self.attempt_id = environment["TAKLER_ATTEMPT_ID"]
+        self.path = environment["TAKLER_PATH"]
+        self.try_no = int(environment["TAKLER_TRY_NO"])
+        if self._attempt < 1 or self.try_no < 1 or not self.attempt_id or not self.path:
+            raise ValueError("missing attempt identity")
         self._terminal_sent = False
 
     def _report(self, kind, **fields):
@@ -110,6 +112,6 @@ class Child:
                 self.abort(_reason(value))
 
 
-def child() -> Child:
-    """Use the environment of one job. No administrative credential is required."""
-    return Child()
+def child(*, environment: Mapping[str, str] | None = None) -> Child:
+    """Bind one job's original environment without changing process-wide variables."""
+    return Child(os.environ if environment is None else environment)

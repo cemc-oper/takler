@@ -62,6 +62,44 @@ def child_environment(monkeypatch):
         monkeypatch.setenv("TAKLER_" + key, value)
 
 
+def test_explicit_job_environments_never_mix_credentials(
+    monkeypatch, child_environment
+):
+    from takler.embedded import shell
+
+    calls = []
+    monkeypatch.setattr(shell, "exchange", lambda *args: calls.append(args))
+    original = tk.child()
+    env = {
+        "TAKLER_ADDRESS": "127.0.0.1:2",
+        "TAKLER_ATTEMPT": "2",
+        "TAKLER_ATTEMPT_ID": "other",
+        "TAKLER_TRY_NO": "3",
+        "TAKLER_PATH": "/other/send",
+        "TAKLER_JOB_PASSWORD": "a" * 64,
+    }
+    held = tk.child(environment=env)
+    for key in env:
+        with pytest.raises(KeyError):
+            tk.child(environment={k: v for k, v in env.items() if k != key})
+    with pytest.raises(ValueError, match="identity"):
+        tk.child(environment=env | {"TAKLER_ATTEMPT_ID": ""})
+    env.clear()
+    assert (held.path, held.try_no, held.attempt_id) == ("/other/send", 3, "other")
+    held.init()
+    original.init()
+    tk.child().complete()
+    held.complete()
+    assert [
+        (target[1], role, key, data["attempt"]) for target, role, key, data in calls
+    ] == [
+        (2, b"C", b"a" * 64, 2),
+        (1, b"C", b"e" * 64, 1),
+        (1, b"C", b"e" * 64, 1),
+        (2, b"C", b"a" * 64, 2),
+    ]
+
+
 @pytest.mark.parametrize("terminal", ["complete", "abort"])
 def test_lost_terminal_reply_never_triggers_a_second_report(
     monkeypatch, child_environment, terminal
