@@ -457,7 +457,40 @@ Flow。树版本相同的两个时间点也可能有不同的最近检查序号�
 ``completed_bytes`` 的 ``primary`` 和 ``backup`` 分别记录本次启动补齐的字节数。
 这一步不会重试任务，已经发出许可的尝试仍需核对结果。
 
-同步落盘和逐次回放有开销，当前没有自动压缩。写入失败时该所有者停止放行。
+保存点与增量
+~~~~~~~~~~~~
+
+从本机 Python 所有者启动一次后台保存，也可以等待自动保存。以下代码在已有私有
+目录上建立新服务，目录须为空。服务重启时仍应传入原执行槽数和 ``recover=True``。
+
+.. code-block:: python
+
+   with tk.Server(journal="run", checkpoint_bytes=64 * 1024**2) as service:
+       flow = tk.Flow("model").parameter("cycle", "first")
+       flow.noop("prepare")
+       run = service.begin(service.load(flow))
+       run.wait(10).raise_for_status()
+       save = service.checkpoint(wait=False)
+       service.set_parameter(flow, "cycle", "second", expected=run.handle)
+       current = service.wait_checkpoint(save["generation"], timeout=30)
+       print(current["through"], current["tail_records"])
+
+* ``checkpoint()`` 默认等待完成。已有一次保存时返回该次的代次和切点，
+  之后确认的写入会保存在增量中。等待超时不会取消后台保存。
+  ``status()["journal"]`` 中的 ``pending`` 表示正在保存的切点，
+  ``generation`` 是当前已发布代次，``through`` 是首帧覆盖的操作数。
+  ``image_bytes`` 与 ``tail_bytes`` 相加等于当前每份文件的长度。
+  关停或交接会等待正在运行的保存。管理连接无法发起保存。
+* 增量达到 128 MiB 或 65,536 条记录时自动保存。可用 ``checkpoint_bytes``
+  将字节阈值改为 4 KiB 到 256 MiB。首帧正文上限 512 MiB。单个已接收的
+  操作可以跨过阈值。后台编码期间再增加 8 MiB 或 8,192 条时，写者会等
+  这次保存完成。保留足够空间同时容纳新旧两对副本、提交标记和作业文件。
+* 服务先固定树与执行器状态，后台校验可重建性并同步、回读两份文件。
+  写者核对两份新增记录并补入新文件，同步后切换提交标记，最后移除旧文件。
+  公开读者只持有内存版本。外部程序若在旧数据文件上持有共享文件锁，
+  轮换会失败。操作目录只能由一个服务独占。
+
+同步落盘和增量回放仍有开销。写入失败时该所有者停止放行。
 若任一副本超出提交位置、有待确认的提交或两个副本都无法核对，
 保留原目录和独立收据，暂停提交。只使用一个工作目录的一个所有者。
 拷贝目录后并行启动两个实例或退回旧目录会失去唯一提交保证。

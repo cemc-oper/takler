@@ -13,6 +13,7 @@ import secrets
 import sys
 from tempfile import TemporaryDirectory
 from threading import RLock
+from time import monotonic, sleep
 
 from takler._native.binding import load_core
 from takler._native.capabilities import supports_embedded
@@ -48,6 +49,7 @@ class Server(Client):
         job_root: Path | str | None = None,
         journal: Path | str | None = None,
         recover: bool = False,
+        checkpoint_bytes: int | None = None,
     ):
         if type(workers) is not int or not 0 <= workers <= 64:
             raise ValueError("workers must be an integer between 0 and 64")
@@ -60,8 +62,24 @@ class Server(Client):
         self._temporary = None
         self._shell_running = False
         self._journal = Path(journal) if journal is not None else None
+        if checkpoint_bytes is not None:
+            if journal is None:
+                raise ValueError("checkpoint_bytes requires a journal")
+            if (
+                type(checkpoint_bytes) is not int
+                or not 4096 <= checkpoint_bytes <= 256 * 1024**2
+            ):
+                raise ValueError(
+                    "checkpoint_bytes must be an integer from 4096 to 268435456"
+                )
         self._host = _binding()(
-            workers, listen, token, shell_workers, self._journal, recover
+            workers,
+            listen,
+            token,
+            shell_workers,
+            self._journal,
+            recover,
+            checkpoint_bytes,
         )
         self._workers = Workers(self._host, workers)
         self._pinned = set()
@@ -252,6 +270,40 @@ class Server(Client):
     def finish_recovery(self):
         """Confirm all versions and outcomes. Restart separately when ready."""
         self._command("finish_recovery")
+
+    def checkpoint(self, *, wait: bool = True, timeout: float | None = None) -> dict:
+        """Start or join one private save. Return the cut's generation and log position.
+
+        A timeout ends only this wait. Check the journal status before retrying.
+        """
+        if type(wait) is not bool or (not wait and timeout is not None):
+            raise ValueError("a checkpoint timeout requires wait=True")
+        if timeout is not None:
+            _seconds(timeout)
+        pending = self._command("checkpoint")
+        if wait:
+            self.wait_checkpoint(pending["generation"], timeout=timeout)
+        return pending
+
+    def wait_checkpoint(self, generation: int, *, timeout: float | None = None) -> dict:
+        """Wait for a generation of this owner's journal, including a joined save."""
+        if type(generation) is not int or generation < 1:
+            raise ValueError("expected a positive checkpoint generation")
+        deadline = None if timeout is None else monotonic() + _seconds(timeout)
+        while True:
+            journal = self.status().get("journal")
+            if journal is None:
+                raise RuntimeError("checkpoint requires a durable owner")
+            if journal["generation"] >= generation:
+                return journal
+            pending = journal["pending"]
+            if pending is None or pending["generation"] < generation:
+                raise ValueError("unknown checkpoint generation")
+            if deadline is not None and monotonic() >= deadline:
+                raise TimeoutError(f"checkpoint {generation} is still pending")
+            sleep(
+                0.01 if deadline is None else min(0.01, max(0, deadline - monotonic()))
+            )
 
     def park(self):
         """Close a halted durable owner with unresolved jobs but no live executors."""
