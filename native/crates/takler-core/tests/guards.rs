@@ -20,6 +20,46 @@ fn fresh() -> Engine {
 }
 
 #[test]
+fn an_unclaimed_retry_keeps_the_previous_count_and_operator_edits() {
+    use takler_core::{Outcome, Report, Update};
+    let mut e = fresh();
+    let id = e.key(T).unwrap();
+    e.control(T, Control::Free(Dependency::All)).unwrap();
+    assert_eq!(e.scan().unwrap(), [T]);
+    e.report(
+        T,
+        1,
+        Report::Abort {
+            reason: "retry".into(),
+        },
+    )
+    .unwrap();
+    e.control(
+        T,
+        Control::Force {
+            status: Status::Queued,
+            recursive: false,
+        },
+    )
+    .unwrap();
+    let reserved = e.prepare_run(id, false).unwrap();
+    e.authorize(&reserved).unwrap();
+    e.settle(&reserved, Outcome::Submitted).unwrap();
+    assert_eq!(reserved.try_no, 2);
+    e.write_attribute(e.key("/f").unwrap(), Update::Event("finish", true))
+        .unwrap();
+    e.withdraw_reservation(&reserved).unwrap();
+    assert!(e.withdraw_reservation(&reserved).is_err());
+    let node = e.node(T).unwrap();
+    assert_eq!(node.execution().try_no, 1);
+    assert!(node.execution().attempt.is_none());
+    assert!(node.runtime().free_trigger && node.runtime().time_free.iter().all(|v| *v));
+    assert_eq!(e.usage("/f", "slots").unwrap().0, 0);
+    assert!(e.scan().unwrap().is_empty());
+    assert_eq!(e.node(T).unwrap().status(), Status::Complete);
+}
+
+#[test]
 fn combinations_respect_guard_order_and_never_reserve_on_early_completion() {
     for flags in 0..256_u16 {
         let bit = |n| flags & (1_u16 << n) != 0_u16;

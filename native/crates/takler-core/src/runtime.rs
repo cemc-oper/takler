@@ -251,6 +251,19 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    pub(super) fn clear_attempt(&mut self, try_no: u64) {
+        self.execution = Execution {
+            try_no,
+            ..Default::default()
+        };
+        self.generated.retain(|k, _| {
+            !matches!(
+                *k,
+                "TAKLER_RID" | "TAKLER_ATTEMPT_ID" | "TAKLER_JOB" | "TAKLER_JOBOUT"
+            )
+        });
+    }
+
     pub fn generated(&self, name: &str) -> Option<&crate::Value> {
         self.generated.get(name)
     }

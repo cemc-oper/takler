@@ -596,6 +596,20 @@ impl Engine {
                 .is_ok_and(|id| self.started(id) && self.capacity_available(id))
     }
 
+    /// Withdraw a reservation that was never delivered. Keep operator edits,
+    /// latched dependencies and the retry count of already delivered attempts.
+    pub fn withdraw_reservation(&mut self, ticket: &Ticket) -> Result<(), Error> {
+        self.require_control()?;
+        if !self.waiting(ticket) || ticket.try_no == 0 {
+            return Err(Error::AttemptMismatch);
+        }
+        let id = self.id(&ticket.path)?;
+        self.nodes[id].runtime.clear_attempt(ticket.try_no - 1);
+        self.changed(id, crate::Fields::ATTEMPT);
+        self.transition(id, Status::Queued);
+        Ok(())
+    }
+
     /// A delayed pre-start rejection or ambiguous external submission.
     /// An init report already proves a successful handoff.
     pub fn submission_failure(

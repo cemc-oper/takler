@@ -172,13 +172,7 @@ impl Engine {
                     ..Default::default()
                 };
                 if self.nodes[id].runtime.execution != next {
-                    self.nodes[id].runtime.execution = next;
-                    self.nodes[id].runtime.generated.retain(|k, _| {
-                        !matches!(
-                            *k,
-                            "TAKLER_RID" | "TAKLER_ATTEMPT_ID" | "TAKLER_JOB" | "TAKLER_JOBOUT"
-                        )
-                    });
+                    self.nodes[id].runtime.clear_attempt(next.try_no);
                     self.changed(id, crate::Fields::ATTEMPT);
                 }
             }

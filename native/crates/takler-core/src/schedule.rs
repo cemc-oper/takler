@@ -361,14 +361,7 @@ impl Engine {
             let mut changed = node.runtime.complete_triggered
                 || node.runtime.free_trigger
                 || node.runtime.time_free.contains(&true);
-            node.runtime.execution = Default::default();
-            // A requeued attempt must no longer bind the prior host identifiers.
-            node.runtime.generated.retain(|k, _| {
-                !matches!(
-                    *k,
-                    "TAKLER_RID" | "TAKLER_ATTEMPT_ID" | "TAKLER_JOB" | "TAKLER_JOBOUT"
-                )
-            });
+            node.runtime.clear_attempt(0);
             node.runtime.complete_triggered = false;
             node.runtime.free_trigger = false;
             node.runtime.time_free.fill(false);
