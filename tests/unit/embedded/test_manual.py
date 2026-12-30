@@ -53,6 +53,9 @@ def test_control_receipts_requeue_reset_and_force_preserve_the_right_fields(serv
     assert got["try_no"] == 1 and got["attempt"] > 0
     first = run.wait(5)
     assert first.outputs == {task.path: 1}
+    counts = api.inspect(flow)["scheduling"]
+    assert counts["staged"] == 2
+    assert counts["inline"] == counts["manual"] == counts["claimed"] == 1
     assert api.inspect(tail)["state"] == "complete"
     with pytest.raises(RuntimeError, match="queued task"):
         api.run_task(task, expected=h)

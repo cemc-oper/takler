@@ -103,6 +103,12 @@ def test_three_independent_budgets_and_cooperative_shutdown(tmp_path, record_pro
             assert second.result().outputs == {command.path: command.path}
             assert pending.result().outputs == {py.path: py.path, sh.path: sh.path}
             assert api.inspect(blocked)["execution"]["try_no"] == 1
+            measured = api.inspect(waiters)
+            assert measured["handle"] == pending.handle.document()
+            counts = measured["scheduling"]
+            assert counts["deferred"] > 0 and counts["limit_waits"] > 0
+            assert counts["claimed"] == 2 and counts["inline"] == 1
+            assert counts["staged"] == 3 and counts["manual"] == 0
             assert python_calls == ["/busy/hold", py.path]
             receipts = [entry.read_text() for entry in tmp_path.rglob("receipt")]
             assert len(receipts) == len(set(receipts)) == 2

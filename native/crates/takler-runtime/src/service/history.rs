@@ -101,6 +101,10 @@ impl Service {
         if first || log.instance() != self.attempts.instance() {
             return Err(INVALID);
         }
+        // Replayed turns precede this owner's measurement interval.
+        for run in self.runs.values_mut() {
+            run.scheduling = Default::default();
+        }
         self.protect_recovery()?;
         self.save(&mut log, last, Change::Recover)?;
         // Relative delays retain elapsed service time. The next explicit

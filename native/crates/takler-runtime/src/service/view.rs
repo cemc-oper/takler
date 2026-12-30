@@ -193,12 +193,15 @@ impl Service {
             .iter()
             .map(|l| (&l.name, node.runtime().current_tokens(&l.name)))
             .collect();
-        Ok(
-            json!({"path":path,"state":node.status(),"suspended":node.suspended(),"revision":self.engine.revision(),
+        let mut result = json!({"path":path,"state":node.status(),"suspended":node.suspended(),"revision":self.engine.revision(),
             "repeat":node.runtime().repeat_value(),"complete_triggered":node.runtime().complete_triggered,
             "max_tries":spec.max_tries,
-            "execution":node.execution(),"command":command,"resolution":resolution,"events":events,"meters":meters,"limits":limits,"observation":self.checks.get(path)}),
-        )
+            "execution":node.execution(),"command":command,"resolution":resolution,"events":events,"meters":meters,"limits":limits,"observation":self.checks.get(path)});
+        if let Some(run) = self.runs.get(path) {
+            result["scheduling"] = json!(run.scheduling);
+            result["handle"] = json!(run.handle);
+        }
+        Ok(result)
     }
 
     pub(super) fn result(&self, handle: &Handle) -> Result<Value, Error> {

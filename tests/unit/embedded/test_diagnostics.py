@@ -82,3 +82,22 @@ def test_diagnostics_distinguish_command_exit_from_external_evidence(tmp_path):
             evidence="simulated site receipt",
             abort="confirmed",
         )
+
+
+@pytest.mark.parametrize("checkpoint", [False, True])
+def test_owner_counts_exclude_old_run_history_and_journal_replay(tmp_path, checkpoint):
+    root = tmp_path / "owner"
+    root.mkdir(mode=0o700)
+    flow = tk.Flow("daily")
+    flow.noop("ping")
+    with tk.Server(journal=root) as server:
+        run = server.begin(server.load(flow))
+        run.wait(5).raise_for_status()
+        assert server.inspect(flow)["scheduling"]["inline"] == 1
+        if checkpoint:
+            server.checkpoint()
+    with tk.Server(journal=root, recover=True) as recovered:
+        current = recovered.inspect(flow)
+        assert current["handle"] == run.handle.document()
+        assert current["state"] == "complete"
+        assert set(current["scheduling"].values()) == {0}

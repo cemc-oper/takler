@@ -46,9 +46,28 @@ pub struct Work {
     pub repeats: BTreeMap<String, i64>,
 }
 
+/// Counts since this owner began or recovered the run. Never used for
+/// scheduling, identity checks or replay. A slice belongs to just one flow.
+#[derive(Clone, Default, Serialize)]
+struct Scheduling {
+    slices: u64,
+    passes: u64,
+    finished: u64,
+    visits: u64,
+    observations: u64,
+    limit_waits: u64,
+    deferred: u64,
+    staged: u64,
+    manual: u64,
+    inline: u64,
+    claimed: u64,
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Run {
+    #[serde(skip)]
+    scheduling: Scheduling,
     handle: Handle,
     local: HashSet<Implementation>,
     cancelled: bool,
@@ -325,6 +344,7 @@ impl Service {
         self.runs.insert(
             path,
             Run {
+                scheduling: Scheduling::default(),
                 handle: handle.clone(),
                 local,
                 cancelled: false,
@@ -381,6 +401,7 @@ impl Service {
             let run = self.runs.get_mut(path).unwrap();
             definition.run += 1;
             run.handle.run = definition.run;
+            run.scheduling = Scheduling::default();
             run.due = (delay != 0).then_some(due);
             run.cancelled = false;
             run.outputs.clear();
@@ -662,9 +683,9 @@ impl Service {
     /// Process at most one bounded turn. The caller must deliver each notice
     /// to its own channel. No cursor or preparation escapes into a worker.
     pub fn advance(&mut self, now: Moment) -> Result<Vec<Notice>, Error> {
-        if self.rotation.is_empty() {
+        let Some(flow) = self.rotation.next_flow() else {
             return Ok(vec![]);
-        }
+        };
         self.engine.start_checks();
         let slice = self
             .rotation
@@ -690,11 +711,21 @@ impl Service {
         self.metrics.deferred += stats.deferred as u64;
         self.metrics.passes += u64::from(stats.started_pass);
         self.publish(false, stats.finished_pass || !checks.is_empty())?;
+        let path = self.engine.lookup(flow)?.path();
+        let counts = &mut self.runs.get_mut(path).expect("scheduled flow").scheduling;
+        counts.slices += 1;
+        counts.passes += u64::from(stats.started_pass);
+        counts.finished += u64::from(stats.finished_pass);
+        counts.visits += stats.visited as u64;
+        counts.observations += checks.len() as u64;
+        counts.deferred += stats.deferred as u64;
+        counts.staged += stats.staged as u64;
         // Keep the last facts returned by the core. An unchecked descendant
         // does not inherit an ancestor's observation or a fabricated timestamp.
         if !checks.is_empty() {
             self.observation += 1;
             for (path, reason, completion) in checks {
+                counts.limit_waits += u64::from(reason == "limit");
                 if let Some(recent) = &mut self.recent {
                     recent.add(&path, None)
                 }
@@ -710,7 +741,9 @@ impl Service {
                 );
             }
         }
-        Ok(self.attempts.take_staged())
+        let notices = self.attempts.take_staged();
+        counts.inline += (stats.staged - notices.len()) as u64;
+        Ok(notices)
     }
 
     pub fn launch(&mut self, notice: Notice) -> Result<Option<Work>, Error> {
@@ -745,6 +778,11 @@ impl Service {
             }
             current = self.engine.parent(at.path())?;
         }
+        self.runs
+            .get_mut(owner(&grant.ticket.path))
+            .expect("claimed flow")
+            .scheduling
+            .claimed += 1;
         Ok(Some(Work {
             notice,
             grant,

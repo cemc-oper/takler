@@ -91,6 +91,10 @@ impl Rotation {
         self.pending.len()
     }
 
+    pub(crate) fn next_flow(&self) -> Option<NodeKey> {
+        self.pending.front().map(|turn| turn.key)
+    }
+
     pub(crate) fn contains(&self, key: NodeKey) -> bool {
         self.pending.iter().any(|t| t.key == key)
     }

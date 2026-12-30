@@ -123,6 +123,45 @@ fn pages_pin_check_sequences_even_when_the_tree_is_unchanged() {
 }
 
 #[test]
+fn scheduling_counts_follow_the_flow_run_not_the_observer() {
+    let (mut service, _) = gated(600);
+    let start = inspect(&mut service, "/f");
+    assert_eq!(start["scheduling"]["slices"], 0);
+    assert!(inspect(&mut service, "/f/t0").get("scheduling").is_none());
+    advance(&mut service, 5);
+    let partial = inspect(&mut service, "/f");
+    assert_eq!(partial["scheduling"]["visits"], 256);
+    assert_eq!(partial["scheduling"]["passes"], 1);
+    assert_eq!(partial["scheduling"]["finished"], 0);
+    assert_eq!(partial["scheduling"]["observations"], 256);
+    request(
+        &mut service,
+        json!({"op":"set_event","path":"/f/gate","name":"go","value":true}),
+    );
+    while service.pending() {
+        advance(&mut service, 6);
+    }
+    let end = inspect(&mut service, "/f");
+    let totals = request(&mut service, json!({"op":"status"}));
+    let counts = &end["scheduling"];
+    for key in ["slices", "visits", "passes", "deferred", "staged"] {
+        assert_eq!(counts[key], totals["metrics"][key]);
+    }
+    assert_eq!(counts["passes"], counts["finished"]);
+    assert_eq!(counts["inline"], 601);
+    assert_eq!(counts["claimed"], 0);
+    assert_eq!(counts["limit_waits"], 0);
+    assert_eq!(inspect(&mut service, "/f"), end);
+    request(
+        &mut service,
+        json!({"op":"begin","definition":end["handle"],"force":true}),
+    );
+    let again = inspect(&mut service, "/f");
+    assert_ne!(again["handle"], start["handle"]);
+    assert_eq!(again["scheduling"], start["scheduling"]);
+}
+
+#[test]
 fn export_retries_only_the_current_chunk_and_matches_the_same_pinned_details() {
     use sha2::{Digest, Sha256};
     use std::sync::Arc;

@@ -59,7 +59,16 @@ impl Service {
         self.attempts.stage(&mut self.engine, ticket)?;
         self.metrics.staged += 1;
         self.publish(false, true)?;
-        Ok((self.control_result(path)?, self.attempts.take_staged()))
+        let notices = self.attempts.take_staged();
+        let counts = &mut self
+            .runs
+            .get_mut(super::owner(path))
+            .expect("manual flow")
+            .scheduling;
+        counts.staged += 1;
+        counts.manual += 1;
+        counts.inline += u64::from(notices.is_empty());
+        Ok((self.control_result(path)?, notices))
     }
 
     fn manual_target(&self, path: &str, expected: &Handle) -> Result<(), Error> {
