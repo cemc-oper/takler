@@ -36,12 +36,11 @@ def test_child_identity_success_and_old_attempt_rejection(
     language,
     transport,
     server_runner_factory,
-    free_port_fixture,
+    free_ports_fixture,
     go_client_binary,
     monkeypatch,
 ):
-    grpc_port = free_port_fixture()
-    http_port = free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
     config = ConnectConfig(
         server=Server(
             address=Address(hostname="127.0.0.1", ip="127.0.0.1", port=str(grpc_port)),

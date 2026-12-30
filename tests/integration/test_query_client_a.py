@@ -17,9 +17,9 @@ from textual.widgets import Static
 
 @pytest.mark.parametrize("transport", ["grpc", "http"])
 def test_query_snapshot_detail_blob_and_show(
-    transport, server_runner_factory, free_port_fixture, capsys
+    transport, server_runner_factory, free_ports_fixture, capsys
 ):
-    grpc_port, http_port = free_port_fixture(), free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
     runner = server_runner_factory(
         port=grpc_port,
         interval_main_loop=1.0,
@@ -76,9 +76,9 @@ def test_query_snapshot_detail_blob_and_show(
 @pytest.mark.parametrize("transport", ["grpc", "http"])
 @pytest.mark.parametrize("service_class", [QueryOnlyTuiService, TaklerTuiService])
 async def test_tui_reads_wide_detail_and_changes_scope(
-    transport, server_runner_factory, free_port_fixture, service_class
+    transport, server_runner_factory, free_ports_fixture, service_class
 ):
-    grpc_port, http_port = free_port_fixture(), free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
     runner = server_runner_factory(
         port=grpc_port,
         interval_main_loop=1.0,

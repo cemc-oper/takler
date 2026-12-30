@@ -10,11 +10,11 @@ from takler.server.connect_config import Address, ConnectConfig, HttpSettings, S
 
 @pytest.mark.parametrize("transport", ["grpc", "http"])
 def test_concurrent_baselines_since_detail_and_shutdown(
-    transport, server_runner_factory, free_port_fixture, monkeypatch
+    transport, server_runner_factory, free_ports_fixture, monkeypatch
 ):
     # Keep the socket test paginated without building a full-size page.
     monkeypatch.setattr("takler.server.query_service.PAGE_TARGET_BYTES", 1200)
-    grpc_port, http_port = free_port_fixture(), free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
     runner = server_runner_factory(
         port=grpc_port,
         interval_main_loop=10,

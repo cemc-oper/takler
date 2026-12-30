@@ -141,7 +141,7 @@ class CommandLog:
 
 
 def test_python_client_runs_all_sixteen_commands_over_http(
-    server_runner_factory, free_port_fixture, tmp_path: Path, monkeypatch
+    server_runner_factory, free_ports_fixture, tmp_path: Path, monkeypatch
 ):
     """The whole command surface, over the HTTP transport only.
 
@@ -150,8 +150,7 @@ def test_python_client_runs_all_sixteen_commands_over_http(
     resolution a job script gets.
     """
     _clean_client_env(monkeypatch)
-    grpc_port = free_port_fixture()
-    http_port = free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
     connect_config = _connect_config(grpc_port, http_port)
     runner = server_runner_factory(port=grpc_port, connect_config=connect_config)
     bunch = runner.server.bunch
@@ -296,14 +295,13 @@ def test_python_client_runs_all_sixteen_commands_over_http(
 
 
 def test_http_transport_selected_by_the_environment(
-    server_runner_factory, free_port_fixture, monkeypatch
+    server_runner_factory, free_ports_fixture, monkeypatch
 ):
     """``TAKLER_TRANSPORT=http`` is the config-free selection a job script
     uses when no Connect_Config is in play."""
     _clean_client_env(monkeypatch)
     monkeypatch.setenv("TAKLER_TRANSPORT", "http")
-    grpc_port = free_port_fixture()
-    http_port = free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
     server_runner_factory(
         port=grpc_port, connect_config=_connect_config(grpc_port, http_port)
     )
@@ -324,7 +322,7 @@ def test_http_transport_selected_by_the_environment(
 
 
 def test_http_client_auth_is_refused_and_accepted_like_grpc(
-    server_runner_factory, free_port_fixture, tmp_path: Path, monkeypatch
+    server_runner_factory, free_ports_fixture, tmp_path: Path, monkeypatch
 ):
     """Against an ``Auth_Mode=enabled`` server the HTTP client sends the
     same three credential keys as headers: an Operator_Command without a
@@ -338,8 +336,7 @@ def test_http_client_auth_is_refused_and_accepted_like_grpc(
     whitelist_file = tmp_path / "operator.whitelist"
     whitelist_file.write_text(f"{getpass.getuser()}\n", encoding="utf-8")
 
-    grpc_port = free_port_fixture()
-    http_port = free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
     connect_config = _connect_config(
         grpc_port,
         http_port,

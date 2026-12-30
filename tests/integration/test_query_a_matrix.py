@@ -92,8 +92,8 @@ def go_query_binary(tmp_path_factory):
 
 
 @pytest.fixture
-def query_a_server(server_runner_factory, free_port_fixture):
-    grpc_port, http_port = free_port_fixture(), free_port_fixture()
+def query_a_server(server_runner_factory, free_ports_fixture):
+    grpc_port, http_port = free_ports_fixture(2)
     runner = server_runner_factory(
         port=grpc_port,
         interval_main_loop=2.0,

@@ -33,9 +33,9 @@ def go_sync_binary(tmp_path_factory):
 
 @pytest.mark.parametrize("transport", ["grpc", "http"])
 def test_query_since_sparse_and_structure_reset(
-    transport, server_runner_factory, free_port_fixture
+    transport, server_runner_factory, free_ports_fixture
 ):
-    grpc_port, http_port = free_port_fixture(), free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
     runner = server_runner_factory(
         port=grpc_port,
         interval_main_loop=1.0,
@@ -84,9 +84,9 @@ def test_query_since_sparse_and_structure_reset(
 
 @pytest.mark.parametrize("transport", ["grpc", "http"])
 def test_go_sync_cli_reads_real_since_route(
-    transport, go_sync_binary, server_runner_factory, free_port_fixture, monkeypatch
+    transport, go_sync_binary, server_runner_factory, free_ports_fixture, monkeypatch
 ):
-    grpc_port, http_port = free_port_fixture(), free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
     runner = server_runner_factory(
         port=grpc_port,
         interval_main_loop=1.0,
@@ -129,9 +129,9 @@ def test_go_sync_cli_reads_real_since_route(
 @pytest.mark.parametrize("transport", ["grpc", "http"])
 @pytest.mark.parametrize("service_class", [QueryOnlyTuiService, TaklerTuiService])
 async def test_tui_merges_real_delta_then_rebuilds_structure(
-    transport, server_runner_factory, free_port_fixture, service_class
+    transport, server_runner_factory, free_ports_fixture, service_class
 ):
-    grpc_port, http_port = free_port_fixture(), free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
     runner = server_runner_factory(
         port=grpc_port,
         interval_main_loop=1.0,

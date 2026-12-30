@@ -26,8 +26,10 @@ CLIENTS = ["python", "tui"] + (
 
 @pytest.mark.parametrize("client", CLIENTS)
 @pytest.mark.parametrize("transport", ["grpc", "http"])
-def test_show_cli_contract(client, transport, server_runner_factory, free_port_fixture):
-    grpc_port, http_port = free_port_fixture(), free_port_fixture()
+def test_show_cli_contract(
+    client, transport, server_runner_factory, free_ports_fixture
+):
+    grpc_port, http_port = free_ports_fixture(2)
     runner = server_runner_factory(
         port=grpc_port,
         connect_config=ConnectConfig(
@@ -133,9 +135,9 @@ print(json.dumps({
 )
 @pytest.mark.parametrize("transport", ["grpc", "http"])
 def test_go_show_reads_chunked_detail(
-    transport, server_runner_factory, free_port_fixture
+    transport, server_runner_factory, free_ports_fixture
 ):
-    grpc_port, http_port = free_port_fixture(), free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
     runner = server_runner_factory(
         port=grpc_port,
         connect_config=ConnectConfig(

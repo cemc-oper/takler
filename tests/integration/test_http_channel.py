@@ -55,10 +55,9 @@ def _connect_config(grpc_port: int, http_port: int) -> ConnectConfig:
 
 
 def test_server_serves_grpc_and_http_in_one_process(
-    server_runner_factory, free_port_fixture
+    server_runner_factory, free_ports_fixture
 ) -> None:
-    grpc_port = free_port_fixture()
-    http_port = free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
     runner = server_runner_factory(
         port=grpc_port,
         connect_config=_connect_config(grpc_port, http_port),

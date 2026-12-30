@@ -39,11 +39,11 @@ def test_service_state_cli_matrix(
     language,
     transport,
     server_runner_factory,
-    free_port_fixture,
+    free_ports_fixture,
     tmp_path,
     go_client_binary,
 ):
-    grpc_port, http_port = free_port_fixture(), free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
     secret = tmp_path / "secret"
     secret.write_text("OPERATOR_PRIVATE\n")
     secret.chmod(0o600)

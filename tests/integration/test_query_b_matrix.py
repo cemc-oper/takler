@@ -53,8 +53,8 @@ def go_binary(tmp_path_factory):
 
 
 @pytest.fixture
-def query_b_server(server_runner_factory, free_port_fixture):
-    grpc_port, http_port = free_port_fixture(), free_port_fixture()
+def query_b_server(server_runner_factory, free_ports_fixture):
+    grpc_port, http_port = free_ports_fixture(2)
     runner = server_runner_factory(
         port=grpc_port,
         interval_main_loop=1.0,
@@ -543,10 +543,10 @@ def test_change_during_delta_pagination_is_seen_on_next_poll(
 
 @pytest.mark.parametrize("transport", ["grpc", "http"])
 def test_restart_discards_query_session_but_restores_checkpoint(
-    transport, server_runner_factory, free_port_fixture, tmp_path
+    transport, server_runner_factory, free_ports_fixture, tmp_path
 ):
     checkpoint = tmp_path / "restart.check"
-    grpc_port, http_port = free_port_fixture(), free_port_fixture()
+    grpc_port, http_port = free_ports_fixture(2)
 
     def config(grpc, http):
         return ConnectConfig(
@@ -573,7 +573,7 @@ def test_restart_discards_query_session_but_restores_checkpoint(
     runner.stop()
     assert checkpoint.is_file()
 
-    next_grpc, next_http = free_port_fixture(), free_port_fixture()
+    next_grpc, next_http = free_ports_fixture(2)
     successor = server_runner_factory(
         port=next_grpc,
         checkpoint_file=checkpoint,
