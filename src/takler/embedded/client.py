@@ -183,6 +183,19 @@ class Client:
         )
         return Run(self, Handle(**handle))
 
+    def begin_many(
+        self, definitions: Iterable[Handle], *, delay: float = 0, force: bool = False
+    ) -> tuple[Run, ...]:
+        """Start selected flows together. Each returned run keeps its own lifecycle."""
+        group = _batch(definitions, Handle)
+        handles = self._command(
+            "begin_many",
+            definitions=[item.document() for item in group],
+            delay_ms=math.ceil(1000 * _seconds(delay)),
+            force=force,
+        )
+        return tuple(Run(self, Handle(**item)) for item in handles)
+
     def attach(self, handle: Handle) -> Run:
         """Observe an existing run after reconnecting. Never start another attempt."""
         return Run(self, handle)

@@ -2,6 +2,7 @@
 
 import gc
 from itertools import repeat
+from threading import Event
 import weakref
 
 import pytest
@@ -168,3 +169,91 @@ def test_conflicting_implementations_in_a_batch_do_not_pick_a_winner():
         assert not server.status()["flows"]
         ref = tk.TaskRef("example.conflict")
         assert server.capabilities(ref)["tasks"][ref.key] is None
+
+
+def test_begin_many_returns_individual_runs_in_the_requested_order(api):
+    outer, inner = api.load_many(chain())
+    spare = api.load(single("unselected"))
+    api.halt()
+    with api.snapshot() as loaded:
+        runs = api.begin_many(iter([inner, outer]))
+        assert isinstance(runs, tuple)
+        assert [r.handle.path for r in runs] == ["/inner", "/outer"]
+        assert all(r.handle.run == 1 for r in runs)
+        assert api.status()["revision"] == loaded.stamp["revision"] + 1
+        assert all(r["state"] == "unknown" for r in loaded)
+        assert api.attach(spare).result().state == "loaded"
+        api.restart()
+        for run in runs:
+            run.wait(4).raise_for_status()
+    reruns = api.begin_many([r.handle for r in runs], force=True)
+    assert all(run.result().state == "replaced" for run in runs)
+    for run in reruns:
+        assert run.handle.run == 2
+        run.wait(4).raise_for_status()
+    api.begin(spare).wait(4).raise_for_status()
+
+
+def test_begin_many_rejects_a_stale_last_handle_even_with_force(api):
+    fresh, old = api.load_many([single("fresh"), single("old")])
+    current = api.load(single("old"), replace=old)
+    before = api.status()
+    with pytest.raises(RuntimeError, match="stale"):
+        api.begin_many([fresh, old], force=True)
+    with pytest.raises(RuntimeError, match="duplicate"):
+        api.begin_many([fresh, fresh], force=True)
+    with pytest.raises(TypeError, match="Handle"):
+        api.begin_many([fresh, single("other")])
+    with pytest.raises(ValueError, match="1024"):
+        api.begin_many([])
+    with pytest.raises(ValueError, match="nonnegative"):
+        api.begin_many([fresh, current], delay=-1)
+    assert api.status()["epoch"] == before["epoch"]
+    first, second = api.begin_many([fresh, current], delay=600)
+    assert first.result().state == second.result().state == "scheduled"
+    first.cancel()
+    assert first.wait(4).state == "cancelled"
+    assert second.result().state == "scheduled"
+    second.cancel()
+    assert second.wait(4).state == "cancelled"
+
+
+def test_shared_limit_and_inflight_guard_follow_the_original_tree_order():
+    entered, release = Event(), Event()
+    attempts = []
+
+    @tk.task
+    def work(ctx):
+        attempts.append(ctx.path)
+        if ctx.path == "/z/work":
+            entered.set()
+            assert release.wait(10)
+        return ctx.try_no
+
+    first = tk.Flow("z").limit("slot", 1)
+    first.task("work", work).needs("slot")
+    second = tk.Flow("a")
+    second.task("work", work).needs("slot", owner=first)
+    with tk.Server(workers=2) as server:
+        z, a = server.load_many([first, second])
+        run_a, run_z = server.begin_many([a, z])
+        try:
+            assert entered.wait(4)
+            assert server.inspect(first)["limits"]["slot"] == 1
+            assert server.inspect("/a/work")["state"] == "queued"
+            assert attempts == ["/z/work"]
+            extra = server.load_many([single("z2"), single("z3")])
+            with pytest.raises(RuntimeError, match="outstanding"):
+                server.begin_many([*extra, run_z.handle], force=True)
+            assert all(server.attach(h).result().state == "loaded" for h in extra)
+            for run in server.begin_many(extra):
+                run.wait(4).raise_for_status()
+            assert server.inspect(first)["limits"]["slot"] == 1
+        finally:
+            release.set()
+            result_z = run_z.wait(4)
+            result_a = run_a.wait(4)
+        assert result_z.outputs == {"/z/work": 1}
+        assert result_a.outputs == {"/a/work": 1}
+        assert attempts == ["/z/work", "/a/work"]
+        assert server.inspect(first)["limits"]["slot"] == 0
